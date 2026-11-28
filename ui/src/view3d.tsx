@@ -2,9 +2,11 @@
 // solved, the deflected shape coloured by a result, with a probe that reads the values under the
 // pointer. Turn with the left button, pan with the right, zoom with the wheel. Clicking picks
 // nodes and members (and places supports and loads); drawing happens on a working plane.
-import { sectionsOn, isShown, planesAsked, localAxes } from "./store";
+import { sectionsOn, isShown, planesAsked, localAxes, openMenu } from "./store";
+import { Hint } from "./hint";
 import type { SectionShape } from "./api";
-import { cad, activeSketch, SketchCanvas, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld } from "./cad";
+import { SketchCanvas } from "./sketchsheet";
+import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld } from "./cad";
 import { Timeline, bodyMenu } from "./history";
 import { showMesh, geoMesh, meshSolids } from "./study";
 import { ExtrudePanel } from "./extrude";
@@ -819,6 +821,13 @@ export const View3D = () => {
     ortho.position.copy(c).addScaledVector(N, L); ortho.up.copy(V); ortho.lookAt(c); ortho.updateProjectionMatrix(); ortho.updateMatrixWorld();
     draw();
   });
+  /** Look square at an origin plane (0.10.11), from where the camera is, without sketching. */
+  const lookAtPlane = (o: WP) => {
+    const N = { xz: new THREE.Vector3(0, 1, 0), xy: new THREE.Vector3(0, 0, 1), zy: new THREE.Vector3(1, 0, 0) }[o];
+    const up = o === "xz" ? new THREE.Vector3(0, 0, -1) : new THREE.Vector3(0, 1, 0);
+    const t = (controls?.target ?? new THREE.Vector3()).clone(), d = Math.max(camera.position.distanceTo(t), 0.05);
+    glide(t.clone().addScaledVector(N, d), t, up);
+  };
   /** Sketch on plane k: for a part, a new part placed on it; for a 3D frame, its working plane. */
   const sketchOn = (k: WP) => import("./sketchmode").then(x => x.beginSketch(k));
 
@@ -879,7 +888,19 @@ export const View3D = () => {
     if ((model()?.analysis === "space" && planePick() && !activeSketch()) || (isSolidA(model()?.analysis) && !activeSketch() && !cad3Tool() && !(model()?.parts?.length) && (planePick() || !cad()?.bodies.length))) {
       const x = e.clientX - rc.left, y = e.clientY - rc.top, o = pickOrigin(x, y);
       // The engine's planes: XY the floor (the view's x–z), XZ the front (x–y), YZ the side (z–y).
-      if (o) { setPlanePick(false); newSketch(({ xz: "XY", xy: "XZ", zy: "YZ" } as const)[o]); return; }
+      const pl = o ? ({ xz: "XY", xy: "XZ", zy: "YZ" } as const)[o] : null;
+      // Asked for (New Sketch): straight to the sketch. Otherwise a click on a plane asks what to
+      // do there (0.10.11, the user): sketch on it, look at it, or a plane set off from it.
+      if (pl && planePick()) { setPlanePick(false); newSketch(pl); return; }
+      if (pl && o) {
+        const name = ({ XY: "the floor (XY)", XZ: "the front (XZ)", YZ: "the side (YZ)" } as const)[pl];
+        openMenu({ x: e.clientX, y: e.clientY }, [
+          { label: `New Sketch on ${name}`, icon: "new", run: () => newSketch(pl) },
+          { label: "Look At", icon: "fit", run: () => lookAtPlane(o) },
+          { label: "Plane at an Offset…", icon: "copy", run: () => import("./ribbon").then(k => k.offsetPlaneDialog(pl)) },
+        ]);
+        return;
+      }
       const h = cadHit(x, y);
       if (h.face && planePick()) { setPlanePick(false); await cad3Click(h, "sketchface"); return; }
       if (planePick()) { toast("Click one of the three planes at the origin, or a flat face of a solid."); return; }
@@ -1124,11 +1145,11 @@ export const View3D = () => {
       <Show when={isSolidA(model()?.analysis) && !activeSketch()}><Timeline /></Show>
       <Show when={isSolidA(model()?.analysis) && !activeSketch()}><ExtrudePanel /></Show>
       <Show when={activeSketch()}><div class="cadover" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()}><SketchCanvas /></div></Show>
-      <Show when={isSolidA(model()?.analysis) && !model()?.shapes.length && !model()?.volume && !model()?.parts?.length && !cad()?.sketches.length && !cad()?.bodies.length && !planePick()}><div class="empty corner"><b>Build a part</b><span>Click one of the three planes at the origin to sketch on it: the view turns to face it. Draw a closed shape (shapes inside it become holes), then Finish Sketch and set how far it is extruded.</span></div></Show>
+      <Show when={isSolidA(model()?.analysis) && !model()?.shapes.length && !model()?.volume && !model()?.parts?.length && !cad()?.sketches.length && !cad()?.bodies.length && !planePick()}><Hint id="build-part" title="Build a part">Click one of the three planes at the origin and choose New Sketch: the view turns to face it. Draw a closed shape (shapes inside it become holes), then Finish Sketch and extrude it.</Hint></Show>
       <Show when={planePick()}><div class="pickplane" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}><b>New Sketch</b><span>Click a plane at the origin or a flat face of a solid, or</span>
         <For each={[["XY", "Floor (XY)"], ["XZ", "Front (XZ)"], ["YZ", "Side (YZ)"]] as const}>{([k, l]) => <button class="btn sm" onClick={() => { setPlanePick(false); newSketch(k); }}>{l}</button>}</For>
         <button class="btn sm" onClick={() => setPlanePick(false)}>Cancel</button></div></Show>
-      <Show when={model()?.analysis === "space" && !model()?.nodes.length && !sketch() && !activeSketch() && !planePick() && !cad()?.sketches.length}><Show when={!picking()}><div class="empty corner"><b>Draw a 3D frame</b><span>New Sketch, then click one of the three planes at the origin: the view turns to it. Draw the frame with lines (and arcs), sized with dimensions as for a part; Finish Sketch makes them beams (or truss bars), joined where they meet. Sketch on the next plane for the next frame. Or draw members one by one with Beam and Truss Bar.</span><button class="btn pri" onClick={() => { pick3(null); setPlanePick(true); }}>New Sketch</button></div></Show></Show>
+      <Show when={model()?.analysis === "space" && !model()?.nodes.length && !sketch() && !activeSketch() && !planePick() && !cad()?.sketches.length}><Show when={!picking()}><Hint id="draw-frame3d" title="Draw a 3D frame">New Sketch, then click one of the three planes at the origin: the view turns to it. Draw the frame with lines (and arcs), sized with dimensions as for a part; Finish Sketch makes them beams (or truss bars), joined where they meet. Sketch on the next plane for the next frame. Or draw members one by one with Beam and Truss Bar.<button class="btn pri" onClick={() => { pick3(null); setPlanePick(true); }}>New Sketch</button></Hint></Show></Show>
       <SweepPanel />
       <Show when={picking()}><div class="draw3 pickbar" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
         <b>New sketch</b><span class="muted">{model()?.parts?.length ? "Pick a plane: a square at the origin, a flat face of a part, or" : "Pick a plane: click a square at the origin, or"}</span>

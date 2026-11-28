@@ -6,6 +6,7 @@ import { For, Show, JSX, createSignal, createMemo, onMount, onCleanup, batch } f
 import { Pt, Geom, Model, Target, Support, Load, Shape, Member, isFrame } from "./api";
 import { model as model0, sel, setSel, edgeSel, setEdgeSel, tool, setTool, act as act0, opts, setCursor, openMenu, Item, toast, partRes, view, meshed, modeOn, modes, frameRes, stale } from "./store";
 import { C } from "./cmds";
+import { Hint } from "./hint";
 import { svgPath, edgePts, edgeCount, distTo, inside, outline, keyPts, orient, area } from "./geom";
 import { fmt } from "./units";
 import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember } from "./panels";
@@ -580,9 +581,9 @@ export const Canvas = () => {
       </svg>
       <Show when={gravity().length}><div class="gbadge"><For each={gravity()}>{l => <button classList={{ on: selSet().has(l.id) }} onClick={() => setSel([l.id])}>{l.kind.kind === "gravity" ? `g = ${fmt("accel", Math.hypot((l.kind as any).gx, (l.kind as any).gy), 3)}` : l.kind.kind === "warming" ? `ΔT = ${fmt("dtemp", (l.kind as any).dt, 3)}` : `q = ${fmt("heatgen", (l.kind as any).q, 3)}`}</button>}</For></div></Show>
       <Show when={empty() && tool() === "select"}>
-        <div class="empty"><b>{frame() ? "Draw a frame or truss" : "Draw a part"}</b>
-          <span>{onPlane() ? "Nothing on this plane yet. Pick Beam or Truss in Geometry and click two points for each member; change the depth above to draw elsewhere." : frame() ? "Pick Beam or Truss in Geometry, then click two points for each member. Supports and loads are on the Loads tab." : "Pick Rectangle, Circle or Polygon in Geometry and draw the outline; holes cut out of it. Supports and loads go on its edges."}</span>
-          <button class="btn pri" onClick={() => setTool(frame() ? "beam" : "rect")}>{frame() ? "Draw members" : "Draw a rectangle"}</button></div>
+        <Hint id={frame() ? "draw-frame" : "draw-part"} class="mid" title={frame() ? "Draw a frame or truss" : "Draw a part"}>
+          {onPlane() ? "Nothing on this plane yet. Pick Beam or Truss in Geometry and click two points for each member; change the depth above to draw elsewhere." : frame() ? "Pick Beam or Truss in Geometry, then click two points for each member. Supports and loads are on the Loads tab." : "Pick Rectangle, Circle or Polygon in Geometry and draw the outline; holes cut out of it. Supports and loads go on its edges."}
+          <button class="btn pri" onClick={() => setTool(frame() ? "beam" : "rect")}>{frame() ? "Draw members" : "Draw a rectangle"}</button></Hint>
       </Show>
       <ResultsProbe />
       <PartProbe />

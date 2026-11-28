@@ -16,6 +16,15 @@ fn main() {
     run(&mut c, "sketch.polygon.inscribed", json!({"center": [30, 0], "radius": 14, "sides": 6, "angle": 0}));
     run(&mut c, "sketch.slot.center_to_center", json!({"p0": [-10, 25], "p1": [20, 25], "width": 8}));
     out.insert("drawn".into(), serde_json::to_value(c.scene().expect("scene")).expect("json"));
+    // 0.10.11: the user's square with a hole, sized as it is drawn (width, height, diameter), with
+    // a reference size and the hole centred: dimensions, constraints and freedom for the sheet.
+    {
+        let mut q = datum_cad::Cad::new();
+        run(&mut q, "sketch.create", json!({"plane": "XY"}));
+        run(&mut q, "sketch.draw.dimensioned", json!({"command": "sketch.rectangle.center", "params": {"center": [0, 0], "corner": [50, 40]}, "dimensions": {"width": 100, "height": 80}}));
+        run(&mut q, "sketch.draw.dimensioned", json!({"command": "sketch.circle.center", "params": {"center": [0, 0], "radius": 20}, "dimensions": {"diameter": 40}}));
+        out.insert("dimensioned".into(), serde_json::to_value(q.scene().expect("scene")).expect("json"));
+    }
     run(&mut c, "sketch.finish", json!({}));
     out.insert("finished".into(), serde_json::to_value(c.scene().expect("scene")).expect("json"));
     run(&mut c, "solid.extrude", json!({"distance": 15.0}));

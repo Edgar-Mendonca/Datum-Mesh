@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.11 — 2026-11-28
+
+Sketching that feels right: dimensions you can see and change, constraints you can see and remove, sizes typed as you draw, and a sketch panel.
+
+**Sketching**
+- Dimensions are drawn as dimensions: extension lines, arrows and the value. Double-click a value to change it (a number, or a parameter such as W / 2); drag a value to move it. A reference size, which only measures, is shown in brackets.
+- Constraint icons sit beside what they tie (H level, V upright, M midpoint, parallel, perpendicular, equal, tangent…). Point at one and the curves it ties light up; click it to select it and press Delete to remove it. One that cannot be met with the others is shown in red.
+- Sizes typed while drawing: after the first click of a rectangle, circle, line or polygon, boxes follow the pointer for its width and height, diameter, length and angle, or radius. Tab between them, Enter to place; each size typed is kept as a dimension.
+- Lines drawn nearly level or upright show H or V with a guide and are held so; ends that meet are joined.
+- The sketch panel on the right: how defined the sketch is (sizes and positions still free, Fully defined in green, Over-defined in red), Normal or Construction lines, what the sheet shows (dimensions, constraints, points), snap to the grid, constraints added as you draw, what is selected (a dimension can be made a reference or driving again), Look At, Finish Sketch and Cancel.
+
+**Planes and hints**
+- A click on a plane at the origin no longer starts a sketch by itself: a short menu offers New Sketch, Look At and Plane at an Offset.
+- Hint cards close with ×, or for good with Don't show again; Help › Show Hints Again brings them back. The 3D hint sits in the top corner, out of the way of the planes.
+
+**Behind the scenes**
+- Faster checks; releases carry a build-provenance attestation.
+- The sketch sheet loads with the 3D view, so the window starts a little lighter.
+
 ## 0.10.10 — 2026-11-11
 
 Rubber and large movements in 2D parts, with pressure that turns with the surface.

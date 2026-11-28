@@ -1681,3 +1681,59 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 /* 0.10.5: Help › Command Line */
 .clitab { width: 100%; margin: 6px 0; }
 .clitab code { user-select: all; word-break: break-all; }
+
+/* 0.10.11: hints that close, the sketch sheet's dimensions and constraint icons, sizes typed while
+   drawing, and the sketch panel on the right. */
+.canvas .empty.hint { pointer-events: none; }
+.canvas .empty.hint .hhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.canvas .empty.hint .x, .canvas .empty.hint .hoff { pointer-events: auto; border: none; background: transparent; cursor: pointer; color: var(--muted); }
+.canvas .empty.hint .x { font-size: 17px; line-height: 1; padding: 0 2px; }
+.canvas .empty.hint .x:hover, .canvas .empty.hint .hoff:hover { color: var(--text); }
+.canvas .empty.hint .hoff { padding: 0; font-size: 11.5px; text-decoration: underline; }
+.view3d .empty.hint.corner { max-width: 320px; top: 12px; bottom: auto; left: 16px; }
+.cadsheet .origin { fill: none; stroke: var(--text2); stroke-width: 1.2; }
+.cadsheet .cv.lit { stroke: var(--amber); stroke-width: 3; }
+.cadsheet .cv.bad { stroke: var(--crit); }
+.cadsheet .spt.fixed { stroke: var(--text); }
+.cadsheet .hpt.key { stroke: var(--amber); stroke-width: 2; }
+.cadsheet .guide { stroke: var(--amber); stroke-width: 1; stroke-dasharray: 3 3; }
+.cadsheet .dim polyline { fill: none; stroke: var(--blue); stroke-width: 1; }
+.cadsheet .dim .arw { fill: var(--blue); }
+.cadsheet .dim .dval { cursor: move; }
+.cadsheet .dim .dval rect { fill: var(--bg2); stroke: none; }
+.cadsheet .dim .dval text { font: 600 12px var(--mono); fill: var(--blue); text-anchor: middle; }
+.cadsheet .dim.driven polyline, .cadsheet .dim.driven .arw { stroke: var(--muted); fill: var(--muted); }
+.cadsheet .dim.driven .arw { stroke: none; }
+.cadsheet .dim.driven .dval text { fill: var(--muted); }
+.cadsheet .dim.bad polyline { stroke: var(--crit); } .cadsheet .dim.bad .arw { fill: var(--crit); } .cadsheet .dim.bad .dval text { fill: var(--crit); }
+.cadsheet .dim.on .dval rect { fill: var(--sel); stroke: var(--blue); stroke-width: 1; }
+.cadsheet .dim:hover .dval rect { stroke: var(--blue); stroke-width: 1; }
+.cadsheet .glyph { cursor: pointer; }
+.cadsheet .glyph rect { fill: var(--bg2); stroke: var(--line3); stroke-width: 1; }
+.cadsheet .glyph text { font: 700 10px var(--mono); fill: var(--text2); text-anchor: middle; pointer-events: none; }
+.cadsheet .glyph:hover rect, .cadsheet .glyph.on rect { stroke: var(--amber); fill: var(--warn-bg); }
+.cadsheet .glyph.bad rect { stroke: var(--crit); fill: var(--err-bg); } .cadsheet .glyph.bad text { fill: var(--crit); }
+.cadsheet .glyph.dim { opacity: .55; }
+.cadsheet .glyph.infer { pointer-events: none; } .cadsheet .glyph.infer rect { stroke: var(--amber); }
+.sizebox { position: absolute; display: flex; gap: 6px; padding: 4px 6px; background: var(--panel); border: 1px solid var(--blue); border-radius: 5px; box-shadow: 0 2px 8px rgba(0,0,0,.12); z-index: 3; }
+.sizebox label { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text2); }
+.sizebox input { width: 64px; font-size: 12px; padding: 2px 4px; }
+.skpanel { position: absolute; right: 10px; top: 10px; bottom: 10px; width: 236px; display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; box-shadow: 0 8px 28px rgba(0,0,0,.14); font-size: 12.5px; z-index: 4; overflow: auto; }
+.skpanel header { display: flex; align-items: baseline; justify-content: space-between; margin: 0 -12px; padding: 8px 12px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.skpanel h5 { margin: 4px 0 4px; font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.skpanel section { display: flex; flex-direction: column; gap: 4px; }
+.skpanel .chk { display: flex; align-items: center; gap: 6px; }
+.skpanel .dof { display: flex; flex-direction: column; gap: 5px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg2); }
+.skpanel .dof .bar { height: 5px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.skpanel .dof .bar i { display: block; height: 100%; background: #2F6FD0; }
+.skpanel .dof.ok { border-color: var(--ok-fg); background: var(--ok-bg); color: var(--ok-fg); } .skpanel .dof.ok .bar i { background: var(--ok-fg); }
+.skpanel .dof.bad { border-color: var(--err-fg); background: var(--err-bg); color: var(--err-fg); } .skpanel .dof.bad .bar i { background: var(--err-fg); }
+.skpanel .srow { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; position: static; }
+.skpanel .srow .btn { flex: 0 0 auto; }
+.skpanel .swrap { white-space: normal; }
+.skpanel .selsec { border-top: 1px solid var(--line); padding-top: 6px; }
+.skpanel .grow { flex: 1; }
+.skpanel > .btn { width: 100%; }
+.cadsheet .cadhint { right: 258px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+.cadsheet .cadhint > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
+.cadsheet .hpt, .cadsheet .dpt, .cadsheet .band, .cadsheet .guide, .cadsheet .cv, .cadsheet .spt, .cadsheet .origin, .cadsheet .gmin, .cadsheet .gmaj, .cadsheet .axx, .cadsheet .axy, .cadsheet .dim polyline, .cadsheet .dim .arw { pointer-events: none; }

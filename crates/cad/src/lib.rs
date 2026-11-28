@@ -71,6 +71,35 @@ pub struct SketchMark {
     /// A dimension's value: mm, or degrees for an angle; none for a constraint.
     pub value: Option<f64>,
     pub at: [f64; 2],
+    /// The points and curves it ties (0.10.11): what the window lights up when it is pointed at.
+    pub ents: Vec<String>,
+    /// A reference dimension: it measures, it does not hold the size.
+    pub driven: bool,
+    /// The parameter that holds a driving dimension's value (`d1`): what a typed size changes.
+    pub param: Option<String>,
+    /// It cannot be met together with the others (the sketch is over-defined there).
+    pub failing: bool,
+    /// Implied by the others: it removes no freedom.
+    pub redundant: bool,
+    /// What a dimension measures, to draw its lines and arrows (none for a constraint).
+    pub frame: Option<DimShape>,
+    /// Where its value was placed, relative to its frame (none: the default place).
+    pub text: Option<[f64; 2]>,
+}
+
+/// What a dimension measures, in sketch mm (0.10.11): the window draws its extension and
+/// dimension lines, arrows and value from this, at any zoom.
+#[derive(Serialize)]
+#[serde(tag = "k", rename_all = "lowercase")]
+pub enum DimShape {
+    /// From `p0` to `p1`, measured along the unit `dir`.
+    Linear { p0: [f64; 2], p1: [f64; 2], dir: [f64; 2] },
+    /// A radius or diameter of a circle or arc about `c`.
+    Radial { c: [f64; 2], r: f64, dia: bool },
+    /// The angle at `v` from the unit ray `d0`, anticlockwise by `sweep` radians.
+    Angular { v: [f64; 2], d0: [f64; 2], sweep: f64 },
+    /// A length along an arc about `c` from angle `start` by `sweep` (radians).
+    Arc { c: [f64; 2], r: f64, start: f64, sweep: f64 },
 }
 
 /// A sketch: its plane (origin and in-plane axes, world mm) and its curves.
@@ -88,6 +117,10 @@ pub struct Sketch {
     pub profiles: usize,
     /// Whether the sketch is fully defined, says what is still free, or that it failed.
     pub status: String,
+    /// Sizes and positions still free (0: fully defined; 0.10.11).
+    pub dof: usize,
+    /// Constraints and dimensions that cannot all be met (over-defined; 0.10.11).
+    pub conflicts: Vec<String>,
 }
 
 /// A feature of the design's history, in order: what the tree and the timeline list.
@@ -384,9 +417,11 @@ impl Cad {
                     y: [pl.y.x, pl.y.y, pl.y.z],
                     curves: (0..s.sketch.curves.len()).map(|i| curve(&s.sketch, &s.report, i)).collect(),
                     points: s.sketch.points.iter().enumerate().map(|(i, p)| SketchPoint { id: p.id.clone(), at: [p.pos.x, p.pos.y], fixed: s.report.point_determined.get(i).copied().unwrap_or(false) }).collect(),
-                    marks: s.sketch.constraints.iter().filter_map(|c| mark(&s.sketch, c)).collect(),
+                    marks: s.sketch.constraints.iter().filter_map(|c| mark(&s.sketch, &s.report, c)).collect(),
                     profiles: s.profiles.len(),
                     status: if s.report.dof == 0 { format!("{:?}", s.report.status) } else { format!("{:?}, {} free", s.report.status, s.report.dof) },
+                    dof: s.report.dof,
+                    conflicts: s.report.failing.clone(),
                 }
             })
             .collect();
@@ -428,7 +463,7 @@ fn curve(sk: &solidcraft_sketch::Sketch, rep: &solidcraft_sketch::SolveReport, i
 
 /// Where a dimension or constraint is labelled: amid the points (`p`, `q`) and curves (`l`, `c`,
 /// `a`, `b`) it ties, as the engine's own record of it names them; its value for a dimension.
-fn mark(sk: &solidcraft_sketch::Sketch, c: &solidcraft_sketch::Constraint) -> Option<SketchMark> {
+fn mark(sk: &solidcraft_sketch::Sketch, rep: &solidcraft_sketch::SolveReport, c: &solidcraft_sketch::Constraint) -> Option<SketchMark> {
     let v = serde_json::to_value(&c.kind).ok()?;
     let o = v.as_object()?;
     let name = c.kind.name().to_string();
@@ -436,18 +471,23 @@ fn mark(sk: &solidcraft_sketch::Sketch, c: &solidcraft_sketch::Constraint) -> Op
         return None;
     }
     let mut at: Vec<[f64; 2]> = Vec::new();
+    let mut ents: Vec<String> = Vec::new();
     for (k, x) in o {
         let Some(i) = x.as_u64().map(|i| i as usize) else { continue };
         match k.as_str() {
             "p" | "q" => {
                 if let Some(p) = sk.points.get(i) {
                     at.push([p.pos.x, p.pos.y]);
+                    ents.push(p.id.clone());
                 }
             }
             "l" | "c" | "a" | "b" => {
                 let pl = sk.polyline(i);
                 if let Some(m) = pl.get(pl.len() / 2) {
                     at.push([m.x, m.y]);
+                }
+                if let Some(cv) = sk.curves.get(i) {
+                    ents.push(cv.id.clone());
                 }
             }
             _ => {}
@@ -459,7 +499,33 @@ fn mark(sk: &solidcraft_sketch::Sketch, c: &solidcraft_sketch::Constraint) -> Op
     let n = at.len() as f64;
     let mid = [at.iter().map(|p| p[0]).sum::<f64>() / n, at.iter().map(|p| p[1]).sum::<f64>() / n];
     let value = o.get("value").and_then(Value::as_f64).map(|x| if name.contains("Angle") || name.contains("Sweep") { x.to_degrees() } else { x });
-    Some(SketchMark { id: c.id.clone(), name, value, at: mid })
+    use solidcraft_sketch::DimFrame as F;
+    macro_rules! v2 {
+        ($p:expr) => {{
+            let q = $p;
+            [q.x, q.y]
+        }};
+    }
+    let frame = solidcraft_sketch::dim_frame(sk, &c.kind).map(|f| match f {
+        F::Linear { p0, p1, dir } => DimShape::Linear { p0: v2!(p0), p1: v2!(p1), dir: v2!(dir) },
+        F::Radial { center, radius, diameter, .. } => DimShape::Radial { c: v2!(center), r: radius, dia: diameter },
+        F::Angular { vertex, d0, sweep } => DimShape::Angular { v: v2!(vertex), d0: v2!(d0), sweep },
+        F::ArcLength { center, radius, start, sweep } => DimShape::Arc { c: v2!(center), r: radius, start, sweep },
+        F::HalfAxis { center, dir, len } => DimShape::Linear { p0: v2!(center), p1: v2!(center + dir * len), dir: v2!(dir) },
+    });
+    Some(SketchMark {
+        id: c.id.clone(),
+        name,
+        value,
+        at: mid,
+        ents,
+        driven: c.driven,
+        param: c.param.clone(),
+        failing: rep.failing.contains(&c.id),
+        redundant: rep.redundant.contains(&c.id),
+        frame,
+        text: c.text.map(|t| [t.x, t.y]),
+    })
 }
 
 #[cfg(test)]

@@ -775,7 +775,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
-  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.11", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.15", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -1510,6 +1510,23 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("print preview draws the model", true);
   // 0.7.1: sketch and 3D tools by the geometry engine, in the Datum window.
   await open("blank-solid");
+  // 0.10.11 (the user): the hint card closes, and a click on a plane asks what to do there.
+  await p.waitForTimeout(500);
+  check("the Build a part hint has a close button and Don't show again (0.10.11, the user)", (await p.$$('.view3d .hint[data-hint="build-part"] .x')).length === 1 && (await p.$$('.view3d .hint[data-hint="build-part"] .hoff')).length === 1);
+  {
+    const vb = await p.$eval(".view3d", el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    let items = [];
+    const creates = () => p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run" && c[1].id === "sketch.create").length), c0 = await creates();
+    for (const [fx, fy] of [[0.5, 0.55], [0.55, 0.6], [0.45, 0.5], [0.5, 0.45], [0.6, 0.5], [0.52, 0.62]]) {
+      await p.mouse.click(vb.x + vb.w * fx, vb.y + vb.h * fy); await p.waitForTimeout(250);
+      if (await p.$(".menu")) { items = await p.$$eval(".menu button", els => els.map(e => e.textContent)); break; }
+    }
+    check("a click on a plane at the origin asks: New Sketch, Look At, Plane at an Offset (0.10.11, the user)", items.length === 3 && items[0].startsWith("New Sketch on") && items[1] === "Look At" && items[2].startsWith("Plane at an Offset"), JSON.stringify(items));
+    check("and starts no sketch by itself", (await creates()) === c0);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.view3d .hint[data-hint="build-part"] .x'); await p.waitForTimeout(150);
+    check("the close button closes the hint", (await p.$$('.view3d .hint[data-hint="build-part"]')).length === 0);
+  }
   // The start card's New Sketch shows the drawing tools, whatever tab was on (0.7.1 bug: Home stayed, and a click meant for Rectangle changed the analysis).
   await stepHead(1);
   await p.click('.ribbon button[title^="Start a sketch: click a plane"]'); await p.waitForTimeout(150);
@@ -1540,6 +1557,47 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("the third click draws it: sketch.circle.three_point with three points in mm", cc3.id === "sketch.circle.three_point" && ["p0", "p1", "p2"].every(k => Array.isArray(cc3.params[k]) && cc3.params[k].length === 2), JSON.stringify(cc3));
   check("the circle button keeps the way last used", (await p.$eval('.ribbon .rbw:has(.rb.bot span:text-is("Circle")) .rb.top', el => el.title)).startsWith("Circle · 3 points"));
   check("the sketch's curves from the engine are drawn on the sheet", (await p.$$(".cadsheet .cv")).length === fix.cad.drawn.sketches[0].curves.filter(c => !c.construction).length + fix.cad.drawn.sketches[0].curves.filter(c => c.construction).length);
+  // 0.10.11 (the user): dimensions drawn as dimensions, constraint icons, the sketch panel, sizes typed while drawing.
+  {
+    const dsk = fix.cad.dimensioned.sketches[0];
+    await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(400);
+    const vals = await p.$$eval(".cadsheet .dim .dval text", els => els.map(e => e.textContent));
+    check("each dimension is drawn with its lines, arrows and value: 100, 80, Ø40 (0.10.11, the user)", (await p.$$(".cadsheet .dim")).length === dsk.marks.filter(m => m.frame && m.value !== null).length && ["100", "80", "Ø40"].every(v => vals.includes(v)) && (await p.$$(".cadsheet .dim .arw")).length >= 5, JSON.stringify(vals));
+    check("each constraint has its icon beside what it ties", (await p.$$(".cadsheet .glyph")).length === dsk.marks.filter(m => m.value === null && m.name !== "Coincident").length);
+    check("the sketch panel says how defined the sketch is: Fully defined", (await p.textContent(".skpanel .dof")).includes("Fully defined") && await p.$eval(".skpanel .dof", el => el.classList.contains("ok")));
+    await p.hover(".cadsheet .glyph"); await p.waitForTimeout(100);
+    check("pointing at a constraint lights up the curve it ties", (await p.$$(".cadsheet .cv.lit")).length >= 1);
+    await p.click(".cadsheet .glyph"); await p.waitForTimeout(100);
+    check("a click selects the constraint, and the panel lists it", (await p.$$(".cadsheet .glyph.on")).length === 1 && (await p.textContent(".skpanel .selsec")).includes("Selected (1)"));
+    await p.keyboard.press("Delete"); await p.waitForTimeout(200);
+    const del = await cadCall();
+    check("the Delete key removes the selected constraint", del.id === "sketch.delete" && del.params.entities.length === 1 && dsk.marks.some(m => m.id === del.params.entities[0] && m.value === null), JSON.stringify(del));
+    await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+    await p.dblclick('.cadsheet .dim .dval:has(text:text-is("100"))'); await p.waitForTimeout(150);
+    check("a double-click on a dimension opens its value to change", (await p.$eval(".cadsheet .dimbox input", el => el.value)) === "100");
+    await p.fill(".cadsheet .dimbox input", "120"); await p.keyboard.press("Enter"); await p.waitForTimeout(200);
+    const pc = await cadCall(), d100 = dsk.marks.find(m => m.value === 100);
+    check("the new value goes to the dimension's parameter", JSON.stringify(pc) === JSON.stringify({ id: "parameters.change", params: { name: d100.param, expression: "120" } }), JSON.stringify(pc));
+    await p.click('.ribbon .rbw:has(span:text-is("Rectangle")) .rb.top'); await p.waitForTimeout(150);
+    const sb = await p.$eval(".cadsheet svg", el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
+    await p.mouse.click(sb.x + sb.w * 0.2, sb.y + sb.h * 0.25); await p.mouse.move(sb.x + sb.w * 0.3, sb.y + sb.h * 0.35); await p.waitForTimeout(100);
+    check("after the first corner, boxes for width and height follow the pointer", (await p.$$(".cadsheet .sizebox input")).length === 2);
+    await p.keyboard.type("60"); await p.keyboard.press("Tab"); await p.keyboard.type("30"); await p.keyboard.press("Enter"); await p.waitForTimeout(200);
+    const tr = await cadCall();
+    check("typed sizes draw the rectangle with its width and height dimensions in one step (0.10.11, the user)", tr.id === "sketch.draw.dimensioned" && tr.params.command.startsWith("sketch.rectangle") && tr.params.dimensions.width === 60 && tr.params.dimensions.height === 30 && Math.abs(Math.abs(tr.params.params.p1?.[0] - tr.params.params.p0?.[0]) - 60) < 1e-9, JSON.stringify(tr));
+    await p.keyboard.press("Escape");
+    await p.click('.ribbon button:has(span:text-is("Line"))'); await p.waitForTimeout(100);
+    await p.mouse.click(sb.x + sb.w * 0.2, sb.y + sb.h * 0.7); await p.waitForTimeout(100);
+    const dp = await p.$eval(".cadsheet .dpt", el => [+el.getAttribute("cx"), +el.getAttribute("cy")]);
+    await p.mouse.move(sb.x + dp[0] + 150, sb.y + dp[1] + 4); await p.waitForTimeout(100);
+    check("a line drawn nearly level shows H and a guide", (await p.$$(".cadsheet .glyph.infer")).length === 1 && (await p.textContent(".cadsheet .glyph.infer")) === "H");
+    await p.mouse.click(sb.x + dp[0] + 150, sb.y + dp[1] + 4); await p.waitForTimeout(200);
+    const ln = await cadCall();
+    check("and it is drawn level and held so", ln.id === "sketch.line" && ln.params.infer === true && ln.params.points[0][1] === ln.params.points[1][1], JSON.stringify(ln));
+    await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
+    check("the sketch panel has Finish Sketch and Cancel", (await p.$$('.skpanel button:has-text("Finish Sketch")')).length === 1 && (await p.$$('.skpanel button:has-text("Cancel")')).length === 1);
+    await p.evaluate(f => { window.__cad = f.cad.drawn; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+  }
   await p.click('.ribbon button[title^="Keep the sketch"]'); await p.waitForTimeout(300);
   check("Finish Sketch closes the sheet", (await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1].id))).includes("sketch.finish") && !(await p.$(".cadsheet")));
   await p.waitForTimeout(500);

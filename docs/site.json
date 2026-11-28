@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Sketching that feels right: dimensions drawn and changed in place, constraint icons you can point at and remove, sizes typed as you draw, and a panel that says how defined the sketch is",
     "Rubber in 2D parts: large deformation of axisymmetric and plane-strain parts, with pressure that turns with the surface, checked against exact answers",
     "A tube crushed into folds: our own explicit solver for axisymmetric parts, with large deformation, yielding and the folds pressing on each other, checked against the theory of axisymmetric folding",
     "A verification report that says what failed and what is not yet verified, with proofs that Newton converges quadratically and that answers do not depend on the number of threads",
@@ -62,12 +63,40 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.11",
+      "v": "0.10.12",
+      "title": "Editing that behaves",
+      "when": "Next",
+      "items": [
+        "Drag points and curves within their constraints; free, fixed and over-defined in their own colours",
+        "Trim shows what it cuts; box select; right-click a curve for what applies",
+        "Finish Sketch only finishes; Extrude and Revolve use the sketch you select, as one step that Cancel and Undo take back whole"
+      ]
+    },
+    {
+      "v": "0.10.13",
+      "title": "One sketcher everywhere",
+      "when": "Soon",
+      "items": [
+        "The 2D part and 2D frames drawn with the same sketcher, dimensions and constraints as 3D solids",
+        "Older 2D files still open"
+      ]
+    },
+    {
+      "v": "0.10.14",
+      "title": "Nothing lost silently",
+      "when": "Soon",
+      "items": [
+        "After a geometry change and a new mesh, supports, loads and contacts that cannot be placed stay as items to repair",
+        "Each body keeps its material; vibration and buckling say whether they converged; the balance shows applied force against reactions"
+      ]
+    },
+    {
+      "v": "0.10.15",
       "title": "Geometry tools",
       "when": "Later",
       "items": [
         "Datum planes, axes and points; split a face; overlaps and exploded view",
-        "Sketch: project edges, tangent arcs, driven dimensions; repairing imported STEP"
+        "Sketch: project edges, tangent arcs; repairing imported STEP"
       ]
     },
     {

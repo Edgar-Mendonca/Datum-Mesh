@@ -146,8 +146,8 @@ const patternDialog = () => {
   </Dialog>);
 };
 /** Construct › Offset Plane, then a sketch on it. */
-const offsetPlaneDialog = () => {
-  const [base, setBase] = createSignal<"XY" | "XZ" | "YZ">("XY"), [off, setOff] = createSignal(20);
+export const offsetPlaneDialog = (from: "XY" | "XZ" | "YZ" = "XY") => {
+  const [base, setBase] = createSignal<"XY" | "XZ" | "YZ">(from), [off, setOff] = createSignal(20);
   openDialog(() => <Dialog title="Offset plane" help="sketchplane">
     <div class="row"><span>Parallel to</span><For each={[["XY", "the floor (XY)"], ["XZ", "the front (XZ)"], ["YZ", "the side (YZ)"]] as const}>{([k, l]) => <label class="chk"><input type="radio" name="opb" checked={base() === k} onChange={() => setBase(k)} />{l}</label>}</For></div>
     <div class="row"><NumIn l="Set off by" v={off} set={setOff} /></div>
@@ -227,7 +227,7 @@ const CadGroups = () => {
       <Show when={size3().length || !cad3Tool()}><G l="Sizes"><S><For each={size3()}>{f => <MmNum l={f[0]} u={f[1]} int={f[2]} title={f[0]} v={f[3]} set={f[4]} />}</For>
         <Show when={!cad3Tool()}><B i="up" l={({ positive: "Out of the sketch", negative: "Into it", symmetric: "Both ways evenly" } as const)[extrudeDir()]} dd={e => openMenu(e, ([["Out of the sketch", "positive"], ["Into it", "negative"], ["Both ways evenly", "symmetric"]] as const).map(([l, k]) => ({ label: l, on: extrudeDir() === k, run: () => setExtrudeDir(k) })))} />
           <B i="axi" l={`Revolve about the sketch's ${revolveAxis()} axis`} dd={e => openMenu(e, (["x", "y"] as const).map(k => ({ label: `Revolve about the sketch's ${k} axis`, on: revolveAxis() === k, run: () => setRevolveAxis(k) })))} /></Show></S></G></Show>
-      <G l="Construct"><S><B i="grid" l="Offset Plane" run={offsetPlaneDialog} title="A plane parallel to the floor, front or side, set off by a distance: sketch on it" />
+      <G l="Construct"><S><B i="grid" l="Offset Plane" run={() => offsetPlaneDialog()} title="A plane parallel to the floor, front or side, set off by a distance: sketch on it" />
         <B i="fx" l="Parameters" run={parametersDialog} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
       <G l="Edit"><S><B i="undo" l="Undo" off={!cad()?.undo} run={() => cadRun("edit.undo")} /><B i="redo" l="Redo" off={!cad()?.redo} run={() => cadRun("edit.redo")} /><B i="select" l="Select" on={!cad3Tool()} run={() => pick3(null)} /></S></G>
     </>}>
@@ -544,7 +544,7 @@ export const Ribbon = () => {
         <G l="Settings" h="options"><B big i="opts" l="Options" run={() => setBackstage("options")} /></G>
       </Show>
       <Show when={tab() === "help"}>
-        <G l="Learn"><B big i="report" l="Getting Started" run={() => D.gettingStarted()} /><B big i="info" l="Glossary" run={() => D.glossary()} /><B big i="help" l="What Is This Tool?" dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); helpTopics().then(all => openMenu({ x: r.left, y: r.bottom + 2 }, all.map(([k, h]) => ({ label: h.t, run: () => helpCard(k) })))); }} /><B big i="keys" l="Shortcuts" run={() => D.shortcuts()} /><B big i="search" l="Tell Me" run={palette} /></G>
+        <G l="Learn"><B big i="report" l="Getting Started" run={() => D.gettingStarted()} /><B big i="info" l="Glossary" run={() => D.glossary()} /><B big i="help" l="What Is This Tool?" dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); helpTopics().then(all => openMenu({ x: r.left, y: r.bottom + 2 }, all.map(([k, h]) => ({ label: h.t, run: () => helpCard(k) })))); }} /><B big i="keys" l="Shortcuts" run={() => D.shortcuts()} /><B big i="search" l="Tell Me" run={palette} /><B big i="info" l="Show Hints Again" run={() => import("./hint").then(k => { k.showHintsAgain(); toast("The hint cards will show again where they apply.", true); })} title="Bring back the hint cards closed with Don't show again" /></G>
         <G l="Trust"><B big i="verify" l="Verification" run={() => D.verification()} /></G>
         <G l="Automate"><B big i="report" l="Command Line" run={() => D.cliHelp()} title="Datum Mesh without its window: the command line, scripts and AI agents (MCP)" /></G>
         <G l="Datum Mesh on GitHub"><B big i="github" l="GitHub" run={() => call("open_url", { url: GH })} /><B big i="tag" l="Releases" run={() => call("open_url", { url: `${GH}/releases` })} /><B big i="bug" l="Report an Issue" run={() => call("open_url", { url: `${GH}/issues/new` })} /></G>
