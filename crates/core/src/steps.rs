@@ -18,7 +18,7 @@ pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
     let lost = crate::model::missing(m);
     if !lost.is_empty() {
         return Err(format!(
-            "{} on faces the solid no longer has: {}. Put each on a face (right-click it in the tree, Put on a Face) or delete it, then solve.",
+            "{} on faces the solid no longer has: {}. Select each under Needs repair in the Model tree and use Put on a Face, or delete it, then solve.",
             if lost.len() == 1 { "One item is" } else { "Some items are" },
             lost.join("; ")
         ));

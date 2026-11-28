@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Nothing lost silently: a new mesh keeps what it cannot place as items to repair, each solid keeps its own material, and every mode reports how well it settled",
     "One sketcher everywhere: 2D parts and 2D frames are drawn with the same sketcher as 3D solids, and supports and loads follow their edges when the outline changes",
     "Editing that behaves: drag what you drew within its constraints, box select, right-click for what applies, see what Trim cuts, and Extrude as one step that Cancel and Undo take back whole",
     "Sketching that feels right: dimensions drawn and changed in place, constraint icons you can point at and remove, sizes typed as you draw, and a panel that says how defined the sketch is",
@@ -65,18 +66,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.14",
-      "title": "Nothing lost silently",
-      "when": "Next",
-      "items": [
-        "After a geometry change and a new mesh, supports, loads and contacts that cannot be placed stay as items to repair",
-        "Each body keeps its material; vibration and buckling say whether they converged; the balance shows applied force against reactions"
-      ]
-    },
-    {
       "v": "0.10.15",
       "title": "Geometry tools",
-      "when": "Later",
+      "when": "Next",
       "items": [
         "Datum planes, axes and points; split a face; overlaps and exploded view",
         "Sketch: project edges, tangent arcs; repairing imported STEP"

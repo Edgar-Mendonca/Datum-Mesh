@@ -781,7 +781,7 @@ dependencies = [
 
 [[package]]
 name = "datum-core"
-version = "0.10.13"
+version = "0.10.14"
 dependencies = [
  "faer",
  "i_overlay",
@@ -792,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "datum-mesh"
-version = "0.10.13"
+version = "0.10.14"
 dependencies = [
  "chrono",
  "datum-cad",
@@ -808,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "datum-mesh-cli"
-version = "0.10.13"
+version = "0.10.14"
 dependencies = [
  "datum-core",
  "serde",

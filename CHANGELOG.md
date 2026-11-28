@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.14 — 2026-11-28
+
+Nothing lost silently: a new mesh keeps what it cannot place, each solid keeps its material, and the modes say how well they settled.
+
+**3D solids meshed again**
+- After the design changes and the solids are meshed again, supports, loads, contacts and finer mesh sizes follow their faces by name. One whose face is gone is no longer taken off: it is kept under **Needs repair** in the tree, named with the face it was on. Its card offers **Put on a Face** (then click the face) or Delete. Nothing is solved while something waits for repair, and the message says which items and which faces.
+- If a face of that name comes back (the change is undone in the design), what waited on it goes back by itself.
+
+**Materials**
+- Each modelled solid can have its own material: right-click the solid (in the tree or the view) › Material. It is kept by the solid's name when the solids are meshed again, and a material in use by a solid is not deleted.
+
+**Vibration and buckling**
+- Each mode shows its residual, ‖Kφ − λMφ‖ / ‖Kφ‖ (how well it satisfies its equation), and the results say how many iterations the solve took. A solve that reaches its iteration limit, or a mode with a poor residual, now says so instead of returning quietly.
+
+**Verification**
+- Benchmark 44: steel and aluminium bars bonded end to end, each solid its own material, pulled: the end moves pL₁/E₁ + pL₂/E₂ (exact), the same with the solids numbered the other way.
+- Benchmark 45: 1 MPa on a 100 × 100 mm face sums to 10 kN, the reactions to 10 kN back, with the load's moment about the origin (exact).
+- The saved verification record is brought up to date (docs/verification/0.10.14.md), with the commit and platform it ran on.
+
 ## 0.10.13 — 2026-11-28
 
 One sketcher everywhere: 2D parts and 2D frames are drawn with the same sketcher as 3D solids.

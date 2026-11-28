@@ -28,7 +28,7 @@ export const meshSolids = (quiet = false): Promise<boolean> => {
       beginRun("Meshing the solids (Gmsh)");
       const o = await _i<Out>("cad_mesh", { size: (m.mesh.size || 0) * 1e3 }).catch(e => { endRun(false, String(e)); throw e; });
       endRun(true);
-      setOut(o); setMeshOld(false); if (results()) setStale(true);
+      setOut({ ...o, warnings: [] }); setMeshOld(false); if (results()) setStale(true);
       const v = o.m.volume;
       if (o.warnings.length) toast(o.warnings.join(" "));
       else if (!quiet && v) toast(`Meshed: ${v.elements.toLocaleString()} ${v.order === 2 ? "10-node" : "4-node"} tetrahedra, ${v.nodes.toLocaleString()} nodes, in ${((performance.now() - t0) / 1000).toFixed(1)} s.`, true);

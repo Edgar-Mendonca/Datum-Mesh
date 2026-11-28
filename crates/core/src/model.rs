@@ -1446,31 +1446,54 @@ pub fn follow_faces(m: &mut Model, old: &[String], new: &[String]) -> (usize, us
     (lost, found)
 }
 
-/// 0.10.14: what waits on a face the solid no longer has, in words ("Support 4 (fixed) was on
-/// Body1/F3:side").
+/// A face's name in words: "Body1/F2:side:l2" is "Body1, side 2 of feature 2".
+pub fn face_words(name: &str) -> String {
+    let Some((body, rest)) = name.split_once('/') else { return name.to_string() };
+    let mut parts = rest.split(':');
+    let first = parts.next().unwrap_or("");
+    let feat = first.strip_prefix('F').filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+    let word = |w: &str| {
+        if let Some(d) = w.strip_prefix('l').filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())) {
+            d.to_string()
+        } else if let Some(d) = w.strip_prefix('e').filter(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit())) {
+            format!("edge {d}")
+        } else {
+            w.replace('_', " ")
+        }
+    };
+    let words: Vec<String> = if feat.is_some() { parts.map(word).collect() } else { std::iter::once(first).chain(parts).map(word).collect() };
+    match feat {
+        Some(f) if words.is_empty() => format!("{body}, a face of feature {f}"),
+        Some(f) => format!("{body}, {} of feature {f}", words.join(" ")),
+        None => format!("{body}, {}", words.join(" ")),
+    }
+}
+
+/// 0.10.14: what waits on a face the solid no longer has, in words ("support 4 was on Body1,
+/// side 2 of feature 3").
 pub fn missing(m: &Model) -> Vec<String> {
     let on = |t: &Target| if let Target::Missing { name } = t { Some(name.clone()) } else { None };
     let mut out = vec![];
     for s in &m.supports {
         if let Some(n) = on(&s.at) {
-            out.push(format!("support {} was on {n}", s.id));
+            out.push(format!("support {} was on {}", s.id, face_words(&n)));
         }
     }
     for l in &m.loads {
         if let Some(n) = on(&l.at) {
-            out.push(format!("load {} was on {n}", l.id));
+            out.push(format!("load {} was on {}", l.id, face_words(&n)));
         }
     }
     for c in &m.contacts {
         for t in [&c.a, &c.b] {
             if let Some(n) = on(t) {
-                out.push(format!("contact {} was on {n}", c.id));
+                out.push(format!("contact {} was on {}", c.id, face_words(&n)));
             }
         }
     }
     for r in &m.mesh.refine {
         if let Some(n) = on(&r.at) {
-            out.push(format!("a finer mesh size was on {n}"));
+            out.push(format!("a finer mesh size was on {}", face_words(&n)));
         }
     }
     out
@@ -1770,6 +1793,15 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_face_name_reads_as_words() {
+        assert_eq!(face_words("Body1/F2:side:l2"), "Body1, side 2 of feature 2");
+        assert_eq!(face_words("Body1/F3:cap_end"), "Body1, cap end of feature 3");
+        assert_eq!(face_words("Body2/F4"), "Body2, a face of feature 4");
+        assert_eq!(face_words("Body1/top"), "Body1, top");
+        assert_eq!(face_words("loose"), "loose");
+    }
 
     #[test]
     fn a_new_model_is_valid_and_round_trips() {

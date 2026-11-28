@@ -1662,8 +1662,8 @@ mod tests {
             f.name = format!("Body1/F{i}");
         }
         let names: Vec<String> = ms.faces.iter().map(|f| f.name.clone()).collect();
-        let root = ms.face_where(&|q: [f64; 3]| q[0].abs() < 1e-9).unwrap();
-        let tip = ms.face_where(&|q: [f64; 3]| (q[0] - 1.0).abs() < 1e-9).unwrap();
+        let root = ms.face_where(|q: [f64; 3]| q[0].abs() < 1e-9).unwrap();
+        let tip = ms.face_where(|q: [f64; 3]| (q[0] - 1.0).abs() < 1e-9).unwrap();
         let mut d = Doc::new(Model::new(Analysis::Solid));
         d.m.volume = Some(Box::new(ms));
         d.apply(Op::Add { item: Item::Support(Support { id: 0, at: Target::Face { face: root }, kind: SupportKind::Fixed }) }).unwrap();
@@ -1677,8 +1677,8 @@ mod tests {
         assert_eq!(m.loads[0].at, Target::Face { face: tip }, "the tip face is still there");
         d.replace(m.clone()).expect("the model holds what waits for repair");
         assert_eq!(missing(&d.m).len(), 1);
-        let err = crate::solve_for(&d.m, None).err().expect("a solve refuses");
-        assert!(err.contains("no longer has") && err.contains(&names[root as usize]), "{err}");
+        let err = crate::solve_for(&d.m, None).expect_err("a solve refuses");
+        assert!(err.contains("no longer has") && err.contains(&crate::model::face_words(&names[root as usize])), "{err}");
         // The model reads back the same from a file.
         let (back, _) = crate::model::from_json(&crate::model::to_json(&d.m)).unwrap();
         assert_eq!(back.supports, d.m.supports);

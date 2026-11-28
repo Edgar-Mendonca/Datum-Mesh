@@ -93,8 +93,8 @@ fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&solidcraft
         .map(|el| {
             let mut c = [0.0; 3];
             for &n in el.iter().take(4) {
-                for k in 0..3 {
-                    c[k] += ms.nodes[n as usize][k] * 1e3 / 4.0;
+                for (ck, v) in c.iter_mut().zip(ms.nodes[n as usize]) {
+                    *ck += v * 1e3 / 4.0;
                 }
             }
             let tol = 1e-6;

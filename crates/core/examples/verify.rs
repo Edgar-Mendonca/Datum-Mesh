@@ -1,8 +1,12 @@
 //! The verification record as Markdown, from the benchmarks this version solves:
-//! cargo run -q -p datum-core --example verify > docs/verification/<date>.md
+//! VERIFY_COMMIT=$(git rev-parse --short HEAD) cargo run -q -p datum-core --example verify > docs/verification/<version>.md
 fn main() {
     let rows = datum_core::bench::run();
     println!("# Datum Mesh {}: verification record\n", env!("CARGO_PKG_VERSION"));
+    // 0.10.14 (the standards review): the record says what it ran on.
+    let commit = std::env::var("VERIFY_COMMIT").unwrap_or_else(|_| "not recorded".into());
+    let build = if cfg!(debug_assertions) { "debug" } else { "release" };
+    println!("Source commit `{commit}` · platform {}-{} · {build} build · Rust engine `datum-core` {}.\n", std::env::consts::OS, std::env::consts::ARCH, env!("CARGO_PKG_VERSION"));
     println!("Every row was solved by Datum Mesh's engine and compared with a known answer. The same checks run as tests (`cargo test`, `bench.rs`) and in the app (Help › Verification). SI units.\n");
     println!("| # | Benchmark | Quantity | Datum Mesh | Reference | Error | Source | |");
     println!("| --- | --- | --- | --- | --- | --- | --- | --- |");

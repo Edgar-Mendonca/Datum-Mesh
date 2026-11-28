@@ -114,7 +114,7 @@ export const finishSketch = async () => {
     try {
       const frame2d = model()?.analysis === "frame";
       const o = await invoke<Out>(frame2d ? "cad_frame2d_apply" : "cad_outline_apply", frame2d ? { sketch: sk.id, truss: memberTruss() } : { sketch: sk.id });
-      setOut(o); await cadLoad();
+      setOut({ ...o, warnings: [] }); await cadLoad();
       setTimeout(() => import("./canvas").then(k => k.fit()), 60);
       if (o.warnings?.length) toast(o.warnings.join(" "));
       else if (frame2d) { const n = o.created.filter(id => o.m.members.some(b => b.id === id)).length; toast(`${n} ${memberTruss() ? (n === 1 ? "truss bar" : "truss bars") : (n === 1 ? "beam" : "beams")} made from the sketch, joined where they meet.`, true); }
