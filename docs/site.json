@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Editing that behaves: drag what you drew within its constraints, box select, right-click for what applies, see what Trim cuts, and Extrude as one step that Cancel and Undo take back whole",
     "Sketching that feels right: dimensions drawn and changed in place, constraint icons you can point at and remove, sizes typed as you draw, and a panel that says how defined the sketch is",
     "Rubber in 2D parts: large deformation of axisymmetric and plane-strain parts, with pressure that turns with the surface, checked against exact answers",
     "A tube crushed into folds: our own explicit solver for axisymmetric parts, with large deformation, yielding and the folds pressing on each other, checked against the theory of axisymmetric folding",
@@ -63,19 +64,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.12",
-      "title": "Editing that behaves",
-      "when": "Next",
-      "items": [
-        "Drag points and curves within their constraints; free, fixed and over-defined in their own colours",
-        "Trim shows what it cuts; box select; right-click a curve for what applies",
-        "Finish Sketch only finishes; Extrude and Revolve use the sketch you select, as one step that Cancel and Undo take back whole"
-      ]
-    },
-    {
       "v": "0.10.13",
       "title": "One sketcher everywhere",
-      "when": "Soon",
+      "when": "Next",
       "items": [
         "The 2D part and 2D frames drawn with the same sketcher, dimensions and constraints as 3D solids",
         "Older 2D files still open"

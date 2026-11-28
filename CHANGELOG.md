@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.12 — 2026-11-28
+
+Editing that behaves: drag what you drew, select with a box, right-click for what applies, see what Trim cuts, and Extrude as one clean step.
+
+**Sketching**
+- Drag a point or a curve with Select: the sketch moves as its constraints allow, live; the drag is one step to undo.
+- Drag on empty sheet to select everything inside a box (Shift adds to the selection).
+- Right-click a curve: Make Construction (or back), Dimension It, Delete, and each constraint on it to remove. Right-click a dimension: change it, make it a reference or driving, move its value back, delete it.
+- Trim shows in red the piece it will cut before you click.
+- The sketch panel explains the colours: blue free to move, black fixed, red cannot be met.
+- The ribbon no longer changes when something is selected: Rectangular pattern asks its rows, columns and spacings in a small dialog.
+- Curves are easier to pick (8 pixels either side).
+
+**Extrude and Revolve**
+- Finish Sketch only finishes: no solid is made by itself. The finished sketch is selected, and Extrude and Revolve use the sketch selected in the tree (or the last one).
+- The Extrude panel is one step: OK keeps the solid as a single step of the history (one Undo takes it back whole); Cancel takes back the extrusion and every change the panel made. The distance may be a parameter or an expression (plate_thickness, W / 2); the engine checks it and says when it cannot use it.
+
 ## 0.10.11 — 2026-11-28
 
 Sketching that feels right: dimensions you can see and change, constraints you can see and remove, sizes typed as you draw, and a sketch panel.

@@ -1537,7 +1537,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("a sketch opens with the drawing tools on the ribbon, whatever tab was on (0.7.1 bug)", ["Geometry", "Sketch"].includes(await p.textContent(".tabs > button.on")) && (await p.$$('.ribbon .grp:has(.cap:text-is("Create")) .rbw')).length >= 6);
   await p.click('.ribbon button[title^="Leave the sketch without keeping it"]'); await p.waitForTimeout(300);
   await stepHead(1);
-  check("a blank 3D solid offers New Sketch, Extrude and Revolve on the Geometry ribbon", (await p.$$('.ribbon button[title^="Start a sketch: click a plane"]')).length === 1 && (await p.$$('.ribbon button[title^="Extrude the last sketch"]')).length === 1 && (await p.$$('.ribbon button[title^="Turn the last sketch"]')).length === 1);
+  check("a blank 3D solid offers New Sketch, Extrude and Revolve on the Geometry ribbon", (await p.$$('.ribbon button[title^="Start a sketch: click a plane"]')).length === 1 && (await p.$$('.ribbon button[title^="Extrude the sketch selected"]')).length === 1 && (await p.$$('.ribbon button[title^="Turn the sketch selected"]')).length === 1);
   await p.click('.ribbon button[title="New Sketch options"]'); await p.waitForTimeout(100);
   await p.click('.menu button:has-text("On the floor")'); await p.waitForTimeout(300);
   const cadCall = async () => p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-1)[0]);
@@ -1595,21 +1595,63 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     const ln = await cadCall();
     check("and it is drawn level and held so", ln.id === "sketch.line" && ln.params.infer === true && ln.params.points[0][1] === ln.params.points[1][1], JSON.stringify(ln));
     await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
+    // 0.10.12 (the review): editing that behaves — drag, box select, right-click, trim preview, a dialog for Rectangular.
+    await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+    const sp = await p.$eval(".cadsheet .spt", el => [+el.getAttribute("cx"), +el.getAttribute("cy")]);
+    await p.mouse.move(sb.x + sp[0], sb.y + sp[1]); await p.mouse.down();
+    for (let k = 1; k <= 4; k++) { await p.mouse.move(sb.x + sp[0] + 8 * k, sb.y + sp[1] + 5 * k); await p.waitForTimeout(40); }
+    await p.mouse.up(); await p.waitForTimeout(300);
+    const dr = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-6));
+    check("a point dragged with Select moves live within its constraints, and the drag ends as one step (0.10.12)", dr.some(c => c.id === "sketch.drag" && c.params.live === true && Array.isArray(c.params.to)) && dr[dr.length - 1].id === "sketch.drag_end", JSON.stringify(dr.map(c => c.id)));
+    await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+    await p.mouse.move(sb.x + 30, sb.y + 30); await p.mouse.down(); await p.mouse.move(sb.x + sb.w - 300, sb.y + sb.h - 60, { steps: 5 });
+    check("dragging on empty sheet draws a selection box", (await p.$$(".cadsheet .boxsel")).length === 1);
+    await p.mouse.up(); await p.waitForTimeout(200);
+    check("the box selects every curve inside it", (await p.$$(".cadsheet .cv.on")).length === fix.cad.dimensioned.sketches[0].curves.length, String((await p.$$(".cadsheet .cv.on")).length));
+    await p.click('.ribbon button[title^="Copy the selected curves in rows"]'); await p.waitForTimeout(200);
+    check("Rectangular asks its counts and spacings in a dialog, and the ribbon stays as it was (0.10.12)", (await p.textContent(".dlg")).includes("Rectangular pattern") && (await p.$$('.ribbon input[title="Rows"]')).length === 0);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100); await p.keyboard.press("Escape");
+    const bl = await p.$$eval(".cadsheet .cv:not(.cons)", els => els.map(e => e.getAttribute("points").split(" ").map(q => q.split(",").map(Number))));
+    const ln0 = bl.find(pts => pts.length === 2), mid = [(ln0[0][0] + ln0[1][0]) / 2, (ln0[0][1] + ln0[1][1]) / 2];
+    await p.mouse.click(sb.x + mid[0], sb.y + mid[1], { button: "right" }); await p.waitForTimeout(200);
+    const rm = await p.$$eval(".menu button", els => els.map(e => e.textContent));
+    check("right-click on a line offers Construction, Dimension It, Delete and the constraints on it (0.10.12)", rm.some(t => t.startsWith("Make Construction")) && rm.includes("Dimension It") && rm.some(t => t.startsWith("Delete")) && rm.some(t => t.startsWith("Remove")), JSON.stringify(rm));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has(span:text-is("Trim"))'); await p.waitForTimeout(100);
+    await p.mouse.move(sb.x + mid[0] + 3, sb.y + mid[1]); await p.waitForTimeout(150);
+    check("Trim shows the piece it would cut before the click (0.10.12)", (await p.$$(".cadsheet .trimcut")).length === 1);
+    await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
+    check("the sketch panel explains the colours: free, fixed, cannot be met", (await p.textContent(".skpanel .legend3")).includes("Free to move"));
     check("the sketch panel has Finish Sketch and Cancel", (await p.$$('.skpanel button:has-text("Finish Sketch")')).length === 1 && (await p.$$('.skpanel button:has-text("Cancel")')).length === 1);
     await p.evaluate(f => { window.__cad = f.cad.drawn; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
   }
   await p.click('.ribbon button[title^="Keep the sketch"]'); await p.waitForTimeout(300);
   check("Finish Sketch closes the sheet", (await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1].id))).includes("sketch.finish") && !(await p.$(".cadsheet")));
   await p.waitForTimeout(500);
+  check("Finish Sketch only finishes: no solid is made by itself (0.10.12, the review)", (await cadCall()).id === "sketch.finish" && !(await p.$(".view3d .xpanel")));
+  await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   const ex = await cadCall();
-  check("a closed shape finished goes straight on to Extrude: the solid is made from it (0.7.2, the user)", ex.id === "solid.extrude" && ex.params.distance === 20 && ex.params.direction === "positive" && ex.params.sketch === fix.cad.finished.sketches[0].id, JSON.stringify(ex));
+  check("Extrude makes the solid from the sketch just finished (0.7.2; 0.10.12)", ex.id === "solid.extrude" && ex.params.distance === 20 && ex.params.direction === "positive" && ex.params.sketch === fix.cad.finished.sketches[0].id, JSON.stringify(ex));
   check("the Extrude panel shows the feature's distance", (await p.$$(".view3d .xpanel")).length === 1 && (await p.$eval(".view3d .xpanel input", el => el.value)) === "15");
   await p.click('.view3d .xpanel button[title="More"]'); await p.waitForTimeout(350);
   check("+ on the Extrude panel changes the solid at once, through its distance", JSON.stringify(await cadCall()) === JSON.stringify({ id: "parameters.change", params: { name: "d1", expression: "16" } }));
   await p.click('.view3d .xpanel button:has-text("Both ways")'); await p.waitForTimeout(200);
   check("Both ways turns the extrusion symmetric", (await cadCall()).id === "timeline.edit" && (await cadCall()).params.set.extent.direction === "symmetric");
-  await p.click('.view3d .xpanel button:has-text("OK")'); await p.waitForTimeout(100);
+  await p.click('.view3d .xpanel button:has-text("OK")'); await p.waitForTimeout(300);
+  {
+    const ids = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-4));
+    check("OK keeps the solid as ONE step: the panel's changes are undone and it is made once, as it now is (0.10.12, the review)", ids.slice(0, 3).every(c => c.id === "edit.undo") && ids[3].id === "solid.extrude" && ids[3].params.distance === 16 && ids[3].params.direction === "symmetric", JSON.stringify(ids));
+  }
   check("OK keeps the solid and closes the panel", !(await p.$(".view3d .xpanel")));
+  // 0.10.12 (the review): an expression is passed to the engine as it is; Cancel leaves no trace.
+  await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
+  await p.fill(".view3d .xpanel input", "plate_thickness"); await p.waitForTimeout(400);
+  check("a distance given by a parameter name goes to the engine (0.10.12, the review)", JSON.stringify(await cadCall()) === JSON.stringify({ id: "parameters.change", params: { name: "d1", expression: "plate_thickness" } }), JSON.stringify(await cadCall()));
+  await p.click('.view3d .xpanel button:has-text("Cancel")'); await p.waitForTimeout(300);
+  {
+    const ids = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1].id).slice(-2));
+    check("Cancel undoes the extrusion and every change the panel made", JSON.stringify(ids) === JSON.stringify(["edit.undo", "edit.undo"]) && !(await p.$(".view3d .xpanel")), JSON.stringify(ids));
+  }
   check("the tree lists the solid with its faces, and step 1 is done", (await p.textContent(".tree .step:nth-of-type(1)")).includes("17 faces") && await p.$eval(".tree .step:nth-of-type(1)", el => el.classList.contains("done")));
 
   // 0.7.2: the history, its right-click menu, Edit Feature, the timeline; no browser menu.
@@ -1680,7 +1722,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(4); await p.waitForTimeout(200);
   check("the Mesh step of a modelled solid offers Finer Near a Face (0.7.7)", (await p.$$('.ribbon button:has-text("Finer Near a Face")')).length === 1);
   await p.keyboard.press("Escape");
-  await stepHead(1); await p.click('.ribbon button[title^="Extrude the last sketch"]'); await p.waitForTimeout(400);
+  await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   await p.click('.view3d .xpanel button:has-text("OK")'); await p.waitForTimeout(100);
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
   check("Solve after the solids changed meshes them again first", (await meshCalls()) === 2);

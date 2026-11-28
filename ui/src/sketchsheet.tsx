@@ -7,9 +7,10 @@
 // upright lines shown and held as they are drawn, and the sketch panel on the right.
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { fmt } from "./units";
-import { toast } from "./store";
+import { toast, openMenu, Item } from "./store";
+import { invoke } from "./api";
 import {
-  activeSketch, cadRun, cadTool, setCadTool, pickTool, TOOLS, NEED, EDITS, BADGE, draft, setDraft, picks, setPicks, dimEdit, setDimEdit,
+  activeSketch, cadRun, setCad, pickEdit, cadTool, setCadTool, pickTool, TOOLS, NEED, EDITS, BADGE, draft, setDraft, picks, setPicks, dimEdit, setDimEdit,
   sel, setSel, consMode, setConsMode, sheetView, setSheetView, deleteSelected, toggleConstruction, finishSketch, cancelSketch,
   showDims, setShowDims, showCons, setShowCons, showPts, setShowPts, snapOn, setSnapOn, autoCons, setAutoCons, sides, slotW,
   d, ang, minorR, P2, Pick, Need, CadCurve, CadMark, DimShape,
@@ -131,6 +132,7 @@ export const SketchCanvas = () => {
     if (pts.length) { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), sc = Math.min(8, 0.6 * Math.min(W / (w || 1), box().h / (h || 1))); setView({ s: sc, cx: (Math.max(...xs) + Math.min(...xs)) / 2 + PANEL / 2 / sc, cy: (Math.max(...ys) + Math.min(...ys)) / 2 }); }
     else { const sc = Math.max(1, W / 220); setView({ s: sc, cx: PANEL / 2 / sc, cy: 0 }); }
   };
+  const fitRef = { fit: () => fitSheet() };
   const sizes = () => SIZES[cadTool() ?? ""] ?? [];
   const sizing = () => draft().length > 0 && sizes().length > 0;
   let boxes: HTMLInputElement[] = [];
@@ -157,7 +159,7 @@ export const SketchCanvas = () => {
     for (const c of s?.curves ?? []) for (let i = 0; i + 1 < c.pts.length; i++) {
       const a = toPx(c.pts[i]), b = toPx(c.pts[i + 1]), ab = [b[0] - a[0], b[1] - a[1]], L = ab[0] ** 2 + ab[1] ** 2 || 1;
       const t = Math.max(0, Math.min(1, ((x - a[0]) * ab[0] + (y - a[1]) * ab[1]) / L)), dd = Math.hypot(a[0] + t * ab[0] - x, a[1] + t * ab[1] - y);
-      if (dd < 6 && (!best || dd < best.d)) best = { c, d: dd };
+      if (dd < 8 && (!best || dd < best.d)) best = { c, d: dd };
     }
     return best ? { kind: "curve", id: best.c.id, at, line: best.c.kind === "line" } : { kind: "spot", id: "", at };
   };
@@ -232,25 +234,110 @@ export const SketchCanvas = () => {
   const placeTyped = () => { const h = hover(); if (h) place(sized(h)); };
   /** A spline's last point is in: draw it through all of them. */
   const endSpline = async () => { const dr = draft(); if (dr.length >= 2 && await cadRun("sketch.spline.fit_point", { points: dr, ...(consMode() ? { construction: true } : {}) })) setDraft([]); };
-  let pan: { x: number; y: number; cx: number; cy: number } | null = null;
+  let pan: { x: number; y: number; cx: number; cy: number; moved: boolean } | null = null;
+  /** A point or curve being dragged (0.10.12): it moves as its constraints allow, live. */
+  let drag: { id: string; from: P2; x: number; y: number; moved: boolean; e: PointerEvent } | null = null;
+  let live = false, next: P2 | null = null;
+  const dragTo = async (to: P2) => {
+    if (!drag) return;
+    if (live) { next = to; return; }
+    live = true;
+    try { setCad(await invoke<any>("cad_run", { id: "sketch.drag", params: { entity: drag.id, from: drag.from, to, live: true } })); } catch { /* held where it is */ }
+    live = false;
+    if (next) { const n = next; next = null; dragTo(n); }
+  };
+  /** A box being drawn on empty sheet to select what lies inside it (0.10.12). */
+  const [boxSel, setBoxSel] = createSignal<{ x0: number; y0: number; x1: number; y1: number; add: boolean } | null>(null);
   const onDown = (e: PointerEvent) => {
-    if (e.button === 1 || e.button === 2) { pan = { x: e.clientX, y: e.clientY, cx: view().cx, cy: view().cy }; svg.setPointerCapture(e.pointerId); return; }
+    if (e.button === 1 || e.button === 2) { pan = { x: e.clientX, y: e.clientY, cx: view().cx, cy: view().cy, moved: false }; svg.setPointerCapture(e.pointerId); return; }
     if (e.button === 0) {
       const r = svg.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, t = cadTool();
-      if (!t) { setCadTool("select"); edit(x, y, e); } else if (t === "select" || t === "dimension" || EDITS[t]) edit(x, y, e); else place(sized(place0(x, y)));
+      // Select: a press on a point or curve may become a drag; on empty sheet, a box.
+      if (!t || t === "select") {
+        if (!t) setCadTool("select");
+        const pk = pickAt(x, y);
+        if (pk.kind === "spot") { setBoxSel({ x0: x, y0: y, x1: x, y1: y, add: e.shiftKey || e.ctrlKey }); svg.setPointerCapture(e.pointerId); return; }
+        drag = { id: pk.id, from: toMm(x, y), x, y, moved: false, e }; svg.setPointerCapture(e.pointerId); return;
+      }
+      if (t === "dimension" || EDITS[t]) edit(x, y, e); else place(sized(place0(x, y)));
     }
   };
   const onMove = (e: PointerEvent) => {
     const r = svg.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
-    if (pan) { const v = view(); setView({ ...v, cx: pan.cx - (e.clientX - pan.x) / v.s, cy: pan.cy + (e.clientY - pan.y) / v.s }); return; }
+    if (pan) { if (Math.hypot(e.clientX - pan.x, e.clientY - pan.y) > 3) pan.moved = true; const v = view(); setView({ ...v, cx: pan.cx - (e.clientX - pan.x) / v.s, cy: pan.cy + (e.clientY - pan.y) / v.s }); return; }
     const dt = dragText(); if (dt) { const at = toMm(x, y), q = toPx(dt.at); if (dt.moved || Math.hypot(x - q[0], y - q[1]) > 4) setDragText({ ...dt, at, moved: true }); return; }
+    const bs = boxSel(); if (bs) { setBoxSel({ ...bs, x1: x, y1: y }); return; }
+    if (drag) { if (drag.moved || Math.hypot(x - drag.x, y - drag.y) > 4) { drag.moved = true; dragTo(toMm(x, y)); } return; }
     setHover(place0(x, y));
+    setTrimAt(cadTool() === "trim" ? pickAt(x, y) : null);
   };
-  const onUp = async () => {
-    pan = null;
+  const onUp = async (e: PointerEvent) => {
+    if (pan) { const p0 = pan; pan = null; if (e.button === 2 && !p0.moved) menuAt(e); return; }
     const dt = dragText(); setDragText(null);
-    if (dt?.moved) await cadRun("sketch.dimension_text", { dimension: dt.id, at: dt.at });
+    if (dt?.moved) { await cadRun("sketch.dimension_text", { dimension: dt.id, at: dt.at }); return; }
+    const bs = boxSel();
+    if (bs) {
+      setBoxSel(null);
+      if (Math.hypot(bs.x1 - bs.x0, bs.y1 - bs.y0) < 5) { if (!bs.add) setSel([]); return; }
+      const [xa, xb] = [Math.min(bs.x0, bs.x1), Math.max(bs.x0, bs.x1)], [ya, yb] = [Math.min(bs.y0, bs.y1), Math.max(bs.y0, bs.y1)];
+      const inside = (q: P2) => { const v = toPx(q); return v[0] >= xa && v[0] <= xb && v[1] >= ya && v[1] <= yb; };
+      const ids = (sk()?.curves ?? []).filter(c => c.pts.every(inside)).map(c => c.id);
+      setSel(bs.add ? [...new Set([...sel(), ...ids])] : ids);
+      return;
+    }
+    if (drag) {
+      const d0 = drag; drag = null;
+      if (d0.moved) { while (live) await new Promise(ok => setTimeout(ok, 15)); await cadRun("sketch.drag_end"); return; }
+      edit(d0.x, d0.y, d0.e);
+    }
   };
+  /** Right-click on a curve or point (0.10.12): what can be done to it, and the constraints on it. */
+  const menuAt = (e: PointerEvent) => {
+    const r = svg.getBoundingClientRect(), pk = pickAt(e.clientX - r.left, e.clientY - r.top);
+    if (pk.kind === "spot") { openMenu({ x: e.clientX, y: e.clientY }, [{ label: "Fit the Sketch", icon: "fit", run: fitRef.fit }, { label: "Finish Sketch", icon: "check", run: finishSketch }]); return; }
+    if (!sel().includes(pk.id)) setSel([pk.id]);
+    const c = sk()?.curves.find(k => k.id === pk.id);
+    const on = marks().filter(m => (m.ents ?? []).includes(pk.id) || (c && [c.start, c.end, c.center].some(q => q && (m.ents ?? []).includes(q)) && m.value === null && m.name !== "Coincident" && (m.ents ?? []).length === 1));
+    const items: Item[] = [];
+    if (c) items.push({ label: c.construction ? "Make Normal (not construction)" : "Make Construction", icon: "tag", run: () => cadRun("sketch.construction", { curves: [c.id] }) });
+    if (c) items.push({ label: "Dimension It", icon: "dist", run: () => { pickEdit("dimension"); setDimEdit({ entities: [c.id], x: e.clientX - r.left, y: e.clientY - r.top, value: "" }); } });
+    items.push({ label: "Delete", icon: "del", keys: "Del", run: () => cadRun("sketch.delete", { entities: [pk.id] }).then(ok => ok && setSel([])) });
+    if (on.length) { items.push("-"); for (const m of on) items.push({ label: `Remove ${m.value !== null ? `the ${valueText(m)} size` : NAMES[m.name]?.split(":")[0] ?? m.name}`, icon: "clear", run: () => cadRun("sketch.delete", { entities: [m.id] }) }); }
+    openMenu({ x: e.clientX, y: e.clientY }, items);
+  };
+  /** The curve under the pointer with the Trim tool, and the piece of it Trim would cut away. */
+  const [trimAt, setTrimAt] = createSignal<Pick | null>(null);
+  const trimPiece = createMemo((): P2[] | null => {
+    const pk = trimAt(); if (!pk || pk.kind !== "curve") return null;
+    const curves = sk()?.curves ?? [], c = curves.find(k => k.id === pk.id); if (!c || c.pts.length < 2) return null;
+    const P = c.pts, cum = [0];
+    for (let i = 1; i < P.length; i++) cum.push(cum[i - 1] + d(P[i - 1], P[i]));
+    const L = cum[cum.length - 1], closed = d(P[0], P[P.length - 1]) < 1e-9 * Math.max(1, L);
+    // Where the pointer is along it, and where other curves cross it (by length from its start).
+    let s0 = 0, best = Infinity;
+    for (let i = 0; i + 1 < P.length; i++) { const a = P[i], b = P[i + 1], ab = sub(b, a), t = Math.max(0, Math.min(1, dot(sub(pk.at, a), ab) / (dot(ab, ab) || 1))), q = add(a, mul(ab, t)), dd = d(q, pk.at); if (dd < best) { best = dd; s0 = cum[i] + t * d(a, b); } }
+    const cuts: number[] = [];
+    for (const o of curves) {
+      if (o.id === c.id) continue;
+      for (let i = 0; i + 1 < P.length; i++) for (let j = 0; j + 1 < o.pts.length; j++) {
+        const a = P[i], b = P[i + 1], p2 = o.pts[j], q2 = o.pts[j + 1], r1 = sub(b, a), r2 = sub(q2, p2), den = r1[0] * r2[1] - r1[1] * r2[0];
+        if (Math.abs(den) < 1e-12) continue;
+        const w = sub(p2, a), t = (w[0] * r2[1] - w[1] * r2[0]) / den, u = (w[0] * r1[1] - w[1] * r1[0]) / den;
+        if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(cum[i] + t * d(a, b));
+      }
+    }
+    const inner = cuts.filter(v => v > 1e-6 * L && v < L - 1e-6 * L || closed);
+    let lo = 0, hi = L;
+    const below = inner.filter(v => v < s0), above = inner.filter(v => v > s0);
+    if (below.length) lo = Math.max(...below); else if (closed && above.length) lo = Math.max(...above) - L;
+    if (above.length) hi = Math.min(...above); else if (closed && below.length) hi = Math.min(...below) + L;
+    if (closed && !inner.length) return P;
+    const at = (sv: number): P2 => { let v = ((sv % L) + L) % L; if (!closed) v = Math.max(0, Math.min(L, sv)); let i = 1; while (i < cum.length - 1 && cum[i] < v) i++; const t = (v - cum[i - 1]) / ((cum[i] - cum[i - 1]) || 1); return add(P[i - 1], mul(sub(P[i], P[i - 1]), t)) as P2; };
+    const out: P2[] = [at(lo)];
+    for (let k = 0; k < 2 * cum.length; k++) { const base = k < cum.length ? cum[k] : cum[k - cum.length] + L; if (base > lo && base < hi) out.push(at(base)); }
+    out.push(at(hi));
+    return out;
+  });
   const onWheel = (e: WheelEvent) => {
     e.preventDefault(); const r = svg.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top, before = toMm(x, y);
     const v = view(), s = Math.min(400, Math.max(0.02, v.s * (e.deltaY < 0 ? 1.2 : 1 / 1.2))), b = box();
@@ -297,7 +384,7 @@ export const SketchCanvas = () => {
   };
   const hint = () => {
     const t = cadTool();
-    if (!t || t === "select") return sel().length ? `${sel().length} selected: Delete removes them; the sketch panel has more` : "Click curves, dimensions or constraint icons to select them (Shift adds); double-click a dimension to change it";
+    if (!t || t === "select") return sel().length ? `${sel().length} selected: Delete removes them; the sketch panel has more` : "Click to select (Shift adds), drag a point or curve to move it, drag on empty sheet to box-select; double-click a dimension to change it; right-click for more";
     if (t === "dimension") return dimEdit() ? "Type the size and press Enter (or click a second item to measure between the two)" : "Click a line, circle or arc to size it, or a point and then another item";
     if (EDITS[t]) return EDITS[t].hint[Math.min(picks().length, EDITS[t].hint.length - 1)];
     if (sizing()) return `${TOOLS[t].hint[Math.min(draft().length, TOOLS[t].hint.length - 1)]}, or type its ${sizes().map(s => s[0]).join(" and ")} (Tab between them, Enter to place)`;
@@ -322,13 +409,21 @@ export const SketchCanvas = () => {
   const conflicted = () => new Set((sk()?.conflicts ?? []).flatMap(id => marks().find(m => m.id === id)?.ents ?? []));
   /** A pointer press on a dimension's value or a constraint icon: select it (Shift adds), or start dragging a value. */
   const markDown = (e: PointerEvent, m: CadMark) => {
-    if (e.button !== 0) return;
     e.stopPropagation();
+    if (e.button !== 0) return;
     const t = cadTool(); if (t && t !== "select" && t !== "dimension") return;
     if (!t) setCadTool("select");
     const on = sel().includes(m.id);
     setSel(e.shiftKey || e.ctrlKey ? (on ? sel().filter(i => i !== m.id) : [...sel(), m.id]) : [m.id]);
     if (m.frame) { const r = svg.getBoundingClientRect(); setDragText({ id: m.id, at: toMm(e.clientX - r.left, e.clientY - r.top), moved: false }); }
+  };
+  /** Right-click on a dimension or a constraint icon (0.10.12). */
+  const markMenu = (e: MouseEvent, m: CadMark) => {
+    e.preventDefault(); e.stopPropagation(); setSel([m.id]);
+    const items: Item[] = m.value !== null
+      ? [{ label: "Change the Size…", icon: "dist", run: () => editMark(e, m) }, { label: m.driven ? "Make It Driving" : "Make It a Reference (measure only)", icon: "units", run: () => cadRun("sketch.toggle_driven", { constraint: m.id }) }, { label: "Move Its Value Back", icon: "undo", run: () => cadRun("sketch.dimension_text", { dimension: m.id, reset: true }) }, { label: "Delete", icon: "del", run: () => cadRun("sketch.delete", { entities: [m.id] }).then(ok => ok && setSel([])) }]
+      : [{ label: `Remove ${NAMES[m.name]?.split(":")[0] ?? m.name}`, icon: "clear", run: () => cadRun("sketch.delete", { entities: [m.id] }).then(ok => ok && setSel([])) }];
+    openMenu({ x: e.clientX, y: e.clientY }, items);
   };
   const editMark = (e: MouseEvent, m: CadMark) => {
     e.stopPropagation(); const r = svg.getBoundingClientRect();
@@ -336,7 +431,7 @@ export const SketchCanvas = () => {
   };
   return (
     <div class="cadsheet">
-      <svg ref={svg} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel} onContextMenu={e => e.preventDefault()} onPointerLeave={() => setHover(null)}
+      <svg ref={svg} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onWheel={onWheel} onContextMenu={e => e.preventDefault()} onPointerLeave={() => { setHover(null); setTrimAt(null); }}
         onDblClick={() => { if (cadTool() === "line") setDraft([]); if (cadTool() === "spline") endSpline(); }}>
         <For each={gridLines()}>{l => <line x1={l.x1} y1={l.y1} x2={l.x2} y2={l.y2} class={l.major ? "gmaj" : "gmin"} />}</For>
         <line class="axx" x1={0} y1={toPx([0, 0])[1]} x2={box().w} y2={toPx([0, 0])[1]} />
@@ -351,7 +446,7 @@ export const SketchCanvas = () => {
             return <g class="dim" classList={{ on: sel().includes(m.id), driven: !!m.driven, bad: !!m.failing }} onPointerEnter={() => setLit(m.id)} onPointerLeave={() => setLit(null)}>
               <For each={l().lines}>{ln => <polyline points={poly(ln)} />}</For>
               <For each={l().arrows}>{([tip, dir]) => { const a = toPx(tip), u = unit([dir[0], -dir[1]]), n2 = perp(u), b0 = add(a, add(mul(u, -9), mul(n2, 3))), b1 = add(a, add(mul(u, -9), mul(n2, -3))); return <polygon class="arw" points={`${a[0]},${a[1]} ${b0[0]},${b0[1]} ${b1[0]},${b1[1]}`} />; }}</For>
-              <g class="dval" onPointerDown={e => markDown(e, m)} onDblClick={e => editMark(e, m)}>
+              <g class="dval" onPointerDown={e => markDown(e, m)} onDblClick={e => editMark(e, m)} onContextMenu={e => markMenu(e, m)}>
                 <rect x={tp()[0] - valueText(m).length * 3.7 - 5} y={tp()[1] - 9} width={valueText(m).length * 7.4 + 10} height={18} rx={3} />
                 <text x={tp()[0]} y={tp()[1] + 4}>{valueText(m)}</text>
               </g>
@@ -359,11 +454,13 @@ export const SketchCanvas = () => {
           }}</For>
         </Show>
         <Show when={showCons()}>
-          <For each={glyphs()}>{g => <g class="glyph" classList={{ on: sel().includes(g.m.id), bad: !!g.m.failing, dim: !!g.m.redundant }} onPointerEnter={() => setLit(g.m.id)} onPointerLeave={() => setLit(null)} onPointerDown={e => markDown(e, g.m)}>
+          <For each={glyphs()}>{g => <g class="glyph" classList={{ on: sel().includes(g.m.id), bad: !!g.m.failing, dim: !!g.m.redundant }} onPointerEnter={() => setLit(g.m.id)} onPointerLeave={() => setLit(null)} onPointerDown={e => markDown(e, g.m)} onContextMenu={e => markMenu(e, g.m)}>
             <title>{NAMES[g.m.name] ?? g.m.name}{g.m.failing ? " — cannot be met with the others" : g.m.redundant ? " — already implied by the others" : ""}</title>
             <rect x={g.x - 7} y={g.y - 7} width={14} height={14} rx={2} /><text x={g.x} y={g.y + 4}>{BADGE[g.m.name] ?? g.m.name.slice(0, 1)}</text></g>}</For>
         </Show>
         <For each={band()}>{b => <polyline class="band" points={poly(b)} />}</For>
+        <Show when={trimPiece()}>{tp => <polyline class="trimcut" points={poly(tp())} />}</Show>
+        <Show when={boxSel()}>{bs => <rect class="boxsel" x={Math.min(bs().x0, bs().x1)} y={Math.min(bs().y0, bs().y1)} width={Math.abs(bs().x1 - bs().x0)} height={Math.abs(bs().y1 - bs().y0)} />}</Show>
         <For each={draft()}>{p => <circle class="dpt" cx={toPx(p)[0]} cy={toPx(p)[1]} r={3.5} />}</For>
         <Show when={hover()}>{h => <>
           <circle class="hpt" classList={{ key: infer().key }} cx={toPx(sized(h()))[0]} cy={toPx(sized(h()))[1]} r={infer().key ? 6 : 4} />
@@ -407,6 +504,7 @@ const SketchPanel = (p: { fit: () => void }) => {
         <span>{over() ? `Over-defined: ${over()} ${over() === 1 ? "constraint" : "constraints"} cannot be met` : !sk()?.curves.length ? "Nothing drawn yet: draw a closed shape" : dof() === 0 ? "Fully defined" : `${dof()} ${dof() === 1 ? "size or position" : "sizes or positions"} still free`}</span>
         <div class="bar"><i style={{ width: `${over() ? 100 : sk()?.curves.length ? Math.round(frac() * 100) : 0}%` }} /></div>
       </div>
+      <div class="legend3"><span><i class="free" />Free to move</span><span><i class="fixed" />Fixed</span><span><i class="bad" />Cannot be met</span></div>
       <section><h5>Draw as</h5>
         <div class="seg"><button classList={{ on: !consMode() }} onClick={() => setConsMode(false)}>Normal</button><button classList={{ on: consMode() }} onClick={() => setConsMode(true)} title="Dashed guides that dimensions and constraints can use; not part of the shape">Construction</button></div>
       </section>

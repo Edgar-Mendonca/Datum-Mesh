@@ -1737,3 +1737,12 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .cadsheet .cadhint { right: 258px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
 .cadsheet .cadhint > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .cadsheet .hpt, .cadsheet .dpt, .cadsheet .band, .cadsheet .guide, .cadsheet .cv, .cadsheet .spt, .cadsheet .origin, .cadsheet .gmin, .cadsheet .gmaj, .cadsheet .axx, .cadsheet .axy, .cadsheet .dim polyline, .cadsheet .dim .arw { pointer-events: none; }
+
+/* 0.10.12: editing that behaves. */
+.cadsheet .trimcut { fill: none; stroke: var(--crit); stroke-width: 4; stroke-linecap: round; opacity: .85; pointer-events: none; }
+.cadsheet .boxsel { fill: color-mix(in srgb, var(--blue) 10%, transparent); stroke: var(--blue); stroke-dasharray: 4 3; pointer-events: none; }
+.skpanel .legend3 { display: flex; gap: 10px; flex-wrap: wrap; font-size: 11.5px; color: var(--text2); }
+.skpanel .legend3 span { display: inline-flex; align-items: center; gap: 4px; }
+.skpanel .legend3 i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
+.skpanel .legend3 i.free { background: #2F6FD0; } .skpanel .legend3 i.fixed { background: var(--text); } .skpanel .legend3 i.bad { background: var(--crit); }
+.cadsheet .cv.bad { stroke-width: 2.4; }

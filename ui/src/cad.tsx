@@ -18,11 +18,14 @@ export type CadSketch = { id: number; name: string; origin: number[]; x: number[
 export type CadScene = { bodies: CadBody[]; sketches: CadSketch[]; features: { id: number; name: string; kind: string; suppressed: boolean }[]; marker: number | null; active: number | null; undo: boolean; redo: boolean; planes?: { name: string; plane: { origin: number[]; x_dir: number[]; y_dir: number[] } | null }[] };
 
 export const [cad, setCad] = createSignal<CadScene | null>(null);
+/** The feature picked in the tree or the timeline (0.7.2; here since 0.10.12, so Extrude and
+ *  Revolve use the sketch picked). */
+export const [selFeature, setSelFeature] = createSignal<number | null>(null);
 /** Runs one engine command; the scene comes back. False (and a message) when it is refused. */
 /** The solids have changed since they were meshed (0.7.3): the mesh is made again before it is used. */
 export const [meshOld, setMeshOld] = createSignal(false);
-export const cadRun = async (id: string, params: object = {}) => {
-  try { setCad(await invoke<CadScene>("cad_run", { id, params })); setMeshOld(true); note(`Geometry: ${id.replace(/^(\w+)\./, (_, g) => `${g} › `).replace(/[._]/g, " ")}`, "info", "action"); return true; } catch (e) { toast(String(e)); return false; }
+export const cadRun = async (id: string, params: object = {}, quiet = false) => {
+  try { setCad(await invoke<CadScene>("cad_run", { id, params })); setMeshOld(true); if (!quiet) note(`Geometry: ${id.replace(/^(\w+)\./, (_, g) => `${g} › `).replace(/[._]/g, " ")}`, "info", "action"); return true; } catch (e) { toast(String(e)); return false; }
 };
 /** One engine command's own reply (a report, a list); null (and a message) when refused. */
 export const cadQuery = async <T,>(id: string, params: object = {}) => { try { return await invoke<T>("cad_query", { id, params }); } catch (e) { toast(String(e)); return null; } };
@@ -110,9 +113,10 @@ export const finishSketch = async () => {
     } catch (e) { toast(String(e)); }
     return;
   }
-  // A closed shape: Extrude opens at once, with the solid made and its size to change (0.7.2).
+  // Finish only finishes (0.10.12, the review): the sketch is selected, ready for Extrude or Revolve.
   const done = cad()?.sketches.find(x => x.id === sk?.id);
-  if (done && done.profiles > 0 && !(cad()?.bodies.length)) setTimeout(() => import("./extrude").then(k => k.openExtrude()), 450);
+  if (done) setSelFeature(done.id);
+  if (done && done.profiles > 0) toast(`${done.name} is finished and selected: Extrude or Revolve it.`, true);
   else if (done && !done.curves.length) toast(`${done.name} is empty: draw a closed shape in it (Edit Sketch), or delete it.`);
 };
 export const cancelSketch = async () => { pickTool(null); if (await cadRun("sketch.cancel")) setTurnBack(turnBack() + 1); };
@@ -194,15 +198,16 @@ export const [extrudeD, setExtrudeD] = createSignal(20);
 export const [extrudeDir, setExtrudeDir] = createSignal<"positive" | "negative" | "symmetric">("positive");
 export const [revolveA, setRevolveA] = createSignal(360);
 export const [revolveAxis, setRevolveAxis] = createSignal<"x" | "y">("y");
-/** The last sketch: what Extrude and Revolve use. */
-const lastSketch = () => { const s = cad()?.sketches ?? []; return s[s.length - 1]; };
+/** The sketch Extrude and Revolve use (0.10.12, the review): the one selected in the tree or the
+ *  timeline (or just finished), else the last one. */
+export const chosenSketch = () => { const s = cad()?.sketches ?? [], id = selFeature(); return s.find(x => x.id === id) ?? s[s.length - 1]; };
 export const extrude = () => {
-  const s = lastSketch(); if (!s) return toast("Draw a sketch first: New Sketch, then a closed shape.");
+  const s = chosenSketch(); if (!s) return toast("Draw a sketch first: New Sketch, then a closed shape.");
   if (!s.profiles) return toast(`${s.name} has no closed region to extrude: close the shape.`);
   return cadRun("solid.extrude", { distance: extrudeD(), direction: extrudeDir(), sketch: s.id });
 };
 export const revolve = () => {
-  const s = lastSketch(); if (!s) return toast("Draw a sketch first: New Sketch, then a closed shape beside an axis.");
+  const s = chosenSketch(); if (!s) return toast("Draw a sketch first: New Sketch, then a closed shape beside an axis.");
   if (!s.profiles) return toast(`${s.name} has no closed region to revolve: close the shape.`);
   return cadRun("solid.revolve", { axis: revolveAxis(), angle: revolveA(), sketch: s.id });
 };

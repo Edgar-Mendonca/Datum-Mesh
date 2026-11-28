@@ -83,7 +83,6 @@ const sizeFields = (): Field[] => {
   if (t === "chamfer") return [["Distance", "mm", false, chamferD, setChamferD]];
   if (t === "offset") return [["Distance", "mm", false, offsetD, setOffsetD]];
   if (t === "cpattern") return [["Copies", "", true, patN, setPatN], ["Angle", "°", false, patA, v => setPatA(Math.min(360, v))]];
-  if (!t || t === "select") return [["Rows", "", true, rowN, setRowN], ["Row spacing", "mm", false, rowS, setRowS], ["Columns", "", true, colN, (v: number) => setColN(Math.max(1, v))], ["Column spacing", "mm", false, colS, setColS]].slice(0, cadSel().length ? 4 : 0) as Field[];
   return [];
 };
 /** The sizes of the 3D tool in use (or of Extrude and Revolve when none is). */
@@ -143,6 +142,16 @@ const patternDialog = () => {
       const ok = kind() === "rect" ? await cadRun("solid.pattern.rectangular", { bodies: bs(), dir1: [1, 0, 0], count1: n1(), spacing1: s1(), ...(n2() > 1 ? { dir2: [0, 1, 0], count2: n2(), spacing2: s2() } : {}) })
         : await cadRun("solid.pattern.circular", { bodies: bs(), axis: ax(), count: n(), angle: ang() });
       if (ok) closeDialog(); }}>OK</button></div>
+  </Dialog>);
+};
+/** Pattern › Rectangular (0.10.12): its counts and spacings in a dialog, not on the ribbon (the
+ *  ribbon used to change whenever something was selected). */
+const rectPatternDialog = () => {
+  if (!cadSel().length) return toast("Select the curves to copy first (click them; Shift adds), then Rectangular.");
+  openDialog(() => <Dialog title="Rectangular pattern" help="sketch">
+    <div class="row"><NumIn l="Rows" u="" v={rowN} set={setRowN} /><NumIn l="Row spacing" v={rowS} set={setRowS} /></div>
+    <div class="row"><NumIn l="Columns" u="" v={colN} set={v => setColN(Math.max(1, v))} /><NumIn l="Column spacing" v={colS} set={setColS} /></div>
+    <div class="row end"><button class="btn pri" onClick={() => { closeDialog(); rectPattern(); }}>Copy</button></div>
   </Dialog>);
 };
 /** Construct › Offset Plane, then a sketch on it. */
@@ -209,8 +218,8 @@ const CadGroups = () => {
         dd={e => openMenu(e, [...([["On the floor (XY)", "XY"], ["On the front (XZ)", "XZ"], ["On the side (YZ)", "YZ"]] as const).map(([l, pl]) => ({ label: l, run: () => { pick3(null); newSketch(pl); } })),
           ...(cad()?.planes ?? []).map(({ name: n }) => ({ label: `On ${n}`, run: () => { pick3(null); newSketch({ named: n }); } })),
           { label: "On a face of a solid…", run: () => pick3("sketchface") }, { label: "On an offset plane…", run: offsetPlaneDialog }])} /></G>
-      <G l="Create"><B big i="solid" l="Extrude" run={() => { pick3(null); import("./extrude").then(k => k.openExtrude()); }} title="Extrude the last sketch's closed regions into a solid (distance and direction under Sizes)" />
-        <B big i="axi" l="Revolve" run={() => { pick3(null); revolve(); }} title="Turn the last sketch's closed regions about one of its axes into a solid" />
+      <G l="Create"><B big i="solid" l="Extrude" run={() => { pick3(null); import("./extrude").then(k => k.openExtrude()); }} title="Extrude the sketch selected in the tree (or the last one) into a solid; the panel sets distance and direction" />
+        <B big i="axi" l="Revolve" run={() => { pick3(null); revolve(); }} title="Turn the sketch selected in the tree (or the last one) about one of its axes into a solid" />
         <B big i={TOOLS3.hole3.icon} l="Hole" on={cad3Tool() === "hole3"} run={() => pick3("hole3")} title={TOOLS3.hole3.hint} />
         <S><B i="curve" l="Sweep" run={() => { pick3(null); import("./solidtools").then(k => k.sweepDialog()); }} title="Carry a closed profile along a path drawn in another sketch (pipes, rails, springs)" />
           <B i="poly" l="Loft" run={() => { pick3(null); import("./solidtools").then(k => k.loftDialog()); }} title="A solid through closed sections drawn on different planes (a square base to a round top)" /></S></G>
@@ -236,7 +245,7 @@ const CadGroups = () => {
       <G l="Modify"><For each={["trim", "extend", "offset", "fillet", "chamfer"]}>{k => <B big i={EDITS[k].icon} l={EDITS[k].label} on={cadTool() === k} run={() => pickEdit(k)} title={EDITS[k].hint.join(", then ")} />}</For></G>
       <G l="Pattern"><B big i="symmetry" l="Mirror" on={cadTool() === "mirror"} run={() => pickEdit("mirror")} title="Mirror the selected curves in a line" />
         <B big i="cpattern" l="Circular" on={cadTool() === "cpattern"} run={() => pickEdit("cpattern")} title="Copy the selected curves around a centre" />
-        <B big i="pattern" l="Rectangular" run={() => { pickEdit(null); rectPattern(); }} title="Copy the selected curves in rows (and columns), by the counts and spacings under Sizes" /></G>
+        <B big i="pattern" l="Rectangular" run={() => { pickEdit(null); rectPatternDialog(); }} title="Copy the selected curves in rows (and columns): counts and spacings in a small dialog" /></G>
       <G l="Constrain"><B big i="dist" l="Dimension" on={cadTool() === "dimension"} run={() => pickEdit("dimension")} title="Size a line, circle or arc (or the distance or angle between two items): type the value" />
         <B big i="pin" l={EDITS[conWay()].label} on={CONSTRAINTS.includes(cadTool() ?? "")} run={() => pickEdit(conWay())} title={`${EDITS[conWay()].label}: ${EDITS[conWay()].hint.join(", then ")} (▾ for the others)`}
           dd={e => openMenu(e, CONSTRAINTS.map(k => ({ label: EDITS[k].label, on: k === conWay(), run: () => { setConWay(k); pickEdit(k); } })))} />

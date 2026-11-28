@@ -4,12 +4,12 @@
 // command of the geometry engine (crates/cad); the tree and the timeline redraw from its scene.
 import { For, Show, createSignal } from "solid-js";
 import { openMenu, openDialog, closeDialog, setTab, toast, Item } from "./store";
-import { cad, cadRun, cadQuery, pick3, pickTool, ways } from "./cad";
+import { cad, cadRun, cadQuery, pick3, pickTool, ways, selFeature, setSelFeature } from "./cad";
 import { Dialog } from "./ui";
 
 export type FeatureItem = { id: number; name: string; kind: string; suppressed: boolean };
-/** The feature picked in the tree or the timeline. */
-export const [selFeature, setSelFeature] = createSignal<number | null>(null);
+/** The feature picked in the tree or the timeline (kept in cad.tsx since 0.10.12). */
+export { selFeature, setSelFeature } from "./cad";
 
 /** Each kind of feature's icon. */
 export const KIND_ICON: Record<string, string> = {
