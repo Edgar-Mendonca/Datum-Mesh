@@ -775,6 +775,7 @@ dependencies = [
  "serde_json",
  "solidcraft-doc",
  "solidcraft-engine",
+ "solidcraft-geom",
  "solidcraft-sketch",
 ]
 

@@ -1393,6 +1393,8 @@ pub struct SpaceModes {
     pub iterations: usize,
     pub ms: f64,
     pub warnings: Vec<String>,
+    /// 0.10.14: each mode's residual ‖Kφ − λMφ‖/‖Kφ‖.
+    pub residuals: Vec<f64>,
 }
 #[derive(Clone, Debug, Serialize)]
 pub struct SpaceBuckle {
@@ -1408,6 +1410,8 @@ pub struct SpaceBuckling {
     pub iterations: usize,
     pub ms: f64,
     pub warnings: Vec<String>,
+    /// 0.10.14: each mode's residual.
+    pub residuals: Vec<f64>,
 }
 
 /// Node movements and member shapes of one mode, for the window.
@@ -1440,6 +1444,7 @@ pub fn modes(m: &Model, count: usize) -> Result<SpaceModes, String> {
         }
     }
     let (found, iterations) = crate::modal::lowest(&asm.sys, &mass, &asm.held, count)?;
+    let residuals: Vec<f64> = found.iter().map(|md| md.residual).collect();
     let modes = found
         .into_iter()
         .map(|md| {
@@ -1450,7 +1455,8 @@ pub fn modes(m: &Model, count: usize) -> Result<SpaceModes, String> {
         .collect();
     let back: std::collections::HashMap<usize, u32> = asm.plate_nodes.iter().enumerate().map(|(i, &k)| (k, i as u32)).collect();
     let plates = (!asm.shells.is_empty()).then(|| (asm.plate_nodes.iter().map(|&k| asm.pos[k]).collect(), asm.shells.iter().map(|s| s.n.map(|k| back[&k])).collect()));
-    Ok(SpaceModes { modes, plates, equations: asm.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings: vec![] })
+    let warnings = crate::modal::note("natural frequencies", iterations, &residuals).into_iter().collect();
+    Ok(SpaceModes { modes, plates, equations: asm.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
 }
 
 /// Linear buckling of a 3D frame: the lowest load factors λ at which every load times λ buckles
@@ -1490,6 +1496,7 @@ pub fn buckling(m: &Model, count: usize) -> Result<SpaceBuckling, String> {
         Err(x) if x.contains("squeezed") && !bars.is_empty() => (vec![], 0),
         r => r?,
     };
+    let residuals = crate::modal::buckling_residuals(&asm.sys, &g, &asm.held, &found);
     let modes: Vec<SpaceBuckle> = found
         .into_iter()
         .map(|(lambda, u)| {
@@ -1497,7 +1504,7 @@ pub fn buckling(m: &Model, count: usize) -> Result<SpaceBuckling, String> {
             SpaceBuckle { lambda, disp, members }
         })
         .collect();
-    let mut warnings = vec![];
+    let mut warnings: Vec<String> = crate::modal::note("buckling modes", iterations, &residuals).into_iter().collect();
     let first = modes.first().map(|b| b.lambda).unwrap_or(f64::INFINITY);
     if let Some(b) = bars.iter().filter(|b| b.lambda < first).min_by(|a, b| a.lambda.total_cmp(&b.lambda)) {
         let k = asm.elems.iter().position(|e| e.id == b.id).map_or(0, |k| k + 1);
@@ -1509,5 +1516,5 @@ pub fn buckling(m: &Model, count: usize) -> Result<SpaceBuckling, String> {
     if modes.is_empty() {
         warnings.push("The frame as a whole found no buckling mode under these loads.".into());
     }
-    Ok(SpaceBuckling { modes, bars, equations: asm.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings })
+    Ok(SpaceBuckling { modes, bars, equations: asm.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
 }

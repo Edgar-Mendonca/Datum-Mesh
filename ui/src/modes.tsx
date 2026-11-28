@@ -45,6 +45,8 @@ export const FrameModeLayer = () => {
 };
 
 /** A mode's label in the list, and its longer title. */
+/** 0.10.14 (the standards review FEA-03): each mode's residual, as the engine reports it. */
+const res = (r: ModeResults): number[] => (r as any).residuals ?? [];
 const label = (r: ModeResults, i: number) => isBuckle(r) ? `${i + 1}: λ ${num(r.modes[i].lambda, 4)}` : `${i + 1}: ${num(r.modes[i].f, 4)} Hz`;
 const title = (r: ModeResults, i: number) => isBuckle(r) ? `Mode ${i + 1}: the loads times ${num(r.modes[i].lambda, 5)} buckle the frame` : `Mode ${i + 1}: ${num(r.modes[i].f, 5)} Hz, a period of ${num(1000 / r.modes[i].f, 4)} ms`;
 
@@ -75,16 +77,18 @@ const showMode = (i: number) => { setModeSel(i); setModeOn(true); import("./stor
 export const ModesTable = () => (
   <Show when={modes()}>{r => { const x = r(); return isBuckle(x) ? <>
     <h2>Buckling</h2>
-    <Show when={x.modes.length}><table class="tbl"><thead><tr><th>Mode</th><th class="r">Load factor λ</th></tr></thead><tbody>
-      <For each={x.modes}>{(m, i) => <tr class="link" onClick={() => showMode(i())}><td>{i() + 1}</td><td class="r">{num(m.lambda, 5)}</td></tr>}</For></tbody></table></Show>
+    <Show when={x.modes.length}><table class="tbl"><thead><tr><th>Mode</th><th class="r">Load factor λ</th><th class="r" title="How well the mode satisfies its equation: ‖Kφ − λ(−K_G)φ‖ / ‖Kφ‖ (0 is exact)">Residual</th></tr></thead><tbody>
+      <For each={x.modes}>{(m, i) => <tr class="link" onClick={() => showMode(i())}><td>{i() + 1}</td><td class="r">{num(m.lambda, 5)}</td><td class="r mono" classList={{ bad: (res(x)[i()] ?? 0) > 1e-6 }}>{res(x)[i()] !== undefined ? res(x)[i()].toExponential(1) : "—"}</td></tr>}</For></tbody></table></Show>
     <Show when={x.bars.length}><h3>Truss bars in compression, each on its own</h3><table class="tbl"><thead><tr><th>Member</th><th class="r">Axial force</th><th class="r">Buckling load π²EI/L²</th><th class="r">Load factor</th></tr></thead><tbody>
       <For each={[...x.bars].sort((a, b) => a.lambda - b.lambda)}>{b => <tr classList={{ bad: b.lambda < 1 }}><td>{itemName(model()!, b.id)}</td><td class="r">{fmt("force", b.n)}</td><td class="r">{fmt("force", b.ncr)}</td><td class="r">{num(b.lambda, 4)}</td></tr>}</For></tbody></table></Show>
     <For each={x.warnings}>{w => <p class="warn small">{w}</p>}</For>
     <p class="muted small">Every load on the model, self-weight and warming included, times λ buckles it. {x.kind === "buckle3" ? "Linear buckling of a perfect 3D frame by bending about either axis of each member; twisting and lateral-torsional buckling of open sections (I, channel) are not checked." : "Linear buckling of a perfect frame in its own plane."} Imperfections, yielding and the buckling not checked here lower the real load, so keep λ well above 1. Click a row to see the shape.</p>
   </> : <>
     <h2>Natural frequencies</h2>
-    <table class="tbl"><thead><tr><th>Mode</th><th class="r">Frequency (Hz)</th><th class="r">Period (ms)</th><th class="r">ω (rad/s)</th></tr></thead><tbody>
-      <For each={x.modes}>{(m, i) => <tr class="link" onClick={() => showMode(i())}><td>{i() + 1}</td><td class="r">{num(m.f, 5)}</td><td class="r">{num(1000 / m.f, 4)}</td><td class="r">{num(2 * Math.PI * m.f, 5)}</td></tr>}</For></tbody></table>
+    <table class="tbl"><thead><tr><th>Mode</th><th class="r">Frequency (Hz)</th><th class="r">Period (ms)</th><th class="r">ω (rad/s)</th><th class="r" title="How well the mode satisfies its equation: ‖Kφ − ω²Mφ‖ / ‖Kφ‖ (0 is exact)">Residual</th></tr></thead><tbody>
+      <For each={x.modes}>{(m, i) => <tr class="link" onClick={() => showMode(i())}><td>{i() + 1}</td><td class="r">{num(m.f, 5)}</td><td class="r">{num(1000 / m.f, 4)}</td><td class="r">{num(2 * Math.PI * m.f, 5)}</td><td class="r mono" classList={{ bad: (res(x)[i()] ?? 0) > 1e-6 }}>{res(x)[i()] !== undefined ? res(x)[i()].toExponential(1) : "—"}</td></tr>}</For></tbody></table>
+    <For each={(x as any).warnings ?? []}>{(w: string) => <p class="warn small">{w}</p>}</For>
+    <p class="muted small">{x.iterations} subspace iterations{x.iterations >= 300 ? " (the limit: the solve stopped before it settled)" : ", settled"}.</p>
     <p class="muted small">Consistent masses from each material's density; supports held. {x.kind === "frame" ? "Beams bend and stretch; truss bars stretch and carry their mass along." : x.kind === "space" ? "Beams bend both ways, twist and stretch; truss bars carry their mass along." : x.kind === "solid" ? "The whole 3D solid vibrates, every wedge with its mass; the mode is drawn on its surface." : "Every element of the mesh vibrates in its plane."} Click a row to see the mode.</p>
   </>; }}</Show>
 );

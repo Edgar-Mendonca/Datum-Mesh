@@ -1890,6 +1890,85 @@ fn rubber() -> Vec<Check> {
     v
 }
 
+/// Benchmark 44 (0.10.14, the standards review FEA-02): two solids of different materials bonded
+/// end to end, each given its material by name, as a modelled design's solids are. Bars 0.5 m
+/// long, 0.1 × 0.1 m, steel then aluminium (ν = 0, so the bond holds no sideways strain), pulled
+/// by 100 MPa: the end moves pL₁/E₁ + pL₂/E₂, exact for 4-node tetrahedra. A third row checks that
+/// the materials follow the solids' names when the solids are meshed again (the elements numbered
+/// the other way round).
+pub(crate) fn two_materials() -> Vec<Check> {
+    use crate::solids::tet::grid;
+    let mut v = vec![];
+    let (l, h, p, e1, e2) = (1.0, 0.1, 100e6, 200e9, 70e9);
+    let name = "Steel and aluminium bars bonded end to end, pulled (each solid its own material)";
+    let src = "Bars in series: δ = pL₁/E₁ + pL₂/E₂ (exact)";
+    let mut tip = vec![];
+    for flipped in [false, true] {
+        let mut ms = grid([20, 2, 2], 1, |q| [l * q[0], h * q[1], h * q[2]]).unwrap();
+        // Each element's solid from where its middle is: Bar1 (x < 0.5 m) or Bar2.
+        ms.bodies = if flipped { vec!["Bar2".into(), "Bar1".into()] } else { vec!["Bar1".into(), "Bar2".into()] };
+        ms.el_body = ms
+            .tets
+            .iter()
+            .map(|el| {
+                let x = el.iter().take(4).map(|&n| ms.nodes[n as usize][0]).sum::<f64>() / 4.0;
+                let first = x < l / 2.0;
+                u32::from(first == flipped)
+            })
+            .collect();
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0].e = e1;
+        d.m.materials[0].nu = 0.0;
+        d.m.materials[0].rho = 0.0;
+        let al = crate::model::Material { id: 0, name: "Aluminium".into(), e: e2, nu: 0.0, rho: 0.0, ..d.m.materials[0].clone() };
+        let alu = add_id(&mut d, Item::Material(al));
+        ms.material = d.m.materials[0].id;
+        d.m.volume = Some(Box::new(ms));
+        d.apply(crate::doc::Op::BodyMaterial { body: "Bar2".into(), material: alu }).expect("material");
+        let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+        for (c, val) in [(0, 0.0), (1, 0.0), (2, 0.0)] {
+            let t = on(&d, &move |q: [f64; 3]| (q[c] - val).abs() < 1e-9);
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+        }
+        let end = on(&d, &|q| (q[0] - l).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: end, kind: LoadKind::Traction { fx: p, fy: 0.0, fz: 0.0, total: false } }));
+        let r = crate::solids::tet::solve(&d.m).expect("two bars");
+        tip.push(r.field("ux").max);
+        if !flipped {
+            v.push(check(44, name, "End movement pL₁/E₁ + pL₂/E₂", "len", p * 0.5 / e1 + p * 0.5 / e2, r.field("ux").max, 1e-9, src));
+            v.push(check(44, name, "Stress in both bars", "stress", p, r.field("sx").max, 1e-9, src));
+            v.push(check(44, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Statics"));
+        }
+    }
+    v.push(check(44, name, "Same end movement with the solids numbered the other way (materials follow the names)", "len", tip[0], tip[1], 1e-12, "The same bars"));
+    v
+}
+
+/// Benchmark 45 (0.10.14, the standards review FEA-04): the balance a solve reports. A block
+/// 100 × 200 × 100 mm (y up), fixed at its foot, with 1 MPa on its 100 × 100 mm top: the loads
+/// sum to 10 kN down, the reactions to 10 kN up, and the load's moment about the origin is the
+/// force at the top face's middle (0.05, 0.2, 0.05) m: Mx = +500 N·m, Mz = −500 N·m.
+pub(crate) fn resultant() -> Vec<Check> {
+    use crate::solids::tet::grid;
+    let mut v = vec![];
+    let mut d = Doc::new(Model::new(Analysis::Solid));
+    d.m.volume = Some(Box::new(grid([2, 4, 2], 2, |q| [0.1 * q[0], 0.2 * q[1], 0.1 * q[2]]).unwrap()));
+    let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+    let foot = on(&d, &|q| q[1].abs() < 1e-9);
+    let top = on(&d, &|q| (q[1] - 0.2).abs() < 1e-9);
+    add_id(&mut d, Item::Support(Support { id: 0, at: foot, kind: SupportKind::Fixed }));
+    add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: top, kind: LoadKind::Pressure { p: 1e6 } }));
+    let r = crate::solids::tet::solve(&d.m).expect("block");
+    let name = "Block with 1 MPa on its 100 × 100 mm top, fixed at its foot";
+    let src = "p × A = 1 MPa × 0.01 m² = 10 kN; moment r × F about the origin";
+    v.push(check(45, name, "Loads summed along y", "force", -10e3, r.applied[1], 1e-9, src));
+    v.push(check(45, name, "Reactions summed along y", "force", 10e3, r.reacted[1], 1e-9, src));
+    v.push(check(45, name, "Load moment about x", "moment", 500.0, r.applied[3], 1e-9, src));
+    v.push(check(45, name, "Load moment about z", "moment", -500.0, r.applied[5], 1e-9, src));
+    v.push(check(45, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Statics"));
+    v
+}
+
 /// Benchmark 28 (0.5.5): tetrahedra (4- and 10-node) on meshes made the way an imported one is:
 /// a bar pulled (exact), a cantilever (beam theory with shear), and a thick cylinder (Lamé).
 fn tetra() -> Vec<Check> {
@@ -2993,6 +3072,8 @@ pub fn run() -> Vec<Check> {
     v.extend(proofs());
     v.extend(crushing());
     v.extend(rubber2d());
+    v.extend(two_materials());
+    v.extend(resultant());
     v
 }
 
@@ -3432,6 +3513,20 @@ fn proof_models() -> Vec<(&'static str, Model)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn resultant_on_their_own() {
+        for r in super::resultant() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn two_materials_on_their_own() {
+        for r in super::two_materials() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
     #[test]
     fn spec_rows_on_their_own() {
         for r in super::spec_rows() {

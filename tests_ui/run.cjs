@@ -478,6 +478,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("another mode can be picked", await p.$eval(".legend .modelist button:nth-child(2)", el => el.classList.contains("on")));
   await go(p, "Results"); await p.waitForTimeout(200);
   check("the Results page lists the natural frequencies", (await p.textContent(".page")).includes("Natural frequencies") && (await p.$$(".page .tbl tbody tr")).length >= pmo.modes.length);
+  check("each mode shows its residual, and how many iterations it took (0.10.14, the review)", (await p.textContent(".page .tbl thead")).includes("Residual") && pmo.residuals.length === pmo.modes.length && (await p.textContent(".page")).includes("subspace iterations"), JSON.stringify(pmo.residuals));
   await go(p, "Model"); await p.waitForTimeout(150);
   await p.click(".legend button:has-text('Back to the static results')"); await p.waitForTimeout(100);
   check("Back to the static results hides the modes", (await p.$$(".modeline")).length === 0);
@@ -1511,6 +1512,20 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   for (const v of ["Mesh", "Results", "Report", "Model"]) { await go(p, v); await p.waitForTimeout(100); }
   for (const k of ["Print", "Options", "Roadmap", "Updates", "Export", "Home"]) { await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(100); await p.click(`.bs aside button:has-text("${k}")`); await p.waitForTimeout(200); }
   check("print preview draws the model", true);
+  // 0.10.14 (the standards review): a support left on a face the solid no longer has is kept to repair.
+  {
+    const lost = { id: 900, at: { on: "missing", name: "Body1/F3:side" }, kind: { kind: "fixed" } };
+    await p.evaluate(([f, lost]) => { window.__next = { m: { ...f.cad.meshed_model, supports: [lost], body_mats: [] }, path: null, dirty: false, undo: false, redo: false, created: [], warnings: [] }; }, [fix, lost]);
+    await open("blank-solid"); await p.waitForTimeout(400);
+    await stepHead(3); await p.waitForTimeout(150);
+    check("the tree lists what needs repair: the support and the face it was on (0.10.14, the review)", (await p.textContent(".tree")).includes("Needs repair") && (await p.textContent(".tree")).includes("was on"), (await p.textContent(".tree")).slice(0, 400));
+    await p.click('.tree .ti:has-text("Support (fixed)")'); await p.waitForTimeout(200);
+    check("its card says why and offers Put on a Face and Delete", (await p.$$('button:has-text("Put on a Face")')).length === 1 && (await p.textContent("body")).includes("no longer has the face"));
+    await p.click('button:has-text("Put on a Face")'); await p.waitForTimeout(150);
+    check("Put on a Face waits for a click on a face", (await p.textContent("#toast")).includes("Click the face"));
+    await p.keyboard.press("Escape");
+    await p.click('.ribbon button[title^="Solve the model"]').catch(() => {}); await p.keyboard.press("F5"); await p.waitForTimeout(200);
+  }
   // 0.10.13 (the user): the 2D part and the 2D frame are drawn with the same sketcher.
   await p.evaluate(f => { window.__next = f.bracket; }, fix);
   await open("blank-stress"); await p.waitForTimeout(300);

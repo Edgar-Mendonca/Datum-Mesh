@@ -244,6 +244,10 @@ pub struct PartModes {
     pub equations: usize,
     pub iterations: usize,
     pub ms: f64,
+    /// 0.10.14: each mode's residual ‖Kφ − λMφ‖/‖Kφ‖, and a warning when they did not settle.
+    pub residuals: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 enum Out {
@@ -585,10 +589,12 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
         let t0 = std::time::Instant::now();
         let mm = mass(m, &ms, &area_w);
         let (found, iterations) = crate::modal::lowest(&sys, &mm, &held, count)?;
+        let residuals: Vec<f64> = found.iter().map(|md| md.residual).collect();
+        let warnings = crate::modal::note("natural frequencies", iterations, &residuals).into_iter().collect();
         let equations = held.iter().filter(|h| !**h).count();
         let modes = found.into_iter().map(|md| PartMode { f: md.f, disp: (0..nn).map(|i| [md.shape[2 * i], md.shape[2 * i + 1]]).collect() }).collect();
         let draw = draw_tris(&ms);
-        return Ok(Out::Modes(Box::new(PartModes { mesh: ms, draw, modes, equations, iterations, ms: t0.elapsed().as_secs_f64() * 1e3 })));
+        return Ok(Out::Modes(Box::new(PartModes { mesh: ms, draw, modes, equations, iterations, ms: t0.elapsed().as_secs_f64() * 1e3, residuals, warnings })));
     }
     // Plasticity (0.5.0): the elastic-plastic solve gives the movements, the correction of the
     // internal forces (K u minus them) and each element's stresses and plastic strain.

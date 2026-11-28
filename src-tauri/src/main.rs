@@ -202,36 +202,23 @@ fn remesh(st: &CadSt, app: &St, size: f64, apart: bool) -> R<Out> {
     let mut a = app.lock();
     let mut m = a.doc.m.clone();
     let old: Vec<String> = m.volume.as_ref().map(|v| v.faces.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
-    let new_of = |f: u32| old.get(f as usize).and_then(|n| ms.faces.iter().position(|g| &g.name == n)).map(|i| i as u32);
-    let mut lost = 0;
-    m.supports.retain_mut(|s| match &mut s.at {
-        datum_core::model::Target::Face { face } => match new_of(*face) { Some(n) => { *face = n; true } None => { lost += 1; false } },
-        _ => true,
-    });
-    m.loads.retain_mut(|l| match &mut l.at {
-        datum_core::model::Target::Face { face } => match new_of(*face) { Some(n) => { *face = n; true } None => { lost += 1; false } },
-        _ => true,
-    });
-    // Contacts follow their faces too; one whose face is gone goes.
-    m.contacts.retain_mut(|c| match (&mut c.a, &mut c.b) {
-        (datum_core::model::Target::Face { face: a }, datum_core::model::Target::Face { face: b }) => match (new_of(*a), new_of(*b)) {
-            (Some(x), Some(y)) => { *a = x; *b = y; true }
-            _ => { lost += 1; false }
-        },
-        _ => false,
-    });
-    m.mesh.refine.retain_mut(|r| match &mut r.at {
-        datum_core::model::Target::Face { face } => match new_of(*face) { Some(n) => { *face = n; true } None => false },
-        _ => true,
-    });
+    // 0.10.14 (the standards review): what was on a face follows the face's name to the new mesh.
+    // A face the solid no longer has keeps what was on it as an item to repair (it is not taken
+    // off quietly), and one that comes back by name takes it back.
+    let (lost, found) = datum_core::model::follow_faces(&mut m, &old, &ms.faces.iter().map(|f| f.name.clone()).collect::<Vec<_>>());
     let mut v = ms;
     v.material = m.volume.as_ref().map(|o| o.material).filter(|id| m.materials.iter().any(|x| x.id == *id)).unwrap_or(m.materials[0].id);
     v.mats.clear();
+    // 0.10.14: each solid keeps the material given to it, by its name.
+    datum_core::doc::apply_body_mats(&mut v, &m.body_mats);
     m.volume = Some(Box::new(v));
     a.doc.replace(m)?;
     let mut o = out(&a);
     if lost > 0 {
-        o.warnings.push(format!("{lost} support{} or load{} were on faces the solid no longer has, and were taken off.", if lost == 1 { "" } else { "s" }, if lost == 1 { "" } else { "s" }));
+        o.warnings.push(format!("{lost} {} on faces the solid no longer has: {} kept to repair (Model tree, Needs repair: put {} on a face, or delete). Nothing is solved until then.", if lost == 1 { "item is" } else { "items are" }, if lost == 1 { "it is" } else { "they are" }, if lost == 1 { "it" } else { "each" }));
+    }
+    if found > 0 {
+        o.warnings.push(format!("{found} {} back on {} face{} again.", if found == 1 { "item waiting for repair is" } else { "items waiting for repair are" }, if found == 1 { "its" } else { "their" }, if found == 1 { "" } else { "s" }));
     }
     Ok(o)
 }

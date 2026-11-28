@@ -692,6 +692,8 @@ pub struct FrameModes {
     pub iterations: usize,
     pub ms: f64,
     pub warnings: Vec<String>,
+    /// 0.10.14: each mode's residual ‖Kφ − λMφ‖/‖Kφ‖.
+    pub residuals: Vec<f64>,
 }
 
 /// The lowest natural frequencies of a frame, with consistent masses (members' density × area).
@@ -704,6 +706,7 @@ pub fn modes(m: &Model, count: usize) -> Result<FrameModes, String> {
     }
     mass.extend(point_masses(m, 3, 2));
     let (found, iterations) = crate::modal::lowest(&sys, &mass, &held, count)?;
+    let residuals: Vec<f64> = found.iter().map(|md| md.residual).collect();
     let nn = m.nodes.len();
     let equations = held.iter().filter(|h| !**h).count();
     let modes = found
@@ -715,7 +718,8 @@ pub fn modes(m: &Model, count: usize) -> Result<FrameModes, String> {
             FrameMode { f: md.f, disp, members }
         })
         .collect();
-    Ok(FrameModes { modes, equations, iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings: vec![] })
+    let warnings = crate::modal::note("natural frequencies", iterations, &residuals).into_iter().collect();
+    Ok(FrameModes { modes, equations, iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
 }
 
 /// A shape along a member from the movements of its pieces' ends: cubic (Hermite) across each
@@ -769,6 +773,8 @@ pub struct FrameBuckling {
     pub iterations: usize,
     pub ms: f64,
     pub warnings: Vec<String>,
+    /// 0.10.14: each mode's residual.
+    pub residuals: Vec<f64>,
 }
 
 /// Linear (eigenvalue) buckling of a frame: the lowest load factors λ at which the loads as
@@ -807,6 +813,8 @@ pub fn buckling(m: &Model, count: usize) -> Result<FrameBuckling, String> {
         Err(x) if x.contains("squeezed") && !bars.is_empty() => (vec![], 0),
         r => r?,
     };
+    let residuals = crate::modal::buckling_residuals(&sys, &g, &held, &found);
+    warnings.extend(crate::modal::note("buckling modes", iterations, &residuals));
     let nn = m.nodes.len();
     let equations = held.iter().filter(|h| !**h).count();
     let modes: Vec<FrameBuckle> = found
@@ -829,7 +837,7 @@ pub fn buckling(m: &Model, count: usize) -> Result<FrameBuckling, String> {
     if modes.is_empty() {
         warnings.push("The frame as a whole found no buckling mode under these loads.".into());
     }
-    Ok(FrameBuckling { modes, bars, equations, iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings })
+    Ok(FrameBuckling { modes, bars, equations, iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
 }
 
 /// Point masses (0.4.2) as mass entries: each node's mass on its first `dims` movements, the

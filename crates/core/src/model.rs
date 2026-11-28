@@ -461,6 +461,10 @@ pub enum Target {
     /// Assemblies (0.6.0): the back (start) or front (end) face of a part's extrusion or turn; its
     /// side faces are its sketch's edges (`Edge`).
     PartEnd { part: u32, front: bool },
+    /// 0.10.14 (the standards review): a face the solid no longer has, by the name it had
+    /// (`Body1/F3:side`). What was on it is kept, to be put on a face again or deleted; a solve
+    /// refuses until then, and a new mesh puts it back if a face of that name comes back.
+    Missing { name: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -967,6 +971,10 @@ pub struct Model {
     pub parts: Vec<Part>,
     /// Contact between faces of meshed solids (0.8.0).
     pub contacts: Vec<Contact>,
+    /// 0.10.14: a material for a modelled solid by its name (`Body2`), kept when the solids are
+    /// meshed again; a solid not listed takes the mesh's material.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body_mats: Vec<(String, u32)>,
     /// Design members (0.10.4): chains of members checked as one beam or column.
     #[serde(default)]
     pub design_members: Vec<DesignMember>,
@@ -1004,6 +1012,7 @@ impl Default for Model {
             volume: None,
             parts: vec![],
             contacts: vec![],
+            body_mats: vec![],
             design_members: vec![],
             next: 1,
         }
@@ -1190,7 +1199,7 @@ impl Model {
             self.target_ok(&r.at)?;
         }
         for c in &self.contacts {
-            if !matches!(c.a, Target::Face { .. }) || !matches!(c.b, Target::Face { .. }) || c.a == c.b {
+            if !matches!(c.a, Target::Face { .. } | Target::Missing { .. }) || !matches!(c.b, Target::Face { .. } | Target::Missing { .. }) || c.a == c.b {
                 return Err("Contact is between two different faces of a meshed solid.".into());
             }
             self.target_ok(&c.a)?;
@@ -1301,7 +1310,7 @@ impl Model {
                     }
                 }
                 (SupportKind::Temperature { t }, _) => fin(*t, "A temperature")?,
-                (SupportKind::Roller | SupportKind::Symmetry, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. }) => {}
+                (SupportKind::Roller | SupportKind::Symmetry, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => {}
                 (SupportKind::Hold { x, y, z }, _) => {
                     if self.analysis != Analysis::Solid {
                         return Err("Holding chosen directions is for 3D solids.".into());
@@ -1340,18 +1349,18 @@ impl Model {
                 (LoadKind::Dist { w1, w2, .. }, Target::Member { .. }) => w1.is_finite() && w2.is_finite(),
                 (LoadKind::Patch { w1, w2, from, to, .. }, Target::Member { id }) => w1.is_finite() && w2.is_finite() && *from >= 0.0 && to > from && self.member_length(*id).is_some_and(|l| *to <= l * (1.0 + 1e-9)),
                 (LoadKind::Concentrated { f, at, .. }, Target::Member { id }) => f.is_finite() && *at >= 0.0 && self.member_length(*id).is_some_and(|l| *at <= l * (1.0 + 1e-9)),
-                (LoadKind::Pressure { p }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Plate { .. } | Target::Face { .. }) => p.is_finite(),
-                (LoadKind::Traction { fx, fy, fz, .. }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. }) => fx.is_finite() && fy.is_finite() && fz.is_finite(),
+                (LoadKind::Pressure { p }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Plate { .. } | Target::Face { .. } | Target::Missing { .. }) => p.is_finite(),
+                (LoadKind::Traction { fx, fy, fz, .. }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => fx.is_finite() && fy.is_finite() && fz.is_finite(),
                 (LoadKind::Bearing { fx, fy }, Target::Edge { .. }) => fx.is_finite() && fy.is_finite(),
                 (LoadKind::Gravity { gx, gy, gz }, Target::Body) => gx.is_finite() && gy.is_finite() && gz.is_finite(),
-                (LoadKind::Flux { q }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. }) => q.is_finite(),
-                (LoadKind::Convection { h, t_inf }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. }) => h.is_finite() && *h >= 0.0 && t_inf.is_finite(),
+                (LoadKind::Flux { q }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => q.is_finite(),
+                (LoadKind::Convection { h, t_inf }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => h.is_finite() && *h >= 0.0 && t_inf.is_finite(),
                 (LoadKind::Heat { q }, Target::Body) => q.is_finite(),
                 (LoadKind::Mass { m }, Target::Node { .. }) => m.is_finite() && *m >= 0.0,
-                (LoadKind::Settlement { dx, dy, dz }, Target::Node { .. } | Target::Face { .. } | Target::Edge { .. }) => dx.is_finite() && dy.is_finite() && dz.is_finite(),
+                (LoadKind::Settlement { dx, dy, dz }, Target::Node { .. } | Target::Face { .. } | Target::Missing { .. } | Target::Edge { .. }) => dx.is_finite() && dy.is_finite() && dz.is_finite(),
                 (LoadKind::Warming { dt }, Target::Body) => dt.is_finite(),
-                (LoadKind::Remote { at, f, m }, Target::Face { .. }) => at.iter().chain(f).chain(m).all(|x| x.is_finite()),
-                (LoadKind::Velocity { v }, Target::Body | Target::Face { .. }) => v.iter().all(|x| x.is_finite()),
+                (LoadKind::Remote { at, f, m }, Target::Face { .. } | Target::Missing { .. }) => at.iter().chain(f).chain(m).all(|x| x.is_finite()),
+                (LoadKind::Velocity { v }, Target::Body | Target::Face { .. } | Target::Missing { .. }) => v.iter().all(|x| x.is_finite()),
                 _ => return Err("That load cannot go there.".into()),
             };
             if !ok {
@@ -1389,8 +1398,82 @@ impl Model {
                 Some(_) => Err("That face of the mesh does not exist.".into()),
                 None => Err("Faces of an imported mesh need an imported mesh.".into()),
             },
+            // Kept to be repaired: the model holds it; a solve refuses it (steps::run).
+            Target::Missing { .. } if self.analysis.is_solid() => Ok(()),
+            Target::Missing { .. } => Err("Faces that went missing belong to 3D solids.".into()),
         }
     }
+}
+
+/// 0.10.14: a new mesh of the solids. Supports, loads, contacts and finer sizes on face `i` of the
+/// old mesh (`old[i]`, its name) go to the face of that name in the new one (`new`); those whose
+/// face is gone are kept on `Target::Missing` with the name, and those already missing whose name
+/// comes back are put on it. Returns (newly missing, found again).
+pub fn follow_faces(m: &mut Model, old: &[String], new: &[String]) -> (usize, usize) {
+    let (mut lost, mut found) = (0, 0);
+    let mut map = |t: &mut Target| match t {
+        Target::Face { face } => {
+            let name = old.get(*face as usize).cloned().unwrap_or_default();
+            match new.iter().position(|n| *n == name) {
+                Some(i) => *face = i as u32,
+                None => {
+                    lost += 1;
+                    *t = Target::Missing { name };
+                }
+            }
+        }
+        Target::Missing { name } => {
+            if let Some(i) = new.iter().position(|n| n == name) {
+                found += 1;
+                *t = Target::Face { face: i as u32 };
+            }
+        }
+        _ => {}
+    };
+    for s in m.supports.iter_mut() {
+        map(&mut s.at);
+    }
+    for l in m.loads.iter_mut() {
+        map(&mut l.at);
+    }
+    for c in m.contacts.iter_mut() {
+        map(&mut c.a);
+        map(&mut c.b);
+    }
+    for r in m.mesh.refine.iter_mut() {
+        map(&mut r.at);
+    }
+    (lost, found)
+}
+
+/// 0.10.14: what waits on a face the solid no longer has, in words ("Support 4 (fixed) was on
+/// Body1/F3:side").
+pub fn missing(m: &Model) -> Vec<String> {
+    let on = |t: &Target| if let Target::Missing { name } = t { Some(name.clone()) } else { None };
+    let mut out = vec![];
+    for s in &m.supports {
+        if let Some(n) = on(&s.at) {
+            out.push(format!("support {} was on {n}", s.id));
+        }
+    }
+    for l in &m.loads {
+        if let Some(n) = on(&l.at) {
+            out.push(format!("load {} was on {n}", l.id));
+        }
+    }
+    for c in &m.contacts {
+        for t in [&c.a, &c.b] {
+            if let Some(n) = on(t) {
+                out.push(format!("contact {} was on {n}", c.id));
+            }
+        }
+    }
+    for r in &m.mesh.refine {
+        if let Some(n) = on(&r.at) {
+            out.push(format!("a finer mesh size was on {n}"));
+        }
+    }
+    out
 }
 
 /// Read a `.dmesh` file. A damaged file opens as far as possible: items that cannot be read are

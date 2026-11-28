@@ -1000,6 +1000,9 @@ pub struct SolidModes {
     pub iterations: usize,
     pub ms: f64,
     pub warnings: Vec<String>,
+    /// 0.10.14: each mode's residual ‖Kφ − λMφ‖/‖Kφ‖.
+    #[serde(default)]
+    pub residuals: Vec<f64>,
 }
 
 /// The lowest natural frequencies of a 3D solid, with consistent masses (density × volume).
@@ -1042,9 +1045,11 @@ pub fn modes(m: &Model, count: usize) -> Result<SolidModes, String> {
         }
     }
     let (found, iterations) = crate::modal::lowest(&b.sys, &mass, &b.held, count)?;
+    let residuals: Vec<f64> = found.iter().map(|md| md.residual).collect();
     let (surface, ids) = surface(&sw);
     let modes = found.into_iter().map(|md| SolidMode { f: md.f, disp: ids.iter().map(|&n| [md.shape[3 * n], md.shape[3 * n + 1], md.shape[3 * n + 2]]).collect() }).collect();
-    Ok(SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings: vec![] })
+    let warnings = crate::modal::note("natural frequencies", iterations, &residuals).into_iter().collect();
+    Ok(SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
 }
 
 // ---------- heat conduction (0.3.4) ----------

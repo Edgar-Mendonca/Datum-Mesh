@@ -110,6 +110,8 @@ pub enum Op {
     /// sizes on an old edge move to the new edges lying along it (or to the new edge its middle
     /// lies on, when it grew or shrank); one that lands on no edge is removed.
     Outline { shapes: Vec<(Geom, bool)>, part: u32 },
+    /// 0.10.14: the material of a modelled solid, by its name (0: back to the mesh's material).
+    BodyMaterial { body: String, material: u32 },
     /// A new shape: the outline moved out by `d` (in, for a negative `d`).
     Offset { shape: u32, d: f64 },
     /// Copies of shapes (with the supports and loads on their edges): copy k is turned through
@@ -796,7 +798,7 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
         Op::Delete { ids } => {
             let set: HashSet<u32> = ids.iter().copied().collect();
             for mt in m.materials.iter().filter(|x| set.contains(&x.id)) {
-                let n = m.members.iter().filter(|mb| mb.material == mt.id && !set.contains(&mb.id)).count() + m.shapes.iter().filter(|s| s.material == mt.id && !set.contains(&s.id)).count();
+                let n = m.members.iter().filter(|mb| mb.material == mt.id && !set.contains(&mb.id)).count() + m.shapes.iter().filter(|s| s.material == mt.id && !set.contains(&s.id)).count() + m.body_mats.iter().filter(|(_, x)| *x == mt.id).count();
                 if n > 0 {
                     return Err(format!("{} is still used by {n} item{}.", mt.name, if n > 1 { "s" } else { "" }));
                 }
@@ -920,6 +922,18 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 Target::Line { shape, edge, at } if *shape == a || *shape == b => Some(to.get(&(usize::from(*shape == b), *edge)).map(|v| v.iter().map(|t| match t { Target::Edge { shape, edge } => Target::Line { shape: *shape, edge: *edge, at: *at }, t => t.clone() }).collect()).unwrap_or_default()),
                 _ => None,
             });
+        }
+        Op::BodyMaterial { body, material } => {
+            if material != 0 && !m.materials.iter().any(|x| x.id == material) {
+                return Err("That material is not in the model.".into());
+            }
+            m.body_mats.retain(|(b, _)| *b != body);
+            if material != 0 {
+                m.body_mats.push((body.clone(), material));
+            }
+            if let Some(v) = m.volume.as_mut() {
+                apply_body_mats(v, &m.body_mats);
+            }
         }
         Op::Outline { shapes, part } => {
             if shapes.is_empty() {
@@ -1306,6 +1320,11 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
 }
 
 /// The next free name for a new shape or hole ("Shape 3", "Hole 2").
+/// 0.10.14: each solid of a mesh takes the material the model gives it by name (0 when none).
+pub fn apply_body_mats(v: &mut crate::solids::tet::TetMesh, by_name: &[(String, u32)]) {
+    v.body_mats = v.bodies.iter().map(|b| by_name.iter().find(|(n, _)| n == b).map(|x| x.1).unwrap_or(0)).collect();
+}
+
 fn shape_name(m: &Model, hole: bool) -> String {
     format!("{} {}", if hole { "Hole" } else { "Shape" }, m.shapes.iter().filter(|s| s.hole == hole).count() + 1)
 }
@@ -1618,6 +1637,7 @@ fn prune(m: &mut Model) {
         Target::Point { .. } | Target::Body | Target::End { .. } => true,
         Target::Face { face } => m.volume.as_ref().is_some_and(|v| (*face as usize) < v.faces.len()),
         Target::PartEnd { part, .. } => m.parts.iter().any(|p| p.id == *part),
+        Target::Missing { .. } => true,
     };
     m.supports.retain(|s| alive(&s.at));
     m.loads.retain(|s| alive(&s.at));
@@ -1630,6 +1650,43 @@ fn prune(m: &mut Model) {
 
 #[cfg(test)]
 mod tests {
+
+    /// 0.10.14 (the standards review FEA-01): a new mesh of the solids where one face is gone.
+    /// The support on it is kept as missing (named), a solve refuses and says what is missing,
+    /// the model still saves and edits; when a face of that name comes back, it goes back on it.
+    #[test]
+    fn what_was_on_a_lost_face_is_kept_to_repair() {
+        use crate::model::{follow_faces, missing, Analysis, LoadKind, Model, Support, SupportKind, Target};
+        let mut ms = crate::solids::tet::grid([4, 2, 2], 1, |q| [q[0], 0.1 * q[1], 0.1 * q[2]]).unwrap();
+        for (i, f) in ms.faces.iter_mut().enumerate() {
+            f.name = format!("Body1/F{i}");
+        }
+        let names: Vec<String> = ms.faces.iter().map(|f| f.name.clone()).collect();
+        let root = ms.face_where(&|q: [f64; 3]| q[0].abs() < 1e-9).unwrap();
+        let tip = ms.face_where(&|q: [f64; 3]| (q[0] - 1.0).abs() < 1e-9).unwrap();
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.volume = Some(Box::new(ms));
+        d.apply(Op::Add { item: Item::Support(Support { id: 0, at: Target::Face { face: root }, kind: SupportKind::Fixed }) }).unwrap();
+        d.apply(Op::Add { item: Item::Load(crate::model::Load { id: 0, at: Target::Face { face: tip }, kind: LoadKind::Pressure { p: 1e6 }, case: 0 }) }).unwrap();
+        // The new mesh has no face called what the root was called.
+        let mut m = d.m.clone();
+        let mut newer = names.clone();
+        newer[root as usize] = "Body1/F99".into();
+        assert_eq!(follow_faces(&mut m, &names, &newer), (1, 0));
+        assert_eq!(m.supports[0].at, Target::Missing { name: names[root as usize].clone() });
+        assert_eq!(m.loads[0].at, Target::Face { face: tip }, "the tip face is still there");
+        d.replace(m.clone()).expect("the model holds what waits for repair");
+        assert_eq!(missing(&d.m).len(), 1);
+        let err = crate::solve_for(&d.m, None).err().expect("a solve refuses");
+        assert!(err.contains("no longer has") && err.contains(&names[root as usize]), "{err}");
+        // The model reads back the same from a file.
+        let (back, _) = crate::model::from_json(&crate::model::to_json(&d.m)).unwrap();
+        assert_eq!(back.supports, d.m.supports);
+        // A face of that name comes back: the support goes back on it.
+        let mut m2 = d.m.clone();
+        assert_eq!(follow_faces(&mut m2, &newer, &names), (0, 1));
+        assert_eq!(m2.supports[0].at, Target::Face { face: root });
+    }
 
     /// 0.10.13: a part's outline drawn again with the sketcher. A rectangle 100 × 80 mm with a
     /// support on its left edge, loads on its top and right edges and a hole in it, redrawn 120 wide

@@ -18,13 +18,50 @@ pub struct Mode {
     /// ω² (rad²/s²), the eigenvalue.
     pub lambda: f64,
     pub shape: Vec<f64>,
+    /// 0.10.14: how well the mode satisfies its equation, ‖K φ − λ M φ‖ / ‖K φ‖ over the free
+    /// unknowns (0 exact).
+    pub residual: f64,
+}
+
+/// The subspace iteration's limit: a solve that reaches it stopped without settling.
+pub const MAX_ITERS: usize = 300;
+
+/// 0.10.14 (the standards review FEA-03): ‖K φ − λ B φ‖ / ‖K φ‖ over the unknowns not held.
+pub fn residual(k: &System, b: &[(usize, usize, f64)], held: &[bool], lambda: f64, shape: &[f64]) -> f64 {
+    let kphi = k.mul(shape);
+    let mut bphi = vec![0.0; shape.len()];
+    for &(i, j, v) in b {
+        bphi[i] += v * shape[j];
+    }
+    let (mut r, mut n) = (0.0, 0.0);
+    for i in 0..shape.len() {
+        if held.get(i).copied().unwrap_or(false) {
+            continue;
+        }
+        r += (kphi[i] - lambda * bphi[i]).powi(2);
+        n += kphi[i].powi(2);
+    }
+    if n > 0.0 { (r / n).sqrt() } else { 0.0 }
+}
+
+/// 0.10.14: a warning when the modes did not settle (the iteration limit was reached) or one of
+/// them satisfies its equation poorly; `what` names them ("natural frequencies", "buckling modes").
+pub fn note(what: &str, iters: usize, residuals: &[f64]) -> Option<String> {
+    let (worst, at) = residuals.iter().enumerate().fold((0.0f64, 0), |(w, k), (i, r)| if *r > w { (*r, i) } else { (w, k) });
+    if iters >= MAX_ITERS {
+        Some(format!("The {what} did not settle within {MAX_ITERS} iterations (the largest residual is {worst:.1e}, mode {}): treat the higher modes with care, or ask for fewer.", at + 1))
+    } else if worst > 1e-6 {
+        Some(format!("Mode {} of the {what} satisfies its equation only to {worst:.1e} (‖Kφ − λMφ‖/‖Kφ‖): treat it with care.", at + 1))
+    } else {
+        None
+    }
 }
 
 /// The lowest `count` modes of K φ = λ M φ, with the unknowns in `held` fixed at zero. `m` holds
 /// the mass entries as (row, col, value) triplets, both halves of the symmetric matrix.
 pub fn lowest(k: &System, m: &[(usize, usize, f64)], held: &[bool], count: usize) -> Result<(Vec<Mode>, usize), String> {
     let (found, iters) = subspace(k, m, held, count, Kind::Vibration)?;
-    let modes = found.into_iter().map(|(lambda, shape)| Mode { f: lambda.max(0.0).sqrt() / std::f64::consts::TAU, lambda, shape }).collect();
+    let modes = found.into_iter().map(|(lambda, shape)| Mode { f: lambda.max(0.0).sqrt() / std::f64::consts::TAU, residual: residual(k, m, held, lambda, &shape), lambda, shape }).collect();
     Ok((modes, iters))
 }
 
@@ -34,6 +71,12 @@ pub fn lowest(k: &System, m: &[(usize, usize, f64)], held: &[bool], count: usize
 pub fn buckling(k: &System, g: &[(usize, usize, f64)], held: &[bool], count: usize) -> Result<(Vec<(f64, Vec<f64>)>, usize), String> {
     let neg: Vec<(usize, usize, f64)> = g.iter().map(|&(i, j, v)| (i, j, -v)).collect();
     subspace(k, &neg, held, count, Kind::Buckling)
+}
+
+/// 0.10.14: each buckling mode's residual ‖K φ − λ (−K_G) φ‖ / ‖K φ‖.
+pub fn buckling_residuals(k: &System, g: &[(usize, usize, f64)], held: &[bool], found: &[(f64, Vec<f64>)]) -> Vec<f64> {
+    let neg: Vec<(usize, usize, f64)> = g.iter().map(|&(i, j, v)| (i, j, -v)).collect();
+    found.iter().map(|(l, s)| residual(k, &neg, held, *l, s)).collect()
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -152,7 +195,7 @@ fn subspace(k: &System, m: &[(usize, usize, f64)], held: &[bool], count: usize, 
     }
     let mut lam = vec![0.0; p];
     let mut iters = 0;
-    for it in 0..300 {
+    for it in 0..MAX_ITERS {
         iters = it + 1;
         let mx = mmul(&x);
         let y = llt.solve(&mx);
@@ -318,6 +361,31 @@ fn general_eigen(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f6
 
 #[cfg(test)]
 mod tests {
+
+    /// 0.10.14 (the standards review FEA-03): each mode says how well it satisfies its equation.
+    /// Three springs in a row with unit masses: the residuals are at round-off, so no warning;
+    /// a solve that ran to the iteration limit, or a poor residual, gives one.
+    #[test]
+    fn modes_report_their_residual_and_whether_they_settled() {
+        let mut k = System::new(3);
+        for (i, j, v) in [(0, 0, 2.0), (0, 1, -1.0), (1, 0, -1.0), (1, 1, 2.0), (1, 2, -1.0), (2, 1, -1.0), (2, 2, 1.0)] {
+            k.k.push((i, j, v));
+        }
+        let m: Vec<(usize, usize, f64)> = (0..3).map(|i| (i, i, 1.0)).collect();
+        let (modes, iters) = lowest(&k, &m, &[false; 3], 2).unwrap();
+        assert!(iters < MAX_ITERS);
+        for md in &modes {
+            assert!(md.residual < 1e-10, "{}", md.residual);
+            assert!((md.residual - residual(&k, &m, &[false; 3], md.lambda, &md.shape)).abs() < 1e-15);
+        }
+        let res: Vec<f64> = modes.iter().map(|m| m.residual).collect();
+        assert!(note("natural frequencies", iters, &res).is_none());
+        assert!(note("natural frequencies", MAX_ITERS, &res).unwrap().contains("did not settle"));
+        assert!(note("natural frequencies", 10, &[1e-12, 3e-4]).unwrap().contains("Mode 2"));
+        // A wrong eigenvalue is seen at once.
+        assert!(residual(&k, &m, &[false; 3], modes[0].lambda * 1.1, &modes[0].shape) > 1e-3);
+    }
+
     use super::*;
 
     #[test]

@@ -6,7 +6,7 @@ import { selFeature, setSelFeature, editFeature, featureMenu, bodyMenu, kindIcon
 const DMInsp = lazy(() => import("./design").then(k => ({ default: k.DMInsp })));
 import { For, Show, JSX, createMemo, createSignal, createEffect, createRoot, lazy, Suspense } from "solid-js";
 import { Model, Node, Member, Shape, Support, Load, Contact, SupportKind, LoadKind, Target, Geom, Part, num, parseNum, isFrame, isSolidA } from "./api";
-import { setBackstage, tab, setTab, model, sel, setSel, edgeSel, setEdgeSel, act, setTool, results, stale, setView, meshed, partRes, solidRes, caseOf, openMenu, setActivePart, isShown, toggleShown } from "./store";
+import { toast, setBackstage, tab, setTab, model, sel, setSel, edgeSel, setEdgeSel, act, setTool, results, stale, setView, meshed, partRes, solidRes, caseOf, openMenu, setActivePart, isShown, toggleShown } from "./store";
 import { stepsDialog } from "./steps";
 import { Q, toU, fromU, unit, fmt } from "./units";
 import { Help } from "./help";
@@ -25,6 +25,16 @@ export const [treeTab, setTreeTab] = createSignal<"model" | "results">("model");
 /** What the card shows with nothing picked: the model's settings, or the results summary. */
 export const [popWhat, setPopWhat] = createSignal<"model" | "results">("model");
 const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
+/** 0.10.14: supports, loads and contacts on faces the solid no longer has (after a new mesh). */
+const repairs = () => {
+  const m = model(); if (!m) return [] as { id: number; label: string; sub: string }[];
+  const gone = (t: Target) => t.on === "missing" ? t.name : null;
+  return [
+    ...m.supports.filter(x => gone(x.at)).map(x => ({ id: x.id, label: `Support (${x.kind.kind})`, sub: `was on ${faceLabel(gone(x.at)!)}` })),
+    ...m.loads.filter(x => gone(x.at)).map(x => ({ id: x.id, label: loadName(x), sub: `was on ${faceLabel(gone(x.at)!)}` })),
+    ...(m.contacts ?? []).filter(c => gone(c.a) || gone(c.b)).map(c => ({ id: c.id, label: "Contact", sub: `was on ${faceLabel((gone(c.a) ?? gone(c.b))!)}` })),
+  ];
+};
 export const popShown = () => cad()?.active == null && (inspOpen() || sel().some(exists) || !!edgeSel() || !!cad()?.features.some(x => x.id === selFeature()));
 export const closePop = () => { setInspOpen(false); setSel([]); setEdgeSel(null); setSelFeature(null); };
 import * as D from "./dialogs";
@@ -93,6 +103,8 @@ export const targetName = (m: Model, t: Target) => {
   if (t.on === "point") return `Point ${fmt("coord", t.x)}, ${fmt("coord", t.y)}`;
   if (t.on === "end") return t.front ? "Front face" : "Back face";
   if (t.on === "partend") { const a = m.assembly, f = a ? a.targets.findIndex(x => x?.on === "partend" && x.part === t.part && x.front === t.front) : -1; return f >= 0 ? a!.faces[f].name : `${m.parts?.find(p => p.id === t.part)?.name ?? "Part"}, ${t.front ? "end" : "start"} face`; }
+  // 0.10.14: what waits for repair names the face it was on.
+  if (t.on === "missing") return `Needs repair: was on ${m.volume?.source === "geometry" ? faceLabel(t.name) : t.name}`;
   if (t.on === "face") { const n = m.volume?.faces[t.face]?.name; return n ? (m.volume?.source === "geometry" ? faceLabel(n) : n) : `Face ${t.face + 1}`; }
   if (t.on === "plate") return `${m.shapes.find(s => s.id === t.shape)?.name ?? "Plate"}, whole face`;
   if (t.on === "line") return `${m.shapes.find(s => s.id === t.shape)?.name ?? "Shape"}, edge ${t.edge + 1}, line at ${num(t.at * 100, 3)} %`;
@@ -276,6 +288,8 @@ export const Tree = () => {
           <Show when={frame()}><Branch t="Sections" icon="section" n={mm().sections.length} help="sections" add={() => D.sections()}><For each={mm().sections}>{x => <Row2 icon="section" label={x.name} run={() => D.sections(x.id)} />}</For></Branch></Show>
           </Step>
           <Step n={3} t={fs()[2].t} done={fs()[2].done} why={fs()[2].why}>
+          <Show when={repairs().length}><Branch t="Needs repair" icon="info" n={repairs().length} help="supports" mark={{ ok: false, why: "On faces the solid no longer has: put each on a face, or delete it" }}>
+            <For each={repairs()}>{x => <Row2 icon="info" label={x.label} sub={x.sub} on={sel().includes(x.id)} run={() => setSel([x.id])} />}</For></Branch></Show>
           <Branch t={heat() ? "Temperatures" : "Supports"} icon={heat() ? "temp" : "fixed"} n={sups().length} help="supports" add={() => setTool(heat() ? "sup:temperature" : "sup:fixed")} addText={heat() ? "Fix a temperature (Loads tab)" : "Add a support (Loads › Fixed, Pinned…)"}
             mark={drawn() ? { ok: sups().length > 0 || (heat() && mm().loads.some(l => l.kind.kind === "convection")), why: heat() ? "Fix a temperature on an edge, or add convection: heat needs somewhere to go" : "Add supports: nothing holds the model yet" } : null}>
             <For each={sups()}>{s => <Leaf id={s.id} icon={SUP_ICON[s.kind.kind] ?? "fixed"} label={SUPPORT_NAMES[s.kind.kind]} sub={targetName(mm(), s.at)} />}</For></Branch>
@@ -492,6 +506,7 @@ const SupportInsp = (p: { s: Support; m: Model }) => {
   const put = (kind: SupportKind) => set("Support", { ...p.s, kind });
   return <>
     <Row label="On"><span>{targetName(p.m, p.s.at)}</span></Row>
+    <Repair id={p.s.id} at={p.s.at} />
     <Row label="Kind"><Choice v={k().kind} set={v => put(defaultSupport(v))} opts={kinds().map(x => [x, SUPPORT_NAMES[x]])} /></Row>
     <Show when={k().kind === "spring"}>{_ => { const sp = k() as Extract<SupportKind, { kind: "spring" }>; return <>
       <NumField label="kx" q="spring" v={sp.kx} min={0} set={kx => put({ ...sp, kx })} />
@@ -517,6 +532,7 @@ const LoadInsp = (p: { l: Load; m: Model }) => {
   const sp = () => p.m.analysis === "space";
   return <>
     <Row label="On"><span>{targetName(p.m, p.l.at)}</span></Row>
+    <Repair id={p.l.id} at={p.l.at} />
     <Row label="Kind"><span>{loadName(p.l)}</span></Row>
     <Show when={p.m.cases?.length}><Row label="Load case"><Choice v={String(caseOf(p.m, p.l))} set={v => set("Load", { ...p.l, case: +v })} opts={(p.m.cases ?? []).map(c => [String(c.id), c.name])} /></Row></Show>
     <Show when={k().kind === "force" && sp()}><Vec3 pre="F" q="force" v={[f("force").fx, f("force").fy, f("force").fz ?? 0]} set={v => put({ ...f("force"), fx: v[0], fy: v[1], fz: v[2] })} hint="Up (Z) is positive." /></Show>
@@ -634,12 +650,24 @@ const ModelInsp = (p: { m: Model }) => {
   </>;
 };
 
+/** 0.10.14 (the standards review FEA-01): an item whose face the solid no longer has, after the
+ *  solids were meshed again: put it on a face (click one), or delete it. Nothing is solved until
+ *  then. */
+const Repair = (p: { id: number; at: Target }) => (
+  <Show when={p.at.on === "missing"}>
+    <p class="warnline">The solid no longer has the face this was on: put it on a face, or delete it. Nothing is solved until then.</p>
+    <p class="ibtns"><button class="btn sm pri" onClick={() => { setTool(`repair:${p.id}`); toast("Click the face of the solid to put it on (Esc to stop).", true); }}>Put on a Face</button>
+      <button class="btn sm" onClick={() => act({ Delete: { ids: [p.id] } })}>Delete</button></p>
+  </Show>
+);
+
 /** A contact (0.8.0): its faces, friction, which face is kept out of which. */
 const ContactInsp = (p: { c: Contact; m: Model }) => {
   const put = (c: Contact) => act({ Set: { item: { Contact: c } } });
   return <>
     <div class="iprow"><label>Pressing</label><span>{targetName(p.m, p.c.a)}</span></div>
     <div class="iprow"><label>On</label><span>{targetName(p.m, p.c.b)}</span></div>
+    <Repair id={p.c.id} at={p.c.a.on === "missing" ? p.c.a : p.c.b} />
     <NumField label="Friction coefficient μ" q="ratio" v={p.c.friction} min={0} set={v => v >= 0 && v <= 5 && put({ ...p.c, friction: v })} hint="0 for none (they slide freely); about 0.15 to 0.3 for steel on steel, dry; 0.5 to 0.8 for rubber on concrete." />
     <p class="ibtns"><button class="btn sm" onClick={() => put({ ...p.c, a: p.c.b, b: p.c.a })}>Swap the faces</button></p>
     <p class="hint">Where the faces press they push each other apart, never pull; where they part they are free. Friction holds them until it reaches μ times the pressing force, then they slide. The nodes of the first face are kept out of the second: the finer face should be first.</p>

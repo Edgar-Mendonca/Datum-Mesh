@@ -3,7 +3,7 @@
 // Here, Delete), and the solids' menu (Rename, Delete, Sketch on a face). Every action is one
 // command of the geometry engine (crates/cad); the tree and the timeline redraw from its scene.
 import { For, Show, createSignal } from "solid-js";
-import { openMenu, openDialog, closeDialog, setTab, toast, Item } from "./store";
+import { openMenu, openDialog, closeDialog, setTab, toast, Item, model, act } from "./store";
 import { cad, cadRun, cadQuery, pick3, pickTool, ways, selFeature, setSelFeature } from "./cad";
 import { Dialog } from "./ui";
 
@@ -89,6 +89,12 @@ export const bodyMenu = (e: MouseEvent | { x: number; y: number }, name: string)
   openMenu(e, [
     { label: "Sketch on a face of it…", icon: "new", run: () => pick3("sketchface") },
     { label: "Rename", icon: "rename", run: () => renameDialog(`Rename ${name}`, name, n => cadRun("body.rename", { body: name, name: n })) },
+    // 0.10.14 (the standards review FEA-02): each solid its own material, kept when meshed again.
+    { label: "Material", icon: "material", sub: [
+      { label: "As the model (the mesh's material)", on: !(model()?.body_mats ?? []).some(([b]) => b === name), run: () => act({ BodyMaterial: { body: name, material: 0 } }) },
+      "-",
+      ...(model()?.materials ?? []).map(mt => ({ label: mt.name, on: (model()?.body_mats ?? []).some(([b, x]) => b === name && x === mt.id), run: () => act({ BodyMaterial: { body: name, material: mt.id } }) })),
+    ] },
     "-",
     { label: "Delete", icon: "del", run: () => cadRun("solid.remove", { bodies: [name] }) },
   ]);

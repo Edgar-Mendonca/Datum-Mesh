@@ -38,6 +38,76 @@ pub struct Body {
     pub closed: bool,
 }
 
+/// 0.10.14: the solid each element of a mesh (nodes in m) lies in, given each solid's closed surface
+/// (mm): by the boxes where only one box holds the element's middle, else by counting where a ray
+/// from it crosses each surface.
+fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&solidcraft_geom::Mesh]) -> Vec<u32> {
+    if surfaces.len() <= 1 {
+        return vec![0; ms.tets.len()];
+    }
+    let boxes: Vec<([f64; 3], [f64; 3])> = surfaces
+        .iter()
+        .map(|m| {
+            let (mut lo, mut hi) = ([f64::MAX; 3], [f64::MIN; 3]);
+            for p in &m.positions {
+                for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+                    lo[k] = lo[k].min(v);
+                    hi[k] = hi[k].max(v);
+                }
+            }
+            (lo, hi)
+        })
+        .collect();
+    let inside = |m: &solidcraft_geom::Mesh, q: [f64; 3]| -> bool {
+        // A ray from q, a little off the axes so it does not run along an edge.
+        let d = [1.0, 0.000_317, 0.000_173];
+        let mut hits = 0;
+        for t in &m.triangles {
+            let v = |i: u32| { let p = &m.positions[i as usize]; [p.x, p.y, p.z] };
+            let (a, b, c) = (v(t[0]), v(t[1]), v(t[2]));
+            let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+            let pv = [d[1] * e2[2] - d[2] * e2[1], d[2] * e2[0] - d[0] * e2[2], d[0] * e2[1] - d[1] * e2[0]];
+            let det = e1[0] * pv[0] + e1[1] * pv[1] + e1[2] * pv[2];
+            if det.abs() < 1e-18 {
+                continue;
+            }
+            let tv = [q[0] - a[0], q[1] - a[1], q[2] - a[2]];
+            let u = (tv[0] * pv[0] + tv[1] * pv[1] + tv[2] * pv[2]) / det;
+            if !(0.0..=1.0).contains(&u) {
+                continue;
+            }
+            let qv = [tv[1] * e1[2] - tv[2] * e1[1], tv[2] * e1[0] - tv[0] * e1[2], tv[0] * e1[1] - tv[1] * e1[0]];
+            let w = (d[0] * qv[0] + d[1] * qv[1] + d[2] * qv[2]) / det;
+            if w < 0.0 || u + w > 1.0 {
+                continue;
+            }
+            if (e2[0] * qv[0] + e2[1] * qv[1] + e2[2] * qv[2]) / det > 0.0 {
+                hits += 1;
+            }
+        }
+        hits % 2 == 1
+    };
+    ms.tets
+        .iter()
+        .map(|el| {
+            let mut c = [0.0; 3];
+            for &n in el.iter().take(4) {
+                for k in 0..3 {
+                    c[k] += ms.nodes[n as usize][k] * 1e3 / 4.0;
+                }
+            }
+            let tol = 1e-6;
+            let cands: Vec<usize> = boxes.iter().enumerate().filter(|(_, (lo, hi))| (0..3).all(|k| c[k] >= lo[k] - tol && c[k] <= hi[k] + tol)).map(|(i, _)| i).collect();
+            match cands.len() {
+                0 => 0,
+                1 => cands[0] as u32,
+                _ => cands.iter().copied().find(|&i| inside(surfaces[i], c)).unwrap_or(cands[0]) as u32,
+            }
+        })
+        .collect()
+}
+
 /// A curve of a sketch: its points in the sketch's plane (mm).
 #[derive(Serialize)]
 pub struct SketchCurve {
@@ -250,6 +320,10 @@ impl Cad {
             }
         }
         ms.faces = merged;
+        // 0.10.14: each element's solid, so each solid can have its own material: the solid whose
+        // box holds the element's middle, or, where boxes overlap, the one whose surface encloses it.
+        ms.bodies = parts.iter().map(|p| p.0.clone()).collect();
+        ms.el_body = element_bodies(&ms, &parts.iter().map(|p| &p.2).collect::<Vec<_>>());
         // The design is Z up; Datum Mesh's model is Y up (the window shows it Z up again): the
         // same turn as the 3D view's, (X, Y, Z) → (X, Z, −Y), a rotation, so no element turns
         // inside out.

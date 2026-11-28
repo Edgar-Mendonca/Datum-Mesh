@@ -1750,3 +1750,5 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 /* 0.10.13: the sketcher over the 2D view. */
 .canvas .cadover.flat { z-index: 6; }
 .canvas .cadover.flat .cadsheet { background: var(--bg2); }
+.warnline { color: var(--warn-fg); background: var(--warn-bg); border: 1px solid var(--warn-line); padding: 6px 8px; font-size: 12px; }
+.tree .repairrow { color: var(--warn-fg); }

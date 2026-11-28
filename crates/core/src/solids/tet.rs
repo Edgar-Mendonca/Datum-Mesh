@@ -39,11 +39,27 @@ pub struct TetMesh {
     /// node, the facet's three corners and the node's weights on them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ties: Vec<(u32, [u32; 3], [f64; 3])>,
+    /// 0.10.14: the solids the mesh was made from (`Body1`, `Body2`), each element's solid (an
+    /// index into `bodies`), and each solid's material (0: the mesh's `material`). Kept by the
+    /// solids' names when the solids are meshed again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bodies: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub el_body: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub body_mats: Vec<u32>,
 }
 
 /// Element `e`'s material (its id in the model).
 pub(crate) fn mat_of(ms: &TetMesh, e: usize) -> u32 {
-    ms.mats.get(e).copied().unwrap_or(ms.material)
+    if let Some(&m) = ms.mats.get(e) {
+        return m;
+    }
+    // 0.10.14: the material of the element's solid, when that solid was given one.
+    match ms.el_body.get(e).and_then(|&b| ms.body_mats.get(b as usize)) {
+        Some(&m) if m != 0 => m,
+        _ => ms.material,
+    }
 }
 
 /// Add the ties' penalty to a lower-stored matrix with `per` unknowns a node (3 for movements,
@@ -1531,9 +1547,12 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
         }
     }
     let (found, iterations) = crate::modal::lowest(&b.sys, &mass, &b.held, count)?;
+    let residuals: Vec<f64> = found.iter().map(|md| md.residual).collect();
+    let mut warnings = b.warnings;
+    warnings.extend(crate::modal::note("natural frequencies", iterations, &residuals));
     let (surface, ids) = surface(ms);
     let modes = found.into_iter().map(|md| super::solid::SolidMode { f: md.f, disp: ids.iter().map(|&n| [md.shape[3 * n], md.shape[3 * n + 1], md.shape[3 * n + 2]]).collect() }).collect();
-    Ok(super::solid::SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings: b.warnings })
+    Ok(super::solid::SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
 }
 
 /// Steady heat conduction in an imported mesh (0.5.6): fixed temperatures on faces, heat flux

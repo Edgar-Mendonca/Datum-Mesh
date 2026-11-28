@@ -14,6 +14,15 @@ use crate::Results;
 
 /// Solve the model by its steps, for the load case or combination chosen in the window.
 pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
+    // 0.10.14: nothing is solved while something waits on a face the solid no longer has.
+    let lost = crate::model::missing(m);
+    if !lost.is_empty() {
+        return Err(format!(
+            "{} on faces the solid no longer has: {}. Put each on a face (right-click it in the tree, Put on a Face) or delete it, then solve.",
+            if lost.len() == 1 { "One item is" } else { "Some items are" },
+            lost.join("; ")
+        ));
+    }
     if let Some(st) = m.steps.iter().find(|s| s.kind == StepKind::Explicit) {
         // Explicit dynamics (0.9.0): meshed solids, a step on its own.
         if m.steps.len() > 1 {

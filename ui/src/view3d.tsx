@@ -922,6 +922,17 @@ export const View3D = () => {
       }
       // On a solid, Force on a face is shared over the face (0.7.3).
       if (t === "load:force") t = "load:traction";
+      // 0.10.14: an item waiting for repair goes on the face clicked.
+      if (t.startsWith("repair:")) {
+        const id = +t.slice(7), at = pickFace(e.clientX - rc.left, e.clientY - rc.top), m = model()!;
+        if (!at || at.on !== "face") return toast("Click a face of the solid to put it on (Esc to stop).");
+        const s = m.supports.find(x => x.id === id), l = m.loads.find(x => x.id === id), c = m.contacts?.find((x: any) => x.id === id);
+        const item = s ? { Support: { ...s, at } } : l ? { Load: { ...l, at } } : c ? { Contact: { ...c, ...(c.a.on === "missing" ? { a: at } : { b: at }) } } : null;
+        if (!item) { setTool("select"); return; }
+        const o = await act({ Set: { item } });
+        if (o) { setTool("select"); setSel([id]); toast("Put back on a face.", true); }
+        return;
+      }
       // Finer near a face (0.7.7): a click adds the face (a quarter of the element size there), a
       // second click takes it off; the solids are meshed again.
       if (t === "refine" && model()?.volume) {
