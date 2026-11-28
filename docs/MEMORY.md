@@ -6,7 +6,7 @@
 | | |
 | --- | --- |
 | **Product** | Datum Mesh: one open-source platform for structural and finite-element analysis (frames, plates, solids, heat, vibration; linear and nonlinear, static and dynamic), our own solver that proves its answers. Vision: `docs/VISION.md` |
-| **Current version** | 0.6.4 (2026-11-04) |
+| **Current version** | 0.10.10 (2026-11-11) |
 | **Repo** | `Edgar-Mendonca/Datum-Mesh` · branch `claude/upbeat-maxwell-xxve2b` (the first branch pushed, so the default branch) |
 | **Stack** | Rust engine (`crates/core`, own solver), Tauri 2, SolidJS + strict TypeScript; no Python, no external solvers in 0.1 |
 | **Identifier** | `com.edgarmendonca.datummesh` · files `.dmesh` (JSON, `format` 1) · installer `DatumMesh-x.y.z-setup.exe` + `SHA256SUMS.txt` |

@@ -21,7 +21,9 @@ concurrency:
 
 jobs:
   # The fast job: the window's types, build and size budget; clippy and every engine test (debug).
+  # Not nightly: every push already ran it, and nothing in it changes overnight.
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -48,7 +50,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
-  # Licences, security advisories and crate sources (deny.toml).
+  # Licences, security advisories and crate sources (deny.toml). Also nightly: new advisories
+  # appear without any commit, and this is where they are caught.
   deny:
     runs-on: ubuntu-latest
     timeout-minutes: 15
