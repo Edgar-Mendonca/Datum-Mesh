@@ -17,5 +17,5 @@ wildcards = "allow"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
-# The geometry engine's kernel (solidcore, MIT or Apache-2.0), pinned by revision in app/Cargo.toml.
-allow-git = ["https://github.com/tangency-labs/solidcore"]
+# No git sources: the geometry engine's kernel is kept in this repository (geometry/crates/brep).
+allow-git = []

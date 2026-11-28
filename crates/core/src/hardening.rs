@@ -97,6 +97,54 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_is_ours_by_name() {
+        // 0.10.15 (the user): the geometry engine in geometry/ is adapted from open-source code
+        // and renamed for Datum Mesh. Its origin is credited only in the licence and notice files,
+        // which the licences require; no other file in the repository names the projects it came
+        // from (the names are built from pieces here so this file does not name them either).
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let old: Vec<String> = [["solid", "craft"], ["field", "craft"], ["solid", "core"], ["tangency", "-labs"], ["tangency", "labs"], ["bher", "bruck"]]
+            .iter()
+            .map(|p| p.concat())
+            .collect();
+        let credit = |name: &str| name.starts_with("LICENSE") || name.starts_with("NOTICE") || name.starts_with("ATTRIBUTION") || name == "THIRD-PARTY-LICENSES.txt";
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                let name = e.file_name().to_string_lossy().to_string();
+                if p.is_dir() {
+                    // Build output, third-party code, the credits folder and installed packages.
+                    if !(name.starts_with("target") || name.starts_with('.') || ["vendor", "attribution", "node_modules", "dist", "gen", "gmsh", "shots"].contains(&name.as_str()) || p.ends_with("src-tauri/cli")) {
+                        walk(&p, out);
+                    }
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = vec![];
+        walk(&root, &mut files);
+        assert!(files.len() > 2000, "{}", files.len());
+        let mut found = vec![];
+        for f in &files {
+            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            if credit(&name) || name.ends_with(".lock") {
+                continue;
+            }
+            let lower = name.to_lowercase();
+            if old.iter().any(|o| lower.contains(o.as_str())) {
+                found.push(format!("{} (its name)", f.display()));
+            }
+            let Ok(text) = std::fs::read_to_string(f) else { continue };
+            let text = text.to_lowercase();
+            if let Some(o) = old.iter().find(|o| text.contains(o.as_str())) {
+                found.push(format!("{} names “{o}”", f.display()));
+            }
+        }
+        assert!(found.is_empty(), "the old names outside the credit files:\n{}", found.join("\n"));
+    }
+
+    #[test]
     fn public_words_name_no_commercial_product() {
         // FAMILY §13: the repository is public, so everything people read in it (README, change
         // log, notices, the site, the docs, the notes for Claude, the window's text and the

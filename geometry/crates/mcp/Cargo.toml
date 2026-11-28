@@ -1,0 +1,19 @@
+[package]
+name = "datum-geo-mcp"
+description = "Datum Geometry MCP server: JSON-RPC 2.0 over stdio, driving a headless session or the running app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+datum-geo-engine = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# The renderer `datum-geo-cli mcp` installs, so the tests' screenshots are drawn as the server's.
+datum-geo-gpu = { workspace = true }
+# Synthetic reference pictures for the compare_picture test.
+image = { workspace = true }

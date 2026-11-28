@@ -1,0 +1,22 @@
+[package]
+name = "datum-geo-smlib"
+description = "Datum Geometry: the B-rep kernel, datum-brep (upstream/datum-brep, the Rust port of NVIDIA's SMLib, Apache-2.0), behind a safe wrapper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+datum-brep-record = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+datum-geo-geom = { workspace = true }
+datum-geo-profile = { workspace = true }
+datum-brep = { workspace = true }
+
+[dev-dependencies]
+datum-geo-profile = { workspace = true, features = ["enabled"] }
+flate2 = "1.1"

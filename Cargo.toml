@@ -1,9 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/core", "crates/cad", "crates/cli", "src-tauri"]
-# app/: SolidCraft's crates (their own workspace), used only as the geometry engine behind
-# crates/cad (0.7.1).
-exclude = ["app"]
+# geometry/: the geometry engine (its own workspace), driven headless through crates/cad.
+exclude = ["geometry"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -11,7 +10,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [profile.release]
 opt-level = 3
-# Thin LTO in parallel pieces (0.7.1): the geometry engine (app/) is too large for whole-program
+# Thin LTO in parallel pieces (0.7.1): the geometry engine (geometry/) is too large for whole-program
 # optimisation in one piece; our solver keeps one piece below.
 lto = "thin"
 codegen-units = 16

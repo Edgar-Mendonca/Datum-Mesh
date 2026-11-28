@@ -38,7 +38,7 @@ bench      the verification, a section for each module
 
 - We write the mechanics ourselves, from the published methods: K.J. Bathe, *Finite Element Procedures*, and the classic papers (Simo and Hughes for plasticity, Newmark and Hilber–Hughes–Taylor for dynamics, Crisfield for arc-length, Battini and Pacoste or Crisfield for corotational beams). **We do not port other programs' code**, permissive or not.
 - Outside code is only infrastructure, like a maths library: faer (sparse matrices and eigenvalues, MIT) and, when large 3D models need it, METIS (ordering, Apache-2.0). GPL and AGPL programs (Gmsh, CalculiX, TetGen) are only ever run as separate programs, as optional add-ons, never in the installer.
-- Other open projects (FieldCraft, FEBio) are read for what they verify and how they organise, not copied.
+- Other open projects (FEBio and other open-source finite-element programs) are read for what they verify and how they organise, not copied.
 
 ## Proving it
 

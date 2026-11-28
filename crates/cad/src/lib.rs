@@ -1,11 +1,11 @@
-//! The geometry engine behind Datum Mesh's window (0.7.1): a headless session of SolidCraft's
-//! modelling engine (MIT or Apache-2.0, `app/`), driven by its JSON commands
+//! The geometry engine behind Datum Mesh's window (0.7.1): a headless session of the
+//! modelling engine in `geometry/` (adapted from open-source code; NOTICE), driven by its JSON commands
 //! (`sketch.circle.three_point`, `solid.extrude`, …), and the scene the window draws from it.
 //! The window never sees the engine's types: only [`Scene`], in millimetres, as the design is.
 
 use serde::Serialize;
 use serde_json::Value;
-use solidcraft_engine::Session;
+use datum_geo_engine::Session;
 
 pub mod examples;
 
@@ -41,7 +41,7 @@ pub struct Body {
 /// 0.10.14: the solid each element of a mesh (nodes in m) lies in, given each solid's closed surface
 /// (mm): by the boxes where only one box holds the element's middle, else by counting where a ray
 /// from it crosses each surface.
-fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&solidcraft_geom::Mesh]) -> Vec<u32> {
+fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&datum_geo_geom::Mesh]) -> Vec<u32> {
     if surfaces.len() <= 1 {
         return vec![0; ms.tets.len()];
     }
@@ -58,7 +58,7 @@ fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&solidcraft
             (lo, hi)
         })
         .collect();
-    let inside = |m: &solidcraft_geom::Mesh, q: [f64; 3]| -> bool {
+    let inside = |m: &datum_geo_geom::Mesh, q: [f64; 3]| -> bool {
         // A ray from q, a little off the axes so it does not run along an edge.
         let d = [1.0, 0.000_317, 0.000_173];
         let mut hits = 0;
@@ -236,7 +236,7 @@ impl Default for Cad {
 impl Cad {
     /// An empty design.
     pub fn new() -> Self {
-        Cad { session: Session::new(solidcraft_doc::Document::default()) }
+        Cad { session: Session::new(datum_geo_doc::Document::default()) }
     }
 
     /// The design as it is kept in a .dmesh file (its `geometry`).
@@ -245,8 +245,13 @@ impl Cad {
     }
 
     /// A design read back from a .dmesh file's `geometry`.
-    pub fn from_json(v: Value) -> Result<Self, String> {
-        let doc: solidcraft_doc::Document = serde_json::from_value(v).map_err(|e| format!("The geometry in this file could not be read: {e}"))?;
+    pub fn from_json(mut v: Value) -> Result<Self, String> {
+        // A design saved before 0.10.15 carries the engine's old format tag: read it and keep the
+        // same format number under the new tag, so the file is saved back with Datum's name.
+        if let Some(n) = v.get("format").and_then(Value::as_str).and_then(datum_geo_doc::format::version_of) {
+            v["format"] = Value::from(datum_geo_doc::format::format_string(n));
+        }
+        let doc: datum_geo_doc::Document = serde_json::from_value(v).map_err(|e| format!("The geometry in this file could not be read: {e}"))?;
         Ok(Cad { session: Session::new(doc) })
     }
 
@@ -273,7 +278,7 @@ impl Cad {
     /// `fuse`: solids that touch are meshed as one; else each on its own, for contact (0.8.0).
     pub fn mesh_fine(&self, size: f64, fine: &[(String, f64)], fuse: bool, gmsh: &std::path::Path, work: &std::path::Path) -> Result<datum_core::solids::tet::TetMesh, String> {
         let st = self.session.world_state().map_err(|e| e.to_string())?;
-        let parts: Vec<_> = st.bodies.iter().map(|b| (b.name.clone(), b.body.clone(), (*b.mesh()).clone(), (*solidcraft_engine::doc::naming::face_names(b)).clone())).collect();
+        let parts: Vec<_> = st.bodies.iter().map(|b| (b.name.clone(), b.body.clone(), (*b.mesh()).clone(), (*datum_geo_engine::doc::naming::face_names(b)).clone())).collect();
         if parts.is_empty() {
             return Err("There is no solid to mesh yet: make one in step 1 (New Sketch, then Extrude).".into());
         }
@@ -632,7 +637,7 @@ impl Cad {
                     nrm: m.normals.iter().flat_map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect(),
                     tris: m.triangles.iter().flatten().copied().collect(),
                     face: m.tri_face.clone(),
-                    names: (*solidcraft_engine::doc::naming::face_names(b)).clone(),
+                    names: (*datum_geo_engine::doc::naming::face_names(b)).clone(),
                     edges: m.edges.iter().map(|e| e.iter().flat_map(|p| [p.x as f32, p.y as f32, p.z as f32]).collect()).collect(),
                     closed: b.is_closed(),
                 }
@@ -665,14 +670,14 @@ impl Cad {
             .iter()
             .map(|f| FeatureItem { id: f.id, name: f.name.clone(), kind: f.kind.type_name().trim_end_matches("Feature").to_string(), suppressed: f.suppressed })
             .collect();
-        let planes = st.construct.iter().filter(|c| matches!(c.geom, solidcraft_doc::construct::ConstructGeom::Plane(_))).map(|c| NamedPlane { name: c.name.clone(), plane: match &c.geom { solidcraft_doc::construct::ConstructGeom::Plane(p) => serde_json::to_value(p).unwrap_or_default(), _ => Value::Null } }).collect();
+        let planes = st.construct.iter().filter(|c| matches!(c.geom, datum_geo_doc::construct::ConstructGeom::Plane(_))).map(|c| NamedPlane { name: c.name.clone(), plane: match &c.geom { datum_geo_doc::construct::ConstructGeom::Plane(p) => serde_json::to_value(p).unwrap_or_default(), _ => Value::Null } }).collect();
         Ok(Scene { bodies, sketches, features, marker: doc.marker, active: self.session.active_sketch, undo: !self.session.undo.is_empty(), redo: !self.session.redo.is_empty(), planes })
     }
 }
 
 /// A curve as the sheet draws and picks it.
-fn curve(sk: &solidcraft_sketch::Sketch, rep: &solidcraft_sketch::SolveReport, i: usize) -> SketchCurve {
-    use solidcraft_sketch::CurveKind as K;
+fn curve(sk: &datum_geo_sketch::Sketch, rep: &datum_geo_sketch::SolveReport, i: usize) -> SketchCurve {
+    use datum_geo_sketch::CurveKind as K;
     let c = &sk.curves[i];
     let id = |k: usize| sk.points.get(k).map(|p| p.id.clone());
     let (kind, start, end, center) = match &c.kind {
@@ -697,7 +702,7 @@ fn curve(sk: &solidcraft_sketch::Sketch, rep: &solidcraft_sketch::SolveReport, i
 
 /// Where a dimension or constraint is labelled: amid the points (`p`, `q`) and curves (`l`, `c`,
 /// `a`, `b`) it ties, as the engine's own record of it names them; its value for a dimension.
-fn mark(sk: &solidcraft_sketch::Sketch, rep: &solidcraft_sketch::SolveReport, c: &solidcraft_sketch::Constraint) -> Option<SketchMark> {
+fn mark(sk: &datum_geo_sketch::Sketch, rep: &datum_geo_sketch::SolveReport, c: &datum_geo_sketch::Constraint) -> Option<SketchMark> {
     let v = serde_json::to_value(&c.kind).ok()?;
     let o = v.as_object()?;
     let name = c.kind.name().to_string();
@@ -733,14 +738,14 @@ fn mark(sk: &solidcraft_sketch::Sketch, rep: &solidcraft_sketch::SolveReport, c:
     let n = at.len() as f64;
     let mid = [at.iter().map(|p| p[0]).sum::<f64>() / n, at.iter().map(|p| p[1]).sum::<f64>() / n];
     let value = o.get("value").and_then(Value::as_f64).map(|x| if name.contains("Angle") || name.contains("Sweep") { x.to_degrees() } else { x });
-    use solidcraft_sketch::DimFrame as F;
+    use datum_geo_sketch::DimFrame as F;
     macro_rules! v2 {
         ($p:expr) => {{
             let q = $p;
             [q.x, q.y]
         }};
     }
-    let frame = solidcraft_sketch::dim_frame(sk, &c.kind).map(|f| match f {
+    let frame = datum_geo_sketch::dim_frame(sk, &c.kind).map(|f| match f {
         F::Linear { p0, p1, dir } => DimShape::Linear { p0: v2!(p0), p1: v2!(p1), dir: v2!(dir) },
         F::Radial { center, radius, diameter, .. } => DimShape::Radial { c: v2!(center), r: radius, dia: diameter },
         F::Angular { vertex, d0, sweep } => DimShape::Angular { v: v2!(vertex), d0: v2!(d0), sweep },
@@ -775,6 +780,32 @@ mod tests {
     /// top (an arc edge) and a round hole goes into a sketch and comes back as the same outline
     /// and hole, the arc as an arc; finished and asked for again, the same sketch is found (its
     /// dimensions kept); a 2D frame's lines become members.
+    #[test]
+    fn a_step_file_exported_names_datum_mesh() {
+        let mut c = Cad::new();
+        c.run("solid.box", &serde_json::json!({"length": 10, "width": 20, "height": 5})).unwrap();
+        let path = std::env::temp_dir().join(format!("datum-step-name-{}.step", std::process::id()));
+        c.run("file.export", &serde_json::json!({"path": path.to_string_lossy()})).unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(text.contains("'Datum Mesh','Datum Mesh'"), "{}", &text[..text.len().min(400)]);
+        assert!(!text.to_lowercase().contains(concat!("solid", "craft")));
+    }
+
+    #[test]
+    fn a_design_saved_before_the_rename_opens_and_is_saved_with_the_new_tag() {
+        let mut c = Cad::new();
+        c.run("solid.box", &serde_json::json!({"length": 10, "width": 20, "height": 5})).unwrap();
+        let mut v = c.to_json().unwrap();
+        let tag = v["format"].as_str().unwrap().to_string();
+        assert!(tag.starts_with("datumgeo/"), "{tag}");
+        // As 0.10.14 and earlier wrote it.
+        v["format"] = Value::from(tag.replace("datumgeo/", concat!("solid", "craft/")));
+        let back = Cad::from_json(v).unwrap();
+        assert_eq!(back.scene().unwrap().bodies.len(), 1, "the solid is still there");
+        assert_eq!(back.to_json().unwrap()["format"].as_str().unwrap(), tag, "saved again under the new tag");
+    }
+
     #[test]
     fn a_2d_outline_goes_into_the_sketcher_and_back() {
         use datum_core::model::Geom;

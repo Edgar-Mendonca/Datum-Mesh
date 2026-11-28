@@ -759,10 +759,26 @@ name = "datum-analysis"
 version = "0.7.0"
 dependencies = [
  "datum-core",
+ "datum-geo-geom",
+ "datum-geo-kernel",
  "serde",
  "serde_json",
- "solidcraft-geom",
- "solidcraft-kernel",
+]
+
+[[package]]
+name = "datum-brep"
+version = "1.0.1"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "datum-brep-record"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -771,17 +787,17 @@ version = "0.9.1"
 dependencies = [
  "datum-analysis",
  "datum-core",
+ "datum-geo-doc",
+ "datum-geo-engine",
+ "datum-geo-geom",
+ "datum-geo-sketch",
  "serde",
  "serde_json",
- "solidcraft-doc",
- "solidcraft-engine",
- "solidcraft-geom",
- "solidcraft-sketch",
 ]
 
 [[package]]
 name = "datum-core"
-version = "0.10.14"
+version = "0.10.15"
 dependencies = [
  "faer",
  "i_overlay",
@@ -791,8 +807,169 @@ dependencies = [
 ]
 
 [[package]]
+name = "datum-geo-derive"
+version = "0.7.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "datum-geo-doc"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "datum-geo-derive",
+ "datum-geo-geom",
+ "datum-geo-kernel",
+ "datum-geo-profile",
+ "datum-geo-render",
+ "datum-geo-sketch",
+ "log",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "web-time",
+]
+
+[[package]]
+name = "datum-geo-engine"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "datum-geo-doc",
+ "datum-geo-geom",
+ "datum-geo-io",
+ "datum-geo-kernel",
+ "datum-geo-profile",
+ "datum-geo-render",
+ "datum-geo-sketch",
+ "image",
+ "log",
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "serde_path_to_error",
+ "thiserror 2.0.21",
+ "toml_edit 0.25.17+spec-1.1.0",
+ "web-time",
+]
+
+[[package]]
+name = "datum-geo-geom"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "serde",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "datum-geo-io"
+version = "0.7.0"
+dependencies = [
+ "cadmpeg-core",
+ "cadmpeg-ir",
+ "cadmpeg-registry",
+ "chardetng",
+ "datum-brep-record",
+ "datum-geo-doc",
+ "datum-geo-geom",
+ "datum-geo-kernel",
+ "datum-geo-profile",
+ "encoding_rs",
+ "gethostname",
+ "gltf",
+ "log",
+ "quick-xml 0.41.0",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "thiserror 2.0.21",
+ "zip",
+]
+
+[[package]]
+name = "datum-geo-kernel"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "datum-geo-geom",
+ "datum-geo-profile",
+ "datum-geo-smlib",
+ "datum-geo-step",
+ "log",
+ "rayon",
+ "serde",
+ "serde_json",
+ "spade",
+ "thiserror 2.0.21",
+ "web-time",
+]
+
+[[package]]
+name = "datum-geo-profile"
+version = "0.7.0"
+dependencies = [
+ "serde_json",
+ "web-time",
+]
+
+[[package]]
+name = "datum-geo-render"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "datum-geo-geom",
+ "image",
+ "moxcms",
+ "png",
+ "serde",
+ "sha2 0.10.9",
+ "web-time",
+ "weezl",
+]
+
+[[package]]
+name = "datum-geo-sketch"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "datum-geo-geom",
+ "harfrust",
+ "serde",
+ "thiserror 2.0.21",
+ "ttf-parser",
+ "unicode-bidi",
+]
+
+[[package]]
+name = "datum-geo-smlib"
+version = "0.7.0"
+dependencies = [
+ "datum-brep",
+ "datum-brep-record",
+ "datum-geo-geom",
+ "datum-geo-profile",
+ "log",
+ "serde_json",
+]
+
+[[package]]
+name = "datum-geo-step"
+version = "0.7.0"
+dependencies = [
+ "datum-brep-record",
+ "datum-geo-geom",
+ "datum-geo-profile",
+]
+
+[[package]]
 name = "datum-mesh"
-version = "0.10.14"
+version = "0.10.15"
 dependencies = [
  "chrono",
  "datum-cad",
@@ -808,7 +985,7 @@ dependencies = [
 
 [[package]]
 name = "datum-mesh-cli"
-version = "0.10.14"
+version = "0.10.15"
 dependencies = [
  "datum-core",
  "serde",
@@ -4203,185 +4380,6 @@ dependencies = [
  "wasm-bindgen",
  "web-sys",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "solidcore"
-version = "1.0.1"
-source = "git+https://github.com/tangency-labs/solidcore?rev=8ddce901671f1cebd9214a31d21895d725e886c8#8ddce901671f1cebd9214a31d21895d725e886c8"
-dependencies = [
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "solidcore-record"
-version = "0.1.0"
-source = "git+https://github.com/tangency-labs/solidcore?rev=f5e8e9a29e0c9b7cf6c4040a5bc8878382b3c62f#f5e8e9a29e0c9b7cf6c4040a5bc8878382b3c62f"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "solidcraft-derive"
-version = "0.7.0"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "solidcraft-doc"
-version = "0.7.0"
-dependencies = [
- "log",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "solidcore-record",
- "solidcraft-derive",
- "solidcraft-geom",
- "solidcraft-kernel",
- "solidcraft-profile",
- "solidcraft-render",
- "solidcraft-sketch",
- "thiserror 2.0.21",
- "web-time",
-]
-
-[[package]]
-name = "solidcraft-engine"
-version = "0.7.0"
-dependencies = [
- "image",
- "log",
- "schemars 1.2.3",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "solidcore-record",
- "solidcraft-doc",
- "solidcraft-geom",
- "solidcraft-io",
- "solidcraft-kernel",
- "solidcraft-profile",
- "solidcraft-render",
- "solidcraft-sketch",
- "thiserror 2.0.21",
- "toml_edit 0.25.17+spec-1.1.0",
- "web-time",
-]
-
-[[package]]
-name = "solidcraft-geom"
-version = "0.7.0"
-dependencies = [
- "serde",
- "solidcore-record",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "solidcraft-io"
-version = "0.7.0"
-dependencies = [
- "cadmpeg-core",
- "cadmpeg-ir",
- "cadmpeg-registry",
- "chardetng",
- "encoding_rs",
- "gethostname",
- "gltf",
- "log",
- "quick-xml 0.41.0",
- "rustix",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "solidcore-record",
- "solidcraft-doc",
- "solidcraft-geom",
- "solidcraft-kernel",
- "solidcraft-profile",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "solidcraft-kernel"
-version = "0.7.0"
-dependencies = [
- "log",
- "rayon",
- "serde",
- "serde_json",
- "solidcore-record",
- "solidcraft-geom",
- "solidcraft-profile",
- "solidcraft-smlib",
- "solidcraft-step",
- "spade",
- "thiserror 2.0.21",
- "web-time",
-]
-
-[[package]]
-name = "solidcraft-profile"
-version = "0.7.0"
-dependencies = [
- "serde_json",
- "web-time",
-]
-
-[[package]]
-name = "solidcraft-render"
-version = "0.7.0"
-dependencies = [
- "image",
- "moxcms",
- "png",
- "serde",
- "sha2 0.10.9",
- "solidcore-record",
- "solidcraft-geom",
- "web-time",
- "weezl",
-]
-
-[[package]]
-name = "solidcraft-sketch"
-version = "0.7.0"
-dependencies = [
- "harfrust",
- "serde",
- "solidcore-record",
- "solidcraft-geom",
- "thiserror 2.0.21",
- "ttf-parser",
- "unicode-bidi",
-]
-
-[[package]]
-name = "solidcraft-smlib"
-version = "0.7.0"
-dependencies = [
- "log",
- "serde_json",
- "solidcore",
- "solidcore-record",
- "solidcraft-geom",
- "solidcraft-profile",
-]
-
-[[package]]
-name = "solidcraft-step"
-version = "0.7.0"
-dependencies = [
- "solidcore-record",
- "solidcraft-geom",
- "solidcraft-profile",
 ]
 
 [[package]]

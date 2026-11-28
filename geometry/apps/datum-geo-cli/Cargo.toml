@@ -1,0 +1,42 @@
+[package]
+name = "datum-geo-cli"
+description = "Datum Geometry headless CLI: run command scripts, measure, export, render snapshots, replay oracle recipes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+default-run = "datum-geo-cli"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "datum-geo-cli"
+path = "src/main.rs"
+
+# Compatibility alias for the CLI's former name: forwards to datum-geo-cli with a deprecation
+# note on stderr. Shipped in every package for at least one release.
+[[bin]]
+name = "solvecraft-cli"
+path = "src/alias.rs"
+
+[features]
+default = ["raytrace-cpu", "profile"]
+bundled-render-library = ["datum-geo-engine/bundled-render-library"]
+raytrace-cpu = ["datum-geo-engine/raytrace-cpu"]
+# The profiler, compiled in so any build can say where its time goes (`--profile`,
+# DATUM_GEO_PROFILE=1); it records nothing until asked.
+profile = ["datum-geo-engine/profile"]
+
+[dependencies]
+datum-brep-record = { workspace = true }
+datum-geo-engine = { workspace = true }
+datum-geo-gpu = { workspace = true }
+datum-geo-mcp = { workspace = true }
+log = { workspace = true }
+serde_json = { workspace = true }
+
+[dev-dependencies]
+# Snapshot tests decode the pictures to compare them with a tolerance.
+image = { workspace = true }
+# Tests measure meshes at their own tolerances.
+datum-geo-kernel = { workspace = true }

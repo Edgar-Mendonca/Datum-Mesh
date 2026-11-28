@@ -1,0 +1,13 @@
+[package]
+name = "datum-brep-record"
+description = "Geometry as data for Datum Mesh's geometry engine: the B-rep record, its serde form and structural validation (adapted from open-source code under Apache-2.0; see NOTICE-UPSTREAM)"
+edition = "2024"
+license = "Apache-2.0"
+version = "0.1.0"
+rust-version = "1.88"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+thiserror.workspace = true

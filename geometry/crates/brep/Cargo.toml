@@ -1,0 +1,15 @@
+[package]
+name = "datum-brep"
+description = "B-rep solid modelling kernel of Datum Mesh's geometry engine (adapted from open-source code under Apache-2.0; see NOTICE-UPSTREAM)"
+edition = "2021"
+license = "Apache-2.0"
+version = "1.0.1"
+rust-version = "1.85"
+publish = false
+
+[features]
+# Kernels start with the curve cache memo off (`Kernel::memoize_curve_caches`). Results never depend on it.
+curve-memo-off = []
+
+[dependencies]
+thiserror.workspace = true

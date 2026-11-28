@@ -2,7 +2,7 @@ name: CI
 # The family build budget (FAMILY §9): every Datum repo shares one account's job capacity, so CI
 # is a safety net, not the place checks are first run. The full checks run locally before a push
 # (CLAUDE.md). On a push or pull request: one fast Linux job and the two licence checks. Nightly
-# (only when something changed) and by hand: the release build of app/, Windows, and the UI tests.
+# (only when something changed) and by hand: the release build of geometry/, Windows, and the UI tests.
 on:
   push:
     # This repository's default branch is the session branch (it has no main); both are listed.
@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
 
-  # The application's licences and sources (app/deny.toml).
+  # The application's licences and sources (geometry/deny.toml).
   app-deny:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -67,7 +67,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
-          manifest-path: app/Cargo.toml
+          manifest-path: geometry/Cargo.toml
 
   # Nightly and by hand only. A nightly run with no commit in the last 24 hours stops here.
   changed:
@@ -87,7 +87,7 @@ jobs:
             echo "No new commits since the last nightly run: nothing to do."; echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The application built on SolidCraft (app/) with the analysis: it builds in release, the
+  # The geometry engine (geometry/) with the analysis: it builds in release, the
   # analysis crate's tests pass, and its own clippy is clean.
   app:
     needs: changed
@@ -101,16 +101,16 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: app -> target
+          workspaces: geometry -> target
       - name: Analysis tests
-        working-directory: app
+        working-directory: geometry
         run: cargo test --release -p datum-analysis
       - name: Clippy on the analysis and the window
-        working-directory: app
-        run: cargo clippy --release -p datum-analysis -p solidcraft-ui-egui --no-deps -- -D warnings
+        working-directory: geometry
+        run: cargo clippy --release -p datum-analysis -p datum-geo-ui-egui --no-deps -- -D warnings
       - name: The program builds
-        working-directory: app
-        run: cargo build --release -p solidcraft --bin datum-mesh
+        working-directory: geometry
+        run: cargo build --release -p datumgeo --bin datum-mesh
 
   # The engine and the shell build and pass their tests on Windows, the system Datum ships for.
   # (No macOS job for now: a CI cost decision, not a product one; the code stays cross-platform.)

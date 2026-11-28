@@ -14,11 +14,17 @@ The materials library (crates/core/data/materials.json, built by tools/materials
 from Datum Atlas (MIT, https://github.com/Edgar-Mendonca/Datum-Atlas), with each value's source
 as Atlas gives it. Poisson's ratios are typical values for each material family (Atlas has none).
 
-From 0.7.1 the sketching and 3D modelling run on SolidCraft's geometry engine (MIT or Apache-2.0,
-https://github.com/tangency-labs/solidcraft, commit f8a98ee, kept in app/) and its kernel solidcore
-(MIT or Apache-2.0, https://github.com/tangency-labs/solidcore), used as libraries behind the Datum
-window through crates/cad; their notices are in app/NOTICE, app/THIRD-PARTY-LICENSES.txt and
-app/ATTRIBUTION.md. Their dependencies are permissive (checked by cargo deny).
+The geometry engine in geometry/ (sketching and 3D modelling, from 0.7.1) is adapted from
+SolidCraft (MIT or Apache-2.0, https://github.com/tangency-labs/solidcraft, commit f8a98ee,
+Copyright (c) 2026 SolidCraft contributors). Its B-rep kernel in geometry/crates/brep and
+geometry/crates/brep-record is adapted from solidcore (Apache-2.0,
+https://github.com/tangency-labs/solidcore), itself a Rust port of the SMLib and SM_API components
+of NVIDIA's USD BRep (Apache-2.0, Copyright (c) 2020-2026 NVIDIA CORPORATION & AFFILIATES).
+Datum Mesh changed them: the analysis and the headless use behind the Datum window (crates/cad),
+and from 0.10.15 the names of the engine, its crates, files and messages. Their licences and
+notices are kept unchanged in geometry/LICENSE-MIT, geometry/LICENSE-APACHE, geometry/NOTICE,
+geometry/THIRD-PARTY-LICENSES.txt, geometry/ATTRIBUTION.md and geometry/crates/brep/LICENSE and
+NOTICE-UPSTREAM. Their dependencies are permissive (checked by cargo deny).
 
 No GPL, LGPL or AGPL code is linked into Datum Mesh. Gmsh (GPL-2.0-or-later, https://gmsh.info,
 source at https://gitlab.onelab.info/gmsh/gmsh) is installed beside Datum Mesh, unchanged, in its own

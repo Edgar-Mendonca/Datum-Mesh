@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.15 — 2026-11-28
+
+Datum Mesh under its own name throughout.
+
+- The geometry engine behind sketching and 3D modelling is now kept and named as part of Datum Mesh (`geometry/`): its parts, files, messages and folders carry Datum names, and its B-rep kernel is kept in the repository instead of being fetched from elsewhere. The engine is adapted from open-source code; the credit is kept in the licence and notice files, as those licences require.
+- STEP files exported from Datum Mesh name Datum Mesh as the program that wrote them.
+- Files saved by earlier versions open as before.
+- A check in the tests keeps the old names out of everything but the credit files.
+- The geometry tools planned for 0.10.15 move to 0.10.16.
+
 ## 0.10.14 — 2026-11-28
 
 Nothing lost silently: a new mesh keeps what it cannot place, each solid keeps its material, and the modes say how well they settled.
@@ -462,7 +472,7 @@ The Datum window again, laid out in numbered steps, with full sketching and 3D m
 - The sketches and solids are kept in the .dmesh file, with autosave and recovery.
 
 **How it is built**
-- Sketching and solids come from SolidCraft's open-source geometry engine (MIT or Apache-2.0), working behind the Datum window; nothing of its own window is used.
+- Sketching and solids come from an open-source geometry engine (MIT or Apache-2.0, credited in NOTICE), working behind the Datum window; nothing of its own window is used.
 
 **Not yet**
 - Supports, loads, meshing and solving on these new solids come in 0.7.2 (the solids of 0.6 and the frames still analyse as before).
@@ -474,7 +484,7 @@ The Datum window again, laid out in numbered steps, with full sketching and 3D m
 A new start: Datum Mesh is now a full 3D modeller with the analysis laid out in steps.
 
 **A new program**
-- Datum Mesh is rebuilt on SolidCraft, the open-source CAD program (MIT or Apache-2.0), in the Datum look: the crimson accent and the Datum mark. It is quick and smooth, and it has a full set of modelling tools.
+- Datum Mesh is rebuilt on an open-source CAD program (MIT or Apache-2.0, credited in NOTICE), in the Datum look: the crimson accent and the Datum mark. It is quick and smooth, and it has a full set of modelling tools.
 - Sketch tools with their variants:
   - line and arc chains;
   - circle by centre, by two points or by three points;

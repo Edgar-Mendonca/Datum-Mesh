@@ -7,7 +7,7 @@
   "for": "Mechanical, structural, process and aerospace engineers, students and lecturers.",
   "about": [
     "Its purpose: to show any engineer or student how a part or structure carries load, heat and vibration (where it is stressed, how far it moves, how hot it gets) in a free app they can trust because it proves its own answers.",
-    "From 0.9.1 the window is laid out for the work: the steps down the left (Geometry, Materials, Loads, Mesh, Solve, Results, each ticked when done), the model across the middle, a card that pops up when you pick something, and a terminal along the bottom that keeps every message and follows each solve as it runs (increments, iterations, how far from balance, cut-backs, time left, Stop). It has full sketching and 3D modelling: click a plane and the view turns to it; lines, arcs, circles and rectangles drawn several ways, polygons, slots, ellipses, splines, trim, offset, fillet, mirror, patterns, dimensions and constraints; extrude with the solid changing as you type, revolve, boxes, cylinders, cones and spheres made in one go, solids joined, cut or intersected, sweeps, lofts, drafts and splits, STEP files in and out, holes, fillets, chamfers, shells, press pull, move, mirror and patterns of solids; frames drawn with the same sketch tools, and a history of every feature to edit, suppress, roll back or delete. The solids are then meshed by Gmsh (installed with it) and analysed by Datum Mesh's own engine, with supports and loads on the faces you click. The geometry comes from SolidCraft's open-source engine, working behind the Datum window.",
+    "From 0.9.1 the window is laid out for the work: the steps down the left (Geometry, Materials, Loads, Mesh, Solve, Results, each ticked when done), the model across the middle, a card that pops up when you pick something, and a terminal along the bottom that keeps every message and follows each solve as it runs (increments, iterations, how far from balance, cut-backs, time left, Stop). It has full sketching and 3D modelling: click a plane and the view turns to it; lines, arcs, circles and rectangles drawn several ways, polygons, slots, ellipses, splines, trim, offset, fillet, mirror, patterns, dimensions and constraints; extrude with the solid changing as you type, revolve, boxes, cylinders, cones and spheres made in one go, solids joined, cut or intersected, sweeps, lofts, drafts and splits, STEP files in and out, holes, fillets, chamfers, shells, press pull, move, mirror and patterns of solids; frames drawn with the same sketch tools, and a history of every feature to edit, suppress, roll back or delete. The solids are then meshed by Gmsh (installed with it) and analysed by Datum Mesh's own engine, with supports and loads on the faces you click.",
     "Datum Mesh finds the stresses, deflections and temperatures in parts and structures by the finite-element method. You draw a frame of beams and truss bars, or the outline of a part with its holes, put on the supports and loads, and solve.",
     "Frames and trusses give the deflected shape, the moment, shear and axial diagrams, the reactions and member utilisation, by linear analysis or in steps with large deflection and P-delta, followed past the limit load, in 2D and 3D; 3D frames carry plates (slabs, walls) joined to their beams; frames and plates respond to earthquakes by response spectrum or time history. Parts are meshed into triangles and solved in plane stress, plane strain or steady heat conduction, or as 3D solids (extruded or revolved) for stress, vibration and heat, and elastic-plastic (yielding) up to collapse in both; 3D solids also follow large deformation, rubber included (with thermal stress from the temperatures), with contours of stress, displacement, safety factor and temperature, and a probe that reads any point. Every solve ends with an equilibrium check, and Help › Verification solves benchmarks with known answers in front of you (a plate with a hole, a thick cylinder, NAFEMS LE1, conduction, patch tests, the NAFEMS large-deflection beams, the Scordelis–Lo roof and the pinched cylinder), so you can see how far to trust each result."
   ],
@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Our own name throughout: the geometry engine is kept and named as part of Datum Mesh, with its credits in the licence files",
     "Nothing lost silently: a new mesh keeps what it cannot place as items to repair, each solid keeps its own material, and every mode reports how well it settled",
     "One sketcher everywhere: 2D parts and 2D frames are drawn with the same sketcher as 3D solids, and supports and loads follow their edges when the outline changes",
     "Editing that behaves: drag what you drew within its constraints, box select, right-click for what applies, see what Trim cuts, and Extrude as one step that Cancel and Undo take back whole",
@@ -66,7 +67,7 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.15",
+      "v": "0.10.16",
       "title": "Geometry tools",
       "when": "Next",
       "items": [
