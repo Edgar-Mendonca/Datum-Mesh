@@ -1746,3 +1746,7 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .skpanel .legend3 i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; }
 .skpanel .legend3 i.free { background: #2F6FD0; } .skpanel .legend3 i.fixed { background: var(--text); } .skpanel .legend3 i.bad { background: var(--crit); }
 .cadsheet .cv.bad { stroke-width: 2.4; }
+
+/* 0.10.13: the sketcher over the 2D view. */
+.canvas .cadover.flat { z-index: 6; }
+.canvas .cadover.flat .cadsheet { background: var(--bg2); }

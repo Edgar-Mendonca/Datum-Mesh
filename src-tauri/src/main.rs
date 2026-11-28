@@ -256,6 +256,62 @@ fn cad_members(st: State<CadSt>, app: State<St>, truss: bool, plates: Option<boo
     Ok(o)
 }
 
+/// A 2D part's outline in the sketcher (0.10.13): the sketch it was last drawn with, opened again
+/// when the shapes are still as it left them (its dimensions and constraints kept); else a new
+/// sketch on XY drawn from the shapes. Plates and parts of assemblies are not drawn this way.
+#[tauri::command]
+fn cad_outline_open(st: State<CadSt>, app: State<St>) -> R<datum_cad::Scene> {
+    let mut c = st.lock();
+    let shapes: Vec<(datum_core::model::Geom, bool)> = app.lock().doc.m.shapes.iter().filter(|s| s.part == 0 && s.plate.is_none()).map(|s| (s.geom.clone(), s.hole)).collect();
+    match (!shapes.is_empty()).then(|| c.outline_sketch(&shapes)).flatten() {
+        Some(id) => {
+            c.run("sketch.edit", &serde_json::json!({ "sketch": id }))?;
+        }
+        None => {
+            // Earlier outline sketches no longer match the part: they go, and it is drawn afresh.
+            let old: Vec<u64> = c.scene()?.sketches.iter().map(|s| s.id).collect();
+            for id in old {
+                let _ = c.run("timeline.delete", &serde_json::json!({ "feature": id }));
+            }
+            c.seed_outline(&shapes)?;
+        }
+    }
+    c.scene()
+}
+
+/// A 2D part's outline from the sketch just finished (0.10.13), as one step to undo: the shapes
+/// replaced, supports and loads following their edges; those left with no edge are named.
+#[tauri::command]
+fn cad_outline_apply(st: State<CadSt>, app: State<St>, sketch: u64) -> R<Out> {
+    let c = st.lock();
+    let shapes = c.outline_of(sketch)?;
+    let mut a = app.lock();
+    let before: Vec<(u32, String)> = a.doc.m.supports.iter().map(|s| (s.id, "support".to_string())).chain(a.doc.m.loads.iter().map(|l| (l.id, "load".to_string()))).collect();
+    let created = a.doc.apply(datum_core::doc::Op::Outline { shapes, part: 0 })?;
+    let gone: Vec<&(u32, String)> = before.iter().filter(|(id, _)| !a.doc.m.supports.iter().any(|s| s.id == *id) && !a.doc.m.loads.iter().any(|l| l.id == *id)).collect();
+    let mut o = out(&a);
+    o.created = created;
+    if !gone.is_empty() {
+        let (ns, nl) = (gone.iter().filter(|g| g.1 == "support").count(), gone.iter().filter(|g| g.1 == "load").count());
+        o.warnings.push(format!("{} on edges the outline no longer has {} taken off: put {} back on the new edges (Undo brings the old outline back).", [(ns, "support"), (nl, "load")].iter().filter(|(n, _)| *n > 0).map(|(n, w)| format!("{n} {w}{}", if *n == 1 { "" } else { "s" })).collect::<Vec<_>>().join(" and "), if gone.len() == 1 { "was" } else { "were" }, if gone.len() == 1 { "it" } else { "them" }));
+    }
+    Ok(o)
+}
+
+/// A 2D frame drawn with the sketcher (0.10.13): the sketch's lines become members (`truss`:
+/// truss bars), joined where they meet, as one step to undo; the sketch is then taken out.
+#[tauri::command]
+fn cad_frame2d_apply(st: State<CadSt>, app: State<St>, sketch: u64, truss: bool) -> R<Out> {
+    let mut c = st.lock();
+    let ops = c.frame2d_ops(sketch, truss)?;
+    let mut a = app.lock();
+    let created = a.doc.apply(datum_core::doc::Op::Batch(ops))?;
+    c.run("timeline.delete", &serde_json::json!({ "feature": sketch }))?;
+    let mut o = out(&a);
+    o.created = created;
+    Ok(o)
+}
+
 /// The element size (mm) the mesh uses when none is given.
 #[tauri::command]
 fn cad_auto_size(st: State<CadSt>) -> f64 {
@@ -907,7 +963,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             stop_solve,
-            cad_run, cad_scene, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
+            cad_run, cad_scene, cad_outline_open, cad_outline_apply, cad_frame2d_apply, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
             options, set_options, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update
         ])
         .run(tauri::generate_context!())

@@ -90,16 +90,38 @@ export const newSketch = async (plane: "XY" | "XZ" | "YZ" | { named: string }) =
   setTab("geometry"); pickTool(ways().Line);
   // A 3D frame is metres across: the sheet starts showing about 10 m (a part: about 200 mm).
   if (model()?.analysis === "space") setSheetView({ s: 0.08, cx: 3000, cy: plane === "XY" ? 2000 : 2500 });
+  else if (model()?.analysis === "frame") setSheetView({ s: 0.08, cx: 4000, cy: 2500 });
 };
 /** 3D frames drawn with the sketch tools (0.7.5): whether lines become truss bars (else beams). */
 export const [memberTruss, setMemberTruss] = createSignal(false);
 /** 3D frames (0.7.6): whether closed outlines on their own become plates (else members round them). */
 export const [memberPlates, setMemberPlates] = createSignal(false);
+/** A 2D part's outline in the sketcher (0.10.13): the sketch it was drawn with, or a new one
+ *  drawn from its shapes; the sheet opens over the 2D view. */
+export const openOutline = async () => {
+  try { setCad(await invoke<CadScene>("cad_outline_open")); setTab("geometry"); pickTool(null); note("Geometry: the outline opened in the sketcher", "info", "action"); }
+  catch (e) { toast(String(e)); }
+};
+/** Whether the model is drawn in a plane (a 2D part or a 2D frame), not in 3D. */
+const flat = () => { const a = model()?.analysis; return !!a && a !== "space" && a !== "solid" && a !== "solidheat"; };
 export const finishSketch = async () => {
   pickTool(null);
   const sk = activeSketch();
   if (!(await cadRun("sketch.finish"))) return;
   setTurnBack(turnBack() + 1);
+  // 0.10.13: a 2D frame's lines become members; a 2D part's closed regions become its outline.
+  if (sk && flat()) {
+    try {
+      const frame2d = model()?.analysis === "frame";
+      const o = await invoke<Out>(frame2d ? "cad_frame2d_apply" : "cad_outline_apply", frame2d ? { sketch: sk.id, truss: memberTruss() } : { sketch: sk.id });
+      setOut(o); await cadLoad();
+      setTimeout(() => import("./canvas").then(k => k.fit()), 60);
+      if (o.warnings?.length) toast(o.warnings.join(" "));
+      else if (frame2d) { const n = o.created.filter(id => o.m.members.some(b => b.id === id)).length; toast(`${n} ${memberTruss() ? (n === 1 ? "truss bar" : "truss bars") : (n === 1 ? "beam" : "beams")} made from the sketch, joined where they meet.`, true); }
+      else toast(`The outline is the part now: ${o.m.shapes.filter(s => !s.hole && !s.plate).length} ${o.m.shapes.filter(s => !s.hole && !s.plate).length === 1 ? "shape" : "shapes"} and ${o.m.shapes.filter(s => s.hole).length} ${o.m.shapes.filter(s => s.hole).length === 1 ? "hole" : "holes"}. Sketch the Outline opens it again, with its dimensions.`, true);
+    } catch (e) { toast(String(e)); }
+    return;
+  }
   // A 3D frame: the sketch's lines become members, joined where they meet (0.7.5).
   if (model()?.analysis === "space") {
     try {

@@ -7,7 +7,7 @@
 // upright lines shown and held as they are drawn, and the sketch panel on the right.
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from "solid-js";
 import { fmt } from "./units";
-import { toast, openMenu, Item } from "./store";
+import { toast, openMenu, Item, model } from "./store";
 import { invoke } from "./api";
 import {
   activeSketch, cadRun, setCad, pickEdit, cadTool, setCadTool, pickTool, TOOLS, NEED, EDITS, BADGE, draft, setDraft, picks, setPicks, dimEdit, setDimEdit,
@@ -130,7 +130,8 @@ export const SketchCanvas = () => {
     // The panel on the right covers PANEL px: the sketch is fitted in what is left of the sheet.
     const PANEL = 256, W = Math.max(200, box().w - PANEL);
     if (pts.length) { const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]); const w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys), sc = Math.min(8, 0.6 * Math.min(W / (w || 1), box().h / (h || 1))); setView({ s: sc, cx: (Math.max(...xs) + Math.min(...xs)) / 2 + PANEL / 2 / sc, cy: (Math.max(...ys) + Math.min(...ys)) / 2 }); }
-    else { const sc = Math.max(1, W / 220); setView({ s: sc, cx: PANEL / 2 / sc, cy: 0 }); }
+    // Empty: about 200 mm across for a part, 12 m for a frame (drawn in metres).
+    else { const fr = ["frame", "space"].includes(model()?.analysis ?? ""), across = fr ? 12000 : 220, sc = W / across; setView({ s: fr ? sc : Math.max(1, sc), cx: PANEL / 2 / sc + (fr ? across * 0.35 : 0), cy: fr ? across * 0.25 : 0 }); }
   };
   const fitRef = { fit: () => fitSheet() };
   const sizes = () => SIZES[cadTool() ?? ""] ?? [];
@@ -146,6 +147,8 @@ export const SketchCanvas = () => {
       // A size typed while a shape is drawn goes into its first box (0.10.11).
       if (sizing() && /^[0-9.]$/.test(e.key) && boxes[0]) { e.preventDefault(); boxes[0].focus(); boxes[0].value = e.key; setTyped({ ...typed(), [sizes()[0][0]]: e.key }); return; }
       if (e.key === "Enter" && cadTool() === "spline") { endSpline(); return; }
+      // Ctrl+A selects every curve of the sketch (0.10.13).
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); if (!cadTool()) setCadTool("select"); setSel((sk()?.curves ?? []).map(c => c.id)); return; }
       if (e.key === "Escape") { if (dimEdit()) setDimEdit(null); else if (draft().length || picks().length) { setDraft([]); setPicks([]); setTyped({}); } else if (sel().length) setSel([]); else pickTool(null); }
       if ((e.key === "Delete" || e.key === "Backspace") && sel().length) deleteSelected();
     };
@@ -501,7 +504,7 @@ const SketchPanel = (p: { fit: () => void }) => {
     <div class="skpanel" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()} onWheel={e => e.stopPropagation()}>
       <header><b>{sk()?.name ?? "Sketch"}</b><span class="muted">editing</span></header>
       <div class="dof" classList={{ ok: !over() && dof() === 0 && !!sk()?.curves.length, bad: over() > 0 }}>
-        <span>{over() ? `Over-defined: ${over()} ${over() === 1 ? "constraint" : "constraints"} cannot be met` : !sk()?.curves.length ? "Nothing drawn yet: draw a closed shape" : dof() === 0 ? "Fully defined" : `${dof()} ${dof() === 1 ? "size or position" : "sizes or positions"} still free`}</span>
+        <span>{over() ? `Over-defined: ${over()} ${over() === 1 ? "constraint" : "constraints"} cannot be met` : !sk()?.curves.length ? (["frame", "space"].includes(model()?.analysis ?? "") ? "Nothing drawn yet: draw the members as lines" : "Nothing drawn yet: draw a closed shape") : dof() === 0 ? "Fully defined" : `${dof()} ${dof() === 1 ? "size or position" : "sizes or positions"} still free`}</span>
         <div class="bar"><i style={{ width: `${over() ? 100 : sk()?.curves.length ? Math.round(frac() * 100) : 0}%` }} /></div>
       </div>
       <div class="legend3"><span><i class="free" />Free to move</span><span><i class="fixed" />Fixed</span><span><i class="bad" />Cannot be met</span></div>

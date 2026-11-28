@@ -7,6 +7,10 @@ import { Pt, Geom, Model, Target, Support, Load, Shape, Member, isFrame } from "
 import { model as model0, sel, setSel, edgeSel, setEdgeSel, tool, setTool, act as act0, opts, setCursor, openMenu, Item, toast, partRes, view, meshed, modeOn, modes, frameRes, stale } from "./store";
 import { C } from "./cmds";
 import { Hint } from "./hint";
+import { lazy } from "solid-js";
+import { activeSketch } from "./cad";
+/** The sketcher's sheet (0.10.13), loaded when a sketch is opened over the 2D view. */
+const Sheet = lazy(() => import("./sketchsheet").then(k => ({ default: k.SketchCanvas })));
 import { svgPath, edgePts, edgeCount, distTo, inside, outline, keyPts, orient, area } from "./geom";
 import { fmt } from "./units";
 import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember } from "./panels";
@@ -459,6 +463,8 @@ export const Canvas = () => {
     else zoomBy(Math.exp(-e.deltaY * 0.0015), [e.clientX - r.left, e.clientY - r.top]);
   };
   const onKey = (e: KeyboardEvent) => {
+    // While a sketch is open over the drawing, its keys are the sketch's (0.10.13).
+    if (activeSketch()) return;
     if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
     if (e.key === " ") { spaceDown = true; e.preventDefault(); }
     else if (e.key === "Escape") { if (draft().length) setDraft([]); else if (tool() !== "select") setTool("select"); else batch(() => { setSel([]); setEdgeSel(null); }); }
@@ -527,6 +533,7 @@ export const Canvas = () => {
       onMouseDown={onDown} onMouseMove={onMove} onMouseUp={onUp} onDblClick={onDbl} onWheel={onWheel} onKeyDown={onKey} onKeyUp={onKeyUp} onContextMenu={onCtx}
       onMouseLeave={() => { setCursor(null); setHover(null); }}>
       <PartLayer size={size()} />
+      <Show when={activeSketch()}><div class="cadover flat" onMouseDown={e => e.stopPropagation()} onMouseUp={e => e.stopPropagation()} onMouseMove={e => e.stopPropagation()} onWheel={e => e.stopPropagation()} onDblClick={e => e.stopPropagation()} onContextMenu={e => e.stopPropagation()} onKeyDown={e => e.stopPropagation()}><Sheet /></div></Show>
       <svg class="dsvg" ref={svg} classList={{ under: under() }}>
         <path d={gridLines().minor} class="gminor" /><path d={gridLines().major} class="gmajor" />
         <path d={`M${pan()[0]} 0V${size()[1]}M0 ${pan()[1]}H${size()[0]}`} class="gaxis" />
@@ -582,8 +589,8 @@ export const Canvas = () => {
       <Show when={gravity().length}><div class="gbadge"><For each={gravity()}>{l => <button classList={{ on: selSet().has(l.id) }} onClick={() => setSel([l.id])}>{l.kind.kind === "gravity" ? `g = ${fmt("accel", Math.hypot((l.kind as any).gx, (l.kind as any).gy), 3)}` : l.kind.kind === "warming" ? `ΔT = ${fmt("dtemp", (l.kind as any).dt, 3)}` : `q = ${fmt("heatgen", (l.kind as any).q, 3)}`}</button>}</For></div></Show>
       <Show when={empty() && tool() === "select"}>
         <Hint id={frame() ? "draw-frame" : "draw-part"} class="mid" title={frame() ? "Draw a frame or truss" : "Draw a part"}>
-          {onPlane() ? "Nothing on this plane yet. Pick Beam or Truss in Geometry and click two points for each member; change the depth above to draw elsewhere." : frame() ? "Pick Beam or Truss in Geometry, then click two points for each member. Supports and loads are on the Loads tab." : "Pick Rectangle, Circle or Polygon in Geometry and draw the outline; holes cut out of it. Supports and loads go on its edges."}
-          <button class="btn pri" onClick={() => setTool(frame() ? "beam" : "rect")}>{frame() ? "Draw members" : "Draw a rectangle"}</button></Hint>
+          {onPlane() ? "Nothing on this plane yet. Pick Beam or Truss in Geometry and click two points for each member; change the depth above to draw elsewhere." : frame() ? "Sketch Members (Geometry) draws the frame with the sketcher, with dimensions and constraints; Beam and Truss draw members one by one. Supports and loads are on the Loads tab." : "Sketch the Outline (Geometry) draws the part with the sketcher: sizes typed as you draw, dimensions and constraints; circles and outlines inside become holes. Supports and loads go on its edges."}
+          <button class="btn pri" onClick={() => frame() ? import("./cad").then(k => k.newSketch("XY")) : import("./cad").then(k => k.openOutline())}>{frame() ? "Sketch Members" : "Sketch the Outline"}</button></Hint>
       </Show>
       <ResultsProbe />
       <PartProbe />

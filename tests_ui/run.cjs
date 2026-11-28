@@ -76,6 +76,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           if (c === "mech_checks") return window.__mech ?? f.dmdemo_checks;
           if (c === "member_values") return f.dmdemo_values;
           if (c === "section_table") return f.section_table_i;
+          if (c === "cad_outline_open") { window.__cad = f.cad.dimensioned; return window.__cad; }
+          if (c === "cad_outline_apply") { window.__cad = { ...f.cad.dimensioned, active: null }; return { ...window.__cur, dirty: true, undo: true, created: [], warnings: ["1 support on edges the outline no longer has was taken off: put it back on the new edges (Undo brings the old outline back)."] }; }
+          if (c === "cad_frame2d_apply") { window.__cad = f.cad.empty; return { ...window.__cur, dirty: true, undo: true, created: [], warnings: [] }; }
           if (c === "cad_members") { window.__cad = f.cad.empty; return { m: f.platform.m, path: null, dirty: true, undo: true, redo: false, created: [1, 2, 3], warnings: [] }; }
           if (c === "cad_import_step") { window.__cad = f.cad.extruded; return f.cad.extruded; }
           if (c === "cad_export") return "/tmp/model." + a.format;
@@ -1508,6 +1511,23 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   for (const v of ["Mesh", "Results", "Report", "Model"]) { await go(p, v); await p.waitForTimeout(100); }
   for (const k of ["Print", "Options", "Roadmap", "Updates", "Export", "Home"]) { await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(100); await p.click(`.bs aside button:has-text("${k}")`); await p.waitForTimeout(200); }
   check("print preview draws the model", true);
+  // 0.10.13 (the user): the 2D part and the 2D frame are drawn with the same sketcher.
+  await p.evaluate(f => { window.__next = f.bracket; }, fix);
+  await open("blank-stress"); await p.waitForTimeout(300);
+  await stepHead(1); await p.waitForTimeout(150);
+  await p.click('.ribbon button[title^="Draw the part\'s outline and holes with the sketcher"]'); await p.waitForTimeout(500);
+  check("a 2D part: Sketch the Outline opens the sketcher over the 2D view, with its panel (0.10.13, the user)", await p.evaluate(() => window.__calls.some(c => c[0] === "cad_outline_open")) && (await p.$$(".canvas .cadover.flat .cadsheet .skpanel")).length === 1 && (await p.$$(".canvas .cadover.flat .cadsheet .dim")).length >= 3);
+  check("and the ribbon offers the sketch tools while it is open", (await p.$$('.ribbon .rbw:has(span:text-is("Rectangle")) .rb.top')).length === 1 && (await p.$$('.ribbon button[title^="Draw the part\'s outline"]')).length === 0);
+  await p.click('.skpanel button:has-text("Finish Sketch")'); await p.waitForTimeout(500);
+  check("Finish Sketch makes the outline the part, and says what could not follow its edges", (await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_outline_apply").length)) === 1 && !(await p.$(".canvas .cadover")) && (await p.textContent("#toast").catch(() => "")).includes("taken off"), await p.textContent("#toast").catch(() => "no toast"));
+  await p.evaluate(f => { window.__cad = f.cad.empty; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(200);
+  await open("blank-frame"); await p.waitForTimeout(300);
+  await stepHead(1); await p.waitForTimeout(150);
+  await p.click('.ribbon button[title^="Draw the frame with the sketcher"]'); await p.waitForTimeout(500);
+  check("a 2D frame: Sketch Members opens the sketcher on the frame's plane", JSON.stringify(await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-1)[0])) === JSON.stringify({ id: "sketch.create", params: { plane: "XY" } }) && (await p.$$(".canvas .cadover.flat .cadsheet")).length === 1);
+  await p.click('.skpanel button:has-text("Finish Sketch")'); await p.waitForTimeout(500);
+  check("Finish Sketch makes the frame's members from its lines (beams by default)", JSON.stringify(await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_frame2d_apply").map(c => ({ truss: c[1].truss })).slice(-1)[0])) === JSON.stringify({ truss: false }));
+  await p.evaluate(f => { window.__cad = f.cad.empty; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(200);
   // 0.7.1: sketch and 3D tools by the geometry engine, in the Datum window.
   await open("blank-solid");
   // 0.10.11 (the user): the hint card closes, and a click on a plane asks what to do there.

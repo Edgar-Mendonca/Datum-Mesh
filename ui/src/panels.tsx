@@ -25,7 +25,7 @@ export const [treeTab, setTreeTab] = createSignal<"model" | "results">("model");
 /** What the card shows with nothing picked: the model's settings, or the results summary. */
 export const [popWhat, setPopWhat] = createSignal<"model" | "results">("model");
 const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
-export const popShown = () => inspOpen() || sel().some(exists) || !!edgeSel() || !!cad()?.features.some(x => x.id === selFeature());
+export const popShown = () => cad()?.active == null && (inspOpen() || sel().some(exists) || !!edgeSel() || !!cad()?.features.some(x => x.id === selFeature()));
 export const closePop = () => { setInspOpen(false); setSel([]); setEdgeSel(null); setSelFeature(null); };
 import * as D from "./dialogs";
 import { sharpCorners, corners } from "./sketch";

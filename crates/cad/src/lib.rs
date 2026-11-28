@@ -290,6 +290,166 @@ impl Cad {
         Ok((out, used))
     }
 
+    /// A 2D part's outline from a sketch on XY (0.10.13): each closed region's outer loop as a
+    /// shape and its inner loops as holes, in metres. Lines stay lines, arcs become bulged edges,
+    /// a full circle a circle; other curves (splines, ellipses) are followed by short straight
+    /// pieces.
+    pub fn outline_of(&self, sketch: u64) -> Result<Vec<(datum_core::model::Geom, bool)>, String> {
+        use datum_core::model::Geom;
+        let st = self.session.world_state().map_err(|e| e.to_string())?;
+        let sk = st.sketches.iter().find(|s| s.feature == sketch).ok_or("That sketch is not in the design.")?;
+        let k = 1e-3;
+        // Metres, to the nanometre: the solver's 1e-16 m round-offs do not become coordinates.
+        let nm = |x: f64| (x * 1e9).round() / 1e9;
+        let v2 = |v: &Value| -> Option<[f64; 2]> { Some([nm(v.get(0)?.as_f64()? * k), nm(v.get(1)?.as_f64()? * k)]) };
+        let lerp = |a: [f64; 2], b: [f64; 2], t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        let bez = |ctrl: &[[f64; 2]], t: f64| -> [f64; 2] {
+            let mut p = ctrl.to_vec();
+            while p.len() > 1 {
+                p = p.windows(2).map(|w| lerp(w[0], w[1], t)).collect();
+            }
+            p[0]
+        };
+        let to_geom = |lp: &Value| -> Option<Geom> {
+            let segs = lp.get("segs")?.as_array()?;
+            if segs.len() == 1 && segs[0].get("type")?.as_str()? == "arc" && (segs[0].get("sweep")?.as_f64()?.abs() - std::f64::consts::TAU).abs() < 1e-9 {
+                return Some(Geom::Circle { c: v2(segs[0].get("center")?)?, r: nm(segs[0].get("radius")?.as_f64()? * k) });
+            }
+            let (mut pts, mut bulge) = (vec![], vec![]);
+            for sg in segs {
+                match sg.get("type")?.as_str()? {
+                    "line" => {
+                        pts.push(v2(sg.get("a")?)?);
+                        bulge.push(0.0);
+                    }
+                    "arc" => {
+                        let (c, r, a0, sw) = (v2(sg.get("center")?)?, sg.get("radius")?.as_f64()? * k, sg.get("start")?.as_f64()?, sg.get("sweep")?.as_f64()?);
+                        // An arc past a half turn is split in two, so each bulge stays below 1.
+                        let n = if sw.abs() > std::f64::consts::PI * 0.99 { 2 } else { 1 };
+                        for i in 0..n {
+                            let t = a0 + sw * i as f64 / n as f64;
+                            pts.push([nm(c[0] + r * t.cos()), nm(c[1] + r * t.sin())]);
+                            bulge.push((sw / n as f64 / 4.0).tan());
+                        }
+                    }
+                    kind => {
+                        // Curves without an exact form here: followed by 16 straight pieces.
+                        let ctrl: Vec<[f64; 2]> = match kind {
+                            "cubic" => ["p0", "p1", "p2", "p3"].iter().filter_map(|n| v2(sg.get(*n)?)).collect(),
+                            "bezier" => {
+                                let n = sg.get("n")?.as_u64()? as usize;
+                                sg.get("p")?.as_array()?.iter().take(n + 1).filter_map(v2).collect()
+                            }
+                            "conic" => {
+                                let (a, apex, b, w) = (v2(sg.get("a")?)?, v2(sg.get("apex")?)?, v2(sg.get("b")?)?, sg.get("w")?.as_f64()?);
+                                for i in 0..16 {
+                                    let t = i as f64 / 16.0;
+                                    let (u0, u1, u2) = ((1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t) * w, t * t);
+                                    let d = u0 + u1 + u2;
+                                    pts.push([(u0 * a[0] + u1 * apex[0] + u2 * b[0]) / d, (u0 * a[1] + u1 * apex[1] + u2 * b[1]) / d]);
+                                    bulge.push(0.0);
+                                }
+                                continue;
+                            }
+                            _ => return None,
+                        };
+                        if ctrl.len() < 2 {
+                            return None;
+                        }
+                        for i in 0..16 {
+                            pts.push(bez(&ctrl, i as f64 / 16.0));
+                            bulge.push(0.0);
+                        }
+                    }
+                }
+            }
+            (pts.len() >= 2).then_some(Geom::Poly { pts, bulge })
+        };
+        let mut out = vec![];
+        for pr in &sk.profiles {
+            let rg = serde_json::to_value(&pr.region).map_err(|e| e.to_string())?;
+            if let Some(g) = rg.get("outer").and_then(to_geom) {
+                out.push((g, false));
+            }
+            for h in rg.get("holes").and_then(Value::as_array).into_iter().flatten() {
+                if let Some(g) = to_geom(h) {
+                    out.push((g, true));
+                }
+            }
+        }
+        // A loop that is a hole of one region and the outline of another (a ring with a disc in
+        // its hole) is kept once: as the hole.
+        let same = |a: &Geom, b: &Geom| serde_json::to_string(a).ok() == serde_json::to_string(b).ok();
+        let holes: Vec<Geom> = out.iter().filter(|(_, h)| *h).map(|(g, _)| g.clone()).collect();
+        out.retain(|(g, h)| *h || !holes.iter().any(|x| same(x, g)));
+        Ok(out)
+    }
+
+    /// A 2D part's outline drawn again in the sketcher (0.10.13): a new sketch on XY with the
+    /// shapes' edges as lines, arcs and circles (mm), joined where they meet; it is left open.
+    pub fn seed_outline(&mut self, shapes: &[(datum_core::model::Geom, bool)]) -> Result<(), String> {
+        use datum_core::model::{arc, Geom};
+        use serde_json::json;
+        self.run("sketch.create", &json!({"plane": "XY"}))?;
+        let mm = |p: [f64; 2]| [p[0] * 1e3, p[1] * 1e3];
+        for (g, _) in shapes {
+            match g {
+                Geom::Circle { c, r } => {
+                    self.run("sketch.circle.center", &json!({"center": mm(*c), "radius": r * 1e3}))?;
+                }
+                Geom::Poly { pts, bulge } => {
+                    let n = pts.len();
+                    for i in 0..n {
+                        let (p, q) = (pts[i], pts[(i + 1) % n]);
+                        let b = bulge.get(i).copied().unwrap_or(0.0);
+                        if b.abs() < 1e-12 {
+                            self.run("sketch.line", &json!({"points": [mm(p), mm(q)]}))?;
+                        } else {
+                            let (cen, rad, a0, th) = arc(p, q, b);
+                            let t = a0 + th / 2.0;
+                            self.run("sketch.arc.three_point", &json!({"start": mm(p), "end": mm(q), "through": mm([cen[0] + rad * t.cos(), cen[1] + rad * t.sin()])}))?;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The finished sketches whose outline is exactly `shapes` (0.10.13): the one drawn last,
+    /// opened again keeps its dimensions and constraints.
+    pub fn outline_sketch(&self, shapes: &[(datum_core::model::Geom, bool)]) -> Option<u64> {
+        let sc = self.scene().ok()?;
+        let key = |v: &[(datum_core::model::Geom, bool)]| serde_json::to_string(v).ok();
+        let want = key(shapes)?;
+        sc.sketches.iter().rev().filter(|s| Some(s.id) != sc.active).find(|s| self.outline_of(s.id).ok().and_then(|o| key(&o)).is_some_and(|k| k == want)).map(|s| s.id)
+    }
+
+    /// A 2D frame drawn with the sketcher (0.10.13): each straight piece of sketch `sketch`
+    /// (construction left out) as a member in the plane (m), joined where their ends meet.
+    pub fn frame2d_ops(&self, sketch: u64, truss: bool) -> Result<Vec<datum_core::doc::Op>, String> {
+        use datum_core::doc::Op;
+        use datum_core::model::MemberKind;
+        let sc = self.scene()?;
+        let sk = sc.sketches.iter().find(|s| s.id == sketch).ok_or("That sketch is not in the design.")?;
+        let kind = if truss { MemberKind::Truss } else { MemberKind::Beam };
+        let mut ops = vec![];
+        for c in sk.curves.iter().filter(|c| !c.construction) {
+            let pts: Vec<[f64; 2]> = if c.kind == "line" { vec![c.pts[0], c.pts[c.pts.len() - 1]] } else { c.pts.iter().step_by((c.pts.len() / 12).max(1)).copied().chain(c.pts.last().copied()).collect() };
+            for w in pts.windows(2) {
+                let nm = |x: f64| (x * 1e-3 * 1e9).round() / 1e9;
+                let (a, b) = ([nm(w[0][0]), nm(w[0][1])], [nm(w[1][0]), nm(w[1][1])]);
+                if (a[0] - b[0]).hypot(a[1] - b[1]) > 1e-9 {
+                    ops.push(Op::AddMember { from: a, to: b, kind, section: None, material: None, z: [0.0, 0.0] });
+                }
+            }
+        }
+        if ops.is_empty() {
+            return Err("The sketch has no lines to make members of: draw lines (construction lines are left out).".into());
+        }
+        Ok(ops)
+    }
+
     /// 3D frames drawn with the sketch tools: the model operations that make the finished
     /// sketches' lines into members (truss bars or beams) and, with `plates`, closed outlines on
     /// their own into plates 0.2 m thick (0.7.6); and the sketches used.
@@ -535,6 +695,47 @@ mod tests {
 
     fn run(c: &mut Cad, id: &str, p: Value) -> Value {
         c.run(id, &p).unwrap_or_else(|e| panic!("{id}: {e}"))
+    }
+
+    /// 0.10.13: a 2D part drawn into the sketcher and back. A plate 100 × 80 mm with a rounded
+    /// top (an arc edge) and a round hole goes into a sketch and comes back as the same outline
+    /// and hole, the arc as an arc; finished and asked for again, the same sketch is found (its
+    /// dimensions kept); a 2D frame's lines become members.
+    #[test]
+    fn a_2d_outline_goes_into_the_sketcher_and_back() {
+        use datum_core::model::Geom;
+        let shapes = vec![
+            (Geom::Poly { pts: vec![[0.0, 0.0], [0.1, 0.0], [0.1, 0.06], [0.0, 0.06]], bulge: vec![0.0, 0.0, 0.3, 0.0] }, false),
+            (Geom::Circle { c: [0.05, 0.03], r: 0.01 }, true),
+        ];
+        let mut c = Cad::new();
+        c.seed_outline(&shapes).unwrap();
+        let id = c.scene().unwrap().active.expect("the sketch is open");
+        run(&mut c, "sketch.finish", json!({}));
+        let back = c.outline_of(id).unwrap();
+        assert_eq!(back.len(), 2, "{back:?}");
+        let (outer, hole) = (back.iter().find(|(_, h)| !h).unwrap(), back.iter().find(|(_, h)| *h).unwrap());
+        assert!((outer.0.area().abs() - shapes[0].0.area().abs()).abs() < 1e-9, "same area with the arc: {} vs {}", outer.0.area(), shapes[0].0.area());
+        match &outer.0 {
+            Geom::Poly { bulge, .. } => assert!(bulge.iter().any(|b| (b.abs() - 0.3).abs() < 1e-9), "the arc stays an arc: {bulge:?}"),
+            g => panic!("{g:?}"),
+        }
+        match &hole.0 {
+            Geom::Circle { c, r } => assert!((c[0] - 0.05).abs() < 1e-12 && (c[1] - 0.03).abs() < 1e-12 && (r - 0.01).abs() < 1e-12),
+            g => panic!("{g:?}"),
+        }
+        assert_eq!(c.outline_sketch(&back), Some(id), "the sketch it came from is found again");
+        // A 2D frame: a portal of three lines becomes three members.
+        let mut f = Cad::new();
+        run(&mut f, "sketch.create", json!({"plane": "XY"}));
+        run(&mut f, "sketch.line", json!({"points": [[0, 0], [0, 3000], [4000, 3000], [4000, 0]]}));
+        let fid = f.scene().unwrap().active.unwrap();
+        run(&mut f, "sketch.finish", json!({}));
+        let ops = f.frame2d_ops(fid, false).unwrap();
+        assert_eq!(ops.len(), 3);
+        let mut d = datum_core::doc::Doc::new(datum_core::model::Model::new(datum_core::model::Analysis::Frame));
+        d.apply(datum_core::doc::Op::Batch(ops)).unwrap();
+        assert_eq!((d.m.members.len(), d.m.nodes.len()), (3, 4), "joined where they meet");
     }
 
     /// The history as the tree lists it, and every action of its right-click menu with the inputs

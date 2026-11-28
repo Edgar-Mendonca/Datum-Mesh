@@ -104,6 +104,12 @@ pub enum Op {
     /// `a`'s id, name and material); rings inside it become holes; supports and loads move to the
     /// edges they lie on.
     Combine { a: u32, b: u32, how: How },
+    /// A part's outline drawn with the sketcher (0.10.13): the shapes of part `part` (plates
+    /// aside) are replaced by these (outline, hole). A new shape keeps the id, name and material
+    /// of the old one it most resembles (same kind, nearest middle). Supports, loads and local
+    /// sizes on an old edge move to the new edges lying along it (or to the new edge its middle
+    /// lies on, when it grew or shrank); one that lands on no edge is removed.
+    Outline { shapes: Vec<(Geom, bool)>, part: u32 },
     /// A new shape: the outline moved out by `d` (in, for a negative `d`).
     Offset { shape: u32, d: f64 },
     /// Copies of shapes (with the supports and loads on their edges): copy k is turned through
@@ -915,6 +921,114 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 _ => None,
             });
         }
+        Op::Outline { shapes, part } => {
+            if shapes.is_empty() {
+                return Err("The sketch has no closed region: close the outline (or draw one) first.".into());
+            }
+            if shapes.iter().all(|(_, hole)| *hole) {
+                return Err("Every region of the sketch is a hole: draw the outline round them.".into());
+            }
+            let old: Vec<Shape> = m.shapes.iter().filter(|s| s.part == part && s.plate.is_none()).cloned().collect();
+            let default_material = old.iter().find(|s| !s.hole).map(|s| s.material).or_else(|| m.materials.first().map(|x| x.id)).unwrap_or(0);
+            let middle = |g: &Geom| {
+                let (pts, _) = g.outline(f64::INFINITY, 16);
+                let n = pts.len().max(1) as f64;
+                [pts.iter().map(|p| p[0]).sum::<f64>() / n, pts.iter().map(|p| p[1]).sum::<f64>() / n]
+            };
+            let mut taken = vec![false; old.len()];
+            let mut new_shapes = vec![];
+            for (geom, hole) in shapes {
+                let c = middle(&geom);
+                let best = old.iter().enumerate().filter(|(i, o)| !taken[*i] && o.hole == hole).min_by(|a, b| {
+                    let (ma, mb) = (middle(&a.1.geom), middle(&b.1.geom));
+                    ((ma[0] - c[0]).hypot(ma[1] - c[1])).total_cmp(&(mb[0] - c[0]).hypot(mb[1] - c[1]))
+                });
+                let shape = match best {
+                    Some((i, o)) => {
+                        taken[i] = true;
+                        Shape { geom, ..o.clone() }
+                    }
+                    None => {
+                        let id = fresh(m);
+                        created.push(id);
+                        let name = shape_name(m, hole);
+                        Shape { id, name, hole, material: default_material, geom, plate: None, part }
+                    }
+                };
+                new_shapes.push(shape);
+            }
+            let ids: Vec<u32> = old.iter().map(|o| o.id).collect();
+            m.shapes.retain(|s| !ids.contains(&s.id));
+            m.shapes.extend(new_shapes.iter().cloned());
+            // Where the edges are, sampled finely enough to tell them apart.
+            let size = {
+                let all: Vec<[f64; 2]> = old.iter().chain(new_shapes.iter()).flat_map(|s| s.geom.outline(f64::INFINITY, 16).0).collect();
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for p in &all {
+                    for k in 0..2 {
+                        lo[k] = lo[k].min(p[k]);
+                        hi[k] = hi[k].max(p[k]);
+                    }
+                }
+                ((hi[0] - lo[0]).hypot(hi[1] - lo[1])).max(1e-9)
+            };
+            let (seg, tol) = (size / 400.0, size * 1e-6);
+            let edge = |g: &Geom, e: usize| -> Vec<[f64; 2]> {
+                let (pts, starts) = g.outline(seg, 64);
+                if let Geom::Circle { .. } = g {
+                    let mut v = pts.clone();
+                    v.push(pts[0]);
+                    return v;
+                }
+                let (a, b) = (starts.get(e).copied().unwrap_or(0), starts.get(e + 1).copied().unwrap_or(pts.len()));
+                let mut v: Vec<[f64; 2]> = pts[a..b.min(pts.len())].to_vec();
+                v.push(pts[b % pts.len()]);
+                v
+            };
+            let near = |q: [f64; 2], pl: &[[f64; 2]]| -> f64 {
+                pl.windows(2)
+                    .map(|w| {
+                        let (a, b) = (w[0], w[1]);
+                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                        let l2 = dx * dx + dy * dy;
+                        let t = if l2 > 0.0 { (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                        (a[0] + t * dx - q[0]).hypot(a[1] + t * dy - q[1])
+                    })
+                    .fold(f64::INFINITY, f64::min)
+            };
+            let mid = |pl: &[[f64; 2]]| -> [f64; 2] {
+                // The point halfway along the polyline.
+                let len: f64 = pl.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+                let mut left = len / 2.0;
+                for w in pl.windows(2) {
+                    let l = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+                    if l >= left && l > 0.0 {
+                        let t = left / l;
+                        return [w[0][0] + t * (w[1][0] - w[0][0]), w[0][1] + t * (w[1][1] - w[0][1])];
+                    }
+                    left -= l;
+                }
+                pl[0]
+            };
+            let new_edges: Vec<(u32, u32, Vec<[f64; 2]>)> = new_shapes.iter().flat_map(|s| (0..s.geom.edges()).map(move |e| (s.id, e as u32, edge(&s.geom, e)))).collect();
+            let old_geom: std::collections::HashMap<u32, Geom> = old.iter().map(|o| (o.id, o.geom.clone())).collect();
+            let follow = |shape: u32, e: u32| -> Option<Vec<(u32, u32)>> {
+                let g = old_geom.get(&shape)?;
+                let pl = edge(g, e as usize);
+                // The new edges lying along the old one (it was split), else the one its middle lies on.
+                let along: Vec<(u32, u32)> = new_edges.iter().filter(|(_, _, q)| near(mid(q), &pl) < tol).map(|(s, e, _)| (*s, *e)).collect();
+                if !along.is_empty() {
+                    return Some(along);
+                }
+                let m0 = mid(&pl);
+                Some(new_edges.iter().filter(|(_, _, q)| near(m0, q) < tol).map(|(s, e, _)| (*s, *e)).take(1).collect())
+            };
+            retarget(m, |t| match t {
+                Target::Edge { shape, edge } if old_geom.contains_key(shape) => Some(follow(*shape, *edge).unwrap_or_default().into_iter().map(|(s, e)| Target::Edge { shape: s, edge: e }).collect()),
+                Target::Line { shape, edge, at } if old_geom.contains_key(shape) => Some(follow(*shape, *edge).unwrap_or_default().into_iter().map(|(s, e)| Target::Line { shape: s, edge: e, at: *at }).collect()),
+                _ => None,
+            });
+        }
         Op::Offset { shape, d } => {
             let s = m.shapes.iter().find(|s| s.id == shape).cloned().ok_or("That shape no longer exists.")?;
             let geom = crate::sketch::offset(&s.geom, d)?;
@@ -1516,6 +1630,36 @@ fn prune(m: &mut Model) {
 
 #[cfg(test)]
 mod tests {
+
+    /// 0.10.13: a part's outline drawn again with the sketcher. A rectangle 100 × 80 mm with a
+    /// support on its left edge, loads on its top and right edges and a hole in it, redrawn 120 wide
+    /// (the right edge moved): the left support and the top load follow their edges, the right load
+    /// has no edge to go to and is removed; the shapes keep their ids.
+    #[test]
+    fn an_outline_redrawn_keeps_what_still_has_its_edge() {
+        use crate::model::{Analysis, Geom, LoadKind, Model, Shape, Support, SupportKind, Target};
+        let mut d = Doc::new(Model::new(Analysis::Stress));
+        let mat = d.m.materials[0].id;
+        let ids = d.apply(Op::Add { item: Item::Shape(Shape { id: 0, name: String::new(), hole: false, material: mat, geom: Geom::rect(0.0, 0.0, 0.1, 0.08), plate: None, part: 0 }) }).unwrap();
+        let outer = ids[0];
+        let hole = d.apply(Op::Add { item: Item::Shape(Shape { id: 0, name: String::new(), hole: true, material: mat, geom: Geom::Circle { c: [0.05, 0.04], r: 0.02 }, plate: None, part: 0 }) }).unwrap()[0];
+        // Geom::rect goes round from (0, 0): bottom 0, right 1, top 2, left 3.
+        d.apply(Op::Add { item: Item::Support(Support { id: 0, at: Target::Edge { shape: outer, edge: 3 }, kind: SupportKind::Fixed }) }).unwrap();
+        d.apply(Op::Add { item: Item::Load(crate::model::Load { id: 0, at: Target::Edge { shape: outer, edge: 2 }, kind: LoadKind::Pressure { p: 1e6 }, case: 0 }) }).unwrap();
+        d.apply(Op::Add { item: Item::Load(crate::model::Load { id: 0, at: Target::Edge { shape: outer, edge: 1 }, kind: LoadKind::Pressure { p: 2e6 }, case: 0 }) }).unwrap();
+        d.apply(Op::Outline { shapes: vec![(Geom::rect(0.0, 0.0, 0.12, 0.08), false), (Geom::Circle { c: [0.06, 0.04], r: 0.02 }, true)], part: 0 }).unwrap();
+        assert_eq!(d.m.shapes.iter().map(|s| s.id).collect::<Vec<_>>(), vec![outer, hole], "the shapes keep their ids");
+        assert_eq!(d.m.supports.len(), 1);
+        assert_eq!(d.m.supports[0].at, Target::Edge { shape: outer, edge: 3 }, "the left edge is where it was");
+        assert_eq!(d.m.loads.len(), 1, "the right edge moved: its load has nowhere to go");
+        assert_eq!(d.m.loads[0].at, Target::Edge { shape: outer, edge: 2 }, "the top edge grew: its middle is still on it");
+        // One step to undo.
+        assert!(d.undo());
+        assert_eq!(d.m.loads.len(), 2);
+        assert!(d.apply(Op::Outline { shapes: vec![], part: 0 }).is_err());
+        assert!(d.apply(Op::Outline { shapes: vec![(Geom::Circle { c: [0.0, 0.0], r: 0.01 }, true)], part: 0 }).is_err());
+    }
+
     use super::*;
     use crate::model::{Dir, SupportKind};
 

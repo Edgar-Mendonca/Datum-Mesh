@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "One sketcher everywhere: 2D parts and 2D frames are drawn with the same sketcher as 3D solids, and supports and loads follow their edges when the outline changes",
     "Editing that behaves: drag what you drew within its constraints, box select, right-click for what applies, see what Trim cuts, and Extrude as one step that Cancel and Undo take back whole",
     "Sketching that feels right: dimensions drawn and changed in place, constraint icons you can point at and remove, sizes typed as you draw, and a panel that says how defined the sketch is",
     "Rubber in 2D parts: large deformation of axisymmetric and plane-strain parts, with pressure that turns with the surface, checked against exact answers",
@@ -64,18 +65,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.13",
-      "title": "One sketcher everywhere",
-      "when": "Next",
-      "items": [
-        "The 2D part and 2D frames drawn with the same sketcher, dimensions and constraints as 3D solids",
-        "Older 2D files still open"
-      ]
-    },
-    {
       "v": "0.10.14",
       "title": "Nothing lost silently",
-      "when": "Soon",
+      "when": "Next",
       "items": [
         "After a geometry change and a new mesh, supports, loads and contacts that cannot be placed stay as items to repair",
         "Each body keeps its material; vibration and buckling say whether they converged; the balance shows applied force against reactions"

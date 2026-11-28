@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.10.13 — 2026-11-28
+
+One sketcher everywhere: 2D parts and 2D frames are drawn with the same sketcher as 3D solids.
+
+**2D parts**
+- Geometry › Sketch the Outline opens the sketcher over the 2D view, with its panel, dimensions, constraints and sizes typed as you draw. Finish Sketch makes its closed regions the part: outlines become shapes, the loops inside them holes, and arcs stay arcs.
+- Supports, loads and finer mesh sizes follow the edges they were on (an edge made longer or shorter keeps them). Any whose edge is gone is taken off and named in a message, so you can put it back; Undo brings the old outline back. One step to undo.
+- Sketch the Outline again reopens the same sketch, with its dimensions and constraints, as long as the part is as the sketch left it; otherwise the sketch is drawn afresh from the part.
+- The older drawing tools stay, and older files open as before.
+
+**2D frames**
+- Geometry › Sketch Members draws the frame with the sketcher (it opens about 12 m across); Finish Sketch makes the lines members, beams or truss bars, joined where they meet.
+
+**Also**
+- While sketching, Ctrl+A selects every curve of the sketch, and the model's own card stays out of the way.
+- Coordinates that come from the sketcher are rounded to the nanometre (no 1e-16 m nodes).
+
 ## 0.10.12 — 2026-11-28
 
 Editing that behaves: drag what you drew, select with a box, right-click for what applies, see what Trim cuts, and Extrude as one clean step.
