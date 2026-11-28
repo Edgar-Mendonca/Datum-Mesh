@@ -12,6 +12,7 @@ Editing that behaves: drag what you drew, select with a box, right-click for wha
 - The sketch panel explains the colours: blue free to move, black fixed, red cannot be met.
 - The ribbon no longer changes when something is selected: Rectangular pattern asks its rows, columns and spacings in a small dialog.
 - Curves are easier to pick (8 pixels either side).
+- While a sketch is open, Ctrl+Z and Ctrl+Y undo and redo the sketch's own changes, and Delete only removes what is selected in the sketch.
 
 **Extrude and Revolve**
 - Finish Sketch only finishes: no solid is made by itself. The finished sketch is selected, and Extrude and Revolve use the sketch selected in the tree (or the last one).

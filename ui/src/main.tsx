@@ -1,7 +1,7 @@
 // Datum Mesh window: layout, sidebar, status bar, keyboard shortcuts, startup and recovery.
 import { partsOpen } from "./panels";
 import { historyKey } from "./history";
-import { cadLoad } from "./cad";
+import { cadLoad, cad, cadRun } from "./cad";
 import { render } from "solid-js/web";
 import { For, Show, Switch, Match, onMount, createEffect, createSignal, on, lazy, Suspense } from "solid-js";
 import "./fonts.css";
@@ -107,6 +107,9 @@ const App = () => {
     else if (ctrl && k === "o") { e.preventDefault(); C.open(); }
     else if (ctrl && k === "n") { e.preventDefault(); setBackstage("new"); }
     else if (ctrl && k === "p") { e.preventDefault(); C.print(); }
+    // While a sketch is open, Undo and Redo step through the sketch's own changes (0.10.12).
+    else if (ctrl && k === "z" && !typing && cad()?.active != null) { e.preventDefault(); cadRun("edit.undo"); }
+    else if (ctrl && k === "y" && !typing && cad()?.active != null) { e.preventDefault(); cadRun("edit.redo"); }
     else if (ctrl && k === "z" && !typing) { e.preventDefault(); C.undo(); }
     else if (ctrl && k === "y" && !typing) { e.preventDefault(); C.redo(); }
     else if (e.key === "F1") { e.preventDefault(); D.shortcuts(); }

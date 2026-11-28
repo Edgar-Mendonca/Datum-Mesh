@@ -1629,6 +1629,16 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("Finish Sketch closes the sheet", (await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1].id))).includes("sketch.finish") && !(await p.$(".cadsheet")));
   await p.waitForTimeout(500);
   check("Finish Sketch only finishes: no solid is made by itself (0.10.12, the review)", (await cadCall()).id === "sketch.finish" && !(await p.$(".view3d .xpanel")));
+  // 0.10.12 bug: the sketch just finished is picked; Delete and Ctrl+Z in the next sketch belong to that sketch.
+  await stepHead(1); await p.click('.ribbon button[title="New Sketch options"]'); await p.waitForTimeout(100);
+  await p.click('.menu button:has-text("On the floor")'); await p.waitForTimeout(300);
+  await p.evaluate(f => { window.__cad = { ...f.cad.drawn, features: f.cad.finished.features.concat(f.cad.drawn.features.slice(f.cad.finished.features.length)) }; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+  await p.mouse.move(csb.x + 5, csb.y + 5); await p.keyboard.press("Delete"); await p.keyboard.press("Control+z"); await p.waitForTimeout(200);
+  {
+    const ids = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1].id).slice(-3));
+    check("in a new sketch, Delete takes away no earlier feature and Ctrl+Z undoes the sketch's own change (0.10.12 bug)", !ids.includes("timeline.delete") && ids[ids.length - 1] === "edit.undo", JSON.stringify(ids));
+  }
+  await p.evaluate(f => { window.__cad = f.cad.finished; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
   await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   const ex = await cadCall();
   check("Extrude makes the solid from the sketch just finished (0.7.2; 0.10.12)", ex.id === "solid.extrude" && ex.params.distance === 20 && ex.params.direction === "positive" && ex.params.sketch === fix.cad.finished.sketches[0].id, JSON.stringify(ex));

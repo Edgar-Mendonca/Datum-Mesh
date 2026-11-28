@@ -96,7 +96,9 @@ export const bodyMenu = (e: MouseEvent | { x: number; y: number }, name: string)
 /** Delete or F2 on the feature picked. */
 export const historyKey = (e: KeyboardEvent) => {
   const id = selFeature(), fs = cad()?.features ?? [], i = fs.findIndex(f => f.id === id);
-  if (i < 0 || (e.target as HTMLElement)?.tagName === "INPUT") return false;
+  // While a sketch is open, Delete and F2 belong to the sketch (0.10.12: Delete there took away
+  // the feature picked before, often the sketch just finished).
+  if (i < 0 || (e.target as HTMLElement)?.tagName === "INPUT" || cad()?.active != null) return false;
   if (e.key === "Delete") { cadRun("timeline.delete", { feature: id }).then(ok => ok && setSelFeature(null)); return true; }
   if (e.key === "F2") { const f = fs[i]; renameDialog(`Rename ${f.name}`, f.name, n => cadRun("timeline.rename", { feature: f.id, name: n })); return true; }
   return false;
