@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Dimensions that feel right: the dimension follows the pointer until you place it, its value is typed where it sits, D picks the tool, and Measure reads a size without fixing it",
     "Our own name throughout: the geometry engine is kept and named as part of Datum Mesh, with its credits in the licence files",
     "Nothing lost silently: a new mesh keeps what it cannot place as items to repair, each solid keeps its own material, and every mode reports how well it settled",
     "One sketcher everywhere: 2D parts and 2D frames are drawn with the same sketcher as 3D solids, and supports and loads follow their edges when the outline changes",
@@ -67,7 +68,7 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.16",
+      "v": "0.10.17",
       "title": "Geometry tools",
       "when": "Next",
       "items": [

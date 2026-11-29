@@ -189,7 +189,23 @@ export const BADGE: Record<string, string> = { Coincident: "●", PointOnCurve: 
 export const [sel, setSel] = createSignal<string[]>([]);
 export const [picks, setPicks] = createSignal<Pick[]>([]);
 /** A dimension being typed: what it measures (or the dimension being changed), where its box is, and the value shown. */
-export const [dimEdit, setDimEdit] = createSignal<{ entities: string[]; x: number; y: number; value: string; mark?: CadMark } | null>(null);
+export const [dimEdit, setDimEdit] = createSignal<{ entities: string[]; x: number; y: number; value: string; mark?: CadMark; at?: [number, number]; kind?: string } | null>(null);
+/** The kinds of dimension (0.10.16, the user): Smart takes what fits what is picked and where it
+ *  is placed; the others fix it; Measure only reads a size, and can keep it as a reference. */
+export const DIM_WAYS: { k: string; label: string; icon: string; type: string; hint: string }[] = [
+  { k: "smart", label: "Smart Dimension", icon: "dim", type: "auto", hint: "A line's length (level, upright or along it, by where you place it), a circle's diameter, an arc's radius, or between two items" },
+  { k: "horizontal", label: "Horizontal", icon: "dimh", type: "horizontal", hint: "The level distance across a line or between two points" },
+  { k: "vertical", label: "Vertical", icon: "dimv", type: "vertical", hint: "The upright distance along a line or between two points" },
+  { k: "angle", label: "Angle", icon: "dimang", type: "angle", hint: "The angle between two lines" },
+  { k: "radius", label: "Radius", icon: "dimrad", type: "radius", hint: "A circle's or an arc's radius" },
+  { k: "diameter", label: "Diameter", icon: "dimdia", type: "diameter", hint: "A circle's or an arc's diameter" },
+  { k: "measure", label: "Measure", icon: "measure", type: "auto", hint: "Read a length, a distance between two items or an angle, without fixing it" },
+];
+export const [dimWay, setDimWay] = createSignal("smart");
+/** What the Dimension tool has picked so far (one or two items), before the dimension is placed. */
+export const [dimPick, setDimPick] = createSignal<string[]>([]);
+/** Picks the Dimension tool in one of its kinds (D on the keyboard: Smart). */
+export const pickDim = (k = dimWay()) => { setDimWay(k); pickTool("dimension"); setPicks([]); setDimEdit(null); setDimPick([]); };
 /** What the sheet shows (0.10.11, the sketch panel): dimensions, constraint icons, points; snapping
  *  to ends and the grid; level and upright lines held so as they are drawn. */
 export const [showDims, setShowDims] = createSignal(true);
@@ -197,7 +213,7 @@ export const [showCons, setShowCons] = createSignal(true);
 export const [showPts, setShowPts] = createSignal(true);
 export const [snapOn, setSnapOn] = createSignal(true);
 export const [autoCons, setAutoCons] = createSignal(true);
-export const pickEdit = (t: string | null) => { pickTool(t); setPicks([]); setDimEdit(null); };
+export const pickEdit = (t: string | null) => { pickTool(t); setPicks([]); setDimEdit(null); setDimPick([]); };
 /** Turns the selected curves into construction (or back). */
 export const toggleConstruction = () => { const s = sel(); if (!s.length) return toast("Select curves first (Select, then click them)."); cadRun("sketch.construction", { curves: s }); };
 export const deleteSelected = () => { const s = sel(); if (!s.length) return; cadRun("sketch.delete", { entities: s }).then(ok => ok && setSel([])); };

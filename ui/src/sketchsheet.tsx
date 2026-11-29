@@ -10,7 +10,8 @@ import { fmt } from "./units";
 import { toast, openMenu, Item, model } from "./store";
 import { invoke } from "./api";
 import {
-  activeSketch, cadRun, setCad, pickEdit, cadTool, setCadTool, pickTool, TOOLS, NEED, EDITS, BADGE, draft, setDraft, picks, setPicks, dimEdit, setDimEdit,
+  activeSketch, cadRun, setCad, cadTool, setCadTool, pickTool, TOOLS, NEED, EDITS, BADGE, draft, setDraft, picks, setPicks, dimEdit, setDimEdit,
+  dimWay, dimPick, setDimPick, pickDim, DIM_WAYS, CadSketch,
   sel, setSel, consMode, setConsMode, sheetView, setSheetView, deleteSelected, toggleConstruction, finishSketch, cancelSketch,
   showDims, setShowDims, showCons, setShowCons, showPts, setShowPts, snapOn, setSnapOn, autoCons, setAutoCons, sides, slotW,
   d, ang, minorR, P2, Pick, Need, CadCurve, CadMark, DimShape,
@@ -85,11 +86,88 @@ const valueText = (m: CadMark) => {
 /** Names a constraint for its tooltip. */
 const NAMES: Record<string, string> = { Coincident: "Coincident: two points held together", PointOnCurve: "Point on curve", Horizontal: "Horizontal (level)", Vertical: "Vertical (upright)", HorizontalPoints: "Level with each other", VerticalPoints: "Upright with each other", Parallel: "Parallel", Perpendicular: "Perpendicular", Collinear: "Collinear: on one line", Tangent: "Tangent", Equal: "Equal size", Concentric: "Concentric: same centre", MidPoint: "Midpoint", Symmetry: "Symmetric about a line", Fix: "Fixed where it is", Smooth: "Smooth (curvature continuous)" };
 
+/** A dimension before it is placed (0.10.16, the user): what is picked and where the pointer is
+ *  give its shape, the value it would have, and the engine's type. The engine decides the same way
+ *  when it is placed (a line's level, upright or aligned size by where the value goes). */
+type Preview = { frame: DimShape; text: V; value: number; angle: boolean; type: string; label: string };
+const lineDir = (a: V, b: V, at: V, way: string): V => {
+  if (way === "horizontal") return [1, 0];
+  if (way === "vertical") return [0, 1];
+  const inX = Math.min(a[0], b[0]) <= at[0] && at[0] <= Math.max(a[0], b[0]), inY = Math.min(a[1], b[1]) <= at[1] && at[1] <= Math.max(a[1], b[1]);
+  const L = Math.hypot(b[0] - a[0], b[1] - a[1]), level = Math.abs(b[1] - a[1]) <= 1e-9 * L, upright = Math.abs(b[0] - a[0]) <= 1e-9 * L;
+  if (!level && !upright && inX && !inY) return [1, 0];
+  if (!level && !upright && inY && !inX) return [0, 1];
+  return unit(sub(b, a));
+};
+const signedAngle = (a: V, b: V) => Math.atan2(a[0] * b[1] - a[1] * b[0], dot(a, b));
+export const dimPreview = (s: CadSketch | null | undefined, ents: string[], at: V, way: string): Preview | null => {
+  if (!s || !ents.length) return null;
+  const type = DIM_WAYS.find(w => w.k === way)?.type ?? "auto";
+  const pt = (id: string): V | null => (s.points.find(q => q.id === id)?.at as V | undefined) ?? null;
+  const cv = (id: string) => s.curves.find(c => c.id === id) ?? null;
+  const ends = (c: CadCurve): [V, V] => [c.pts[0] as V, c.pts[c.pts.length - 1] as V];
+  const centre = (c: CadCurve): V | null => c.center ? pt(c.center) : null;
+  const linear = (a: V, b: V, dir: V): Preview => {
+    const frame: DimShape = { k: "linear", p0: a, p1: b, dir };
+    const v = Math.abs(dot(sub(b, a), dir));
+    return { frame, text: encode(frame, at), value: v, angle: false, type, label: `${+v.toPrecision(5)}` };
+  };
+  const [e0, e1] = ents;
+  const c0 = cv(e0), c1 = e1 ? cv(e1) : null, p0 = pt(e0), p1 = e1 ? pt(e1) : null;
+  if (ents.length === 1) {
+    if (c0 && c0.kind === "line") {
+      const [a, b] = ends(c0);
+      if (way === "radius" || way === "diameter") return null;
+      if (way === "angle") {
+        const sweep = Math.atan2(b[1] - a[1], b[0] - a[0]), frame: DimShape = { k: "angular", v: a, d0: [1, 0], sweep };
+        return { frame, text: sub(at, a), value: Math.abs(sweep) * 180 / Math.PI, angle: true, type, label: `${+(Math.abs(sweep) * 180 / Math.PI).toPrecision(4)}°` };
+      }
+      return linear(a, b, lineDir(a, b, at, way));
+    }
+    if (c0 && (c0.kind === "circle" || c0.kind === "arc")) {
+      const c = centre(c0); if (!c) return null;
+      const r = Math.hypot(c0.pts[0][0] - c[0], c0.pts[0][1] - c[1]);
+      const dia = way === "diameter" || (way !== "radius" && c0.kind === "circle");
+      const frame: DimShape = { k: "radial", c, r, dia };
+      return { frame, text: sub(at, c), value: dia ? 2 * r : r, angle: false, type, label: `${dia ? "Ø" : "R"}${+(dia ? 2 * r : r).toPrecision(5)}` };
+    }
+    return null;
+  }
+  // Two items: points and the centres of round curves stand for themselves.
+  const asPt = (c: CadCurve | null, p: V | null): V | null => p ?? (c && c.kind !== "line" ? centre(c) : null);
+  const q0 = asPt(c0, p0), q1 = asPt(c1, p1);
+  if (q0 && q1) return linear(q0, q1, lineDir(q0, q1, at, way));
+  const ln = (c: CadCurve | null) => c && c.kind === "line" ? ends(c) : null;
+  const L0 = ln(c0), L1 = ln(c1);
+  const foot = (q: V, [a, b]: [V, V]): V => { const u = unit(sub(b, a)); return add(a, mul(u, dot(sub(q, a), u))); };
+  if (q0 && L1) { const f = foot(q0, L1); return Math.hypot(f[0] - q0[0], f[1] - q0[1]) < 1e-9 ? null : linear(q0, f, unit(sub(f, q0))); }
+  if (q1 && L0) { const f = foot(q1, L0); return Math.hypot(f[0] - q1[0], f[1] - q1[1]) < 1e-9 ? null : linear(f, q1, unit(sub(q1, f))); }
+  if (L0 && L1) {
+    const u0 = unit(sub(L0[1], L0[0])), u1 = unit(sub(L1[1], L1[0])), cr = u0[0] * u1[1] - u0[1] * u1[0];
+    if (Math.abs(cr) < 1e-9 && way !== "angle") { const f = foot(L0[0], L1); return Math.hypot(f[0] - L0[0][0], f[1] - L0[0][1]) < 1e-9 ? null : linear(L0[0], f, unit(sub(f, L0[0]))); }
+    if (Math.abs(cr) < 1e-9) return null;
+    // Where the two lines cross, and the one of the four angles the pointer is in.
+    const t = dot(perp(u1), sub(L1[0], L0[0])) / dot(perp(u1), u0), v = add(L0[0], mul(u0, t)), w = sub(at, v);
+    for (const [s0, s1] of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      const A = mul(u0, s0), B = mul(u1, s1), sw = signedAngle(A, B), aw = signedAngle(A, w);
+      if (Math.sign(aw) === Math.sign(sw) && Math.abs(aw) <= Math.abs(sw)) {
+        const frame: DimShape = { k: "angular", v, d0: A, sweep: sw }, deg = Math.abs(sw) * 180 / Math.PI;
+        return { frame, text: w, value: deg, angle: true, type: way === "smart" || way === "measure" ? "auto" : type, label: `${+deg.toPrecision(4)}°` };
+      }
+    }
+  }
+  return null;
+};
+
 export const SketchCanvas = () => {
   let svg!: SVGSVGElement;
   const [box, setBox] = createSignal({ w: 800, h: 600 });
   const [view, setView] = [sheetView, setSheetView];
   const [hover, setHover] = createSignal<P2 | null>(null);
+  /** The pointer on the sheet (sketch mm), unsnapped: where a dimension being placed follows. */
+  const [ptr, setPtr] = createSignal<V | null>(null);
+  /** A size read with Measure, pinned where it was clicked (0.10.16). */
+  const [measured, setMeasured] = createSignal<{ ents: string[]; at: V; x: number; y: number; pv: Preview } | null>(null);
   /** What the pointer is over: a dimension or constraint (its id), to light up what it ties. */
   const [lit, setLit] = createSignal<string | null>(null);
   /** The level or upright lock shown while a line is drawn ("H", "V"), and a point snapped to. */
@@ -149,7 +227,10 @@ export const SketchCanvas = () => {
       if (e.key === "Enter" && cadTool() === "spline") { endSpline(); return; }
       // Ctrl+A selects every curve of the sketch (0.10.13).
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a") { e.preventDefault(); if (!cadTool()) setCadTool("select"); setSel((sk()?.curves ?? []).map(c => c.id)); return; }
-      if (e.key === "Escape") { if (dimEdit()) setDimEdit(null); else if (draft().length || picks().length) { setDraft([]); setPicks([]); setTyped({}); } else if (sel().length) setSel([]); else pickTool(null); }
+      // D picks the Dimension tool (0.10.16, the user), as in most sketchers.
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "d" && !sizing() && !draft().length) { e.preventDefault(); pickDim("smart"); setMeasured(null); return; }
+      if (e.key === "Escape" && (dimPick().length || measured()) && !dimEdit()) { setDimPick([]); setMeasured(null); return; }
+      if (e.key === "Escape") { if (dimEdit()) { setDimEdit(null); setDimPick([]); } else if (draft().length || picks().length) { setDraft([]); setPicks([]); setTyped({}); } else if (sel().length) setSel([]); else pickTool(null); }
       if ((e.key === "Delete" || e.key === "Backspace") && sel().length) deleteSelected();
     };
     window.addEventListener("keydown", key); onCleanup(() => window.removeEventListener("keydown", key));
@@ -176,12 +257,18 @@ export const SketchCanvas = () => {
       return;
     }
     if (t === "dimension") {
-      if (p.kind === "spot") return;
-      const de = dimEdit();
-      const ents = de && !de.mark ? [...de.entities, p.id].slice(0, 2) : [p.id];
-      const c = sk()?.curves.find(k => k.id === p.id);
-      const size = ents.length === 1 && c ? (c.kind === "line" ? d(c.pts[0], c.pts[c.pts.length - 1]) : c.kind === "circle" ? 2 * d(c.pts[0], (sk()?.points.find(q => q.id === c.center)?.at ?? c.pts[0])) : c.kind === "arc" ? d(c.pts[0], (sk()?.points.find(q => q.id === c.center)?.at ?? c.pts[0])) : null) : null;
-      setDimEdit({ entities: ents, x, y, value: size === null ? "" : String(+size.toPrecision(6)) });
+      // 0.10.16 (the user): click one item (or two), the dimension follows the pointer, click to
+      // place it, and its value box opens there. A click on another item adds it (a distance or
+      // an angle between the two).
+      if (dimEdit()) { setDimEdit(null); setDimPick([]); return; }
+      setMeasured(null);
+      const cur = dimPick();
+      if (p.kind !== "spot" && cur.length < 2 && !cur.includes(p.id)) { setDimPick([...cur, p.id]); return; }
+      if (!cur.length) return;
+      const at = toMm(x, y), pv = dimPreview(sk(), cur, at, dimWay());
+      if (!pv) { setDimPick([]); return toast(dimWay() === "radius" || dimWay() === "diameter" ? "Pick a circle or an arc for a radius or a diameter." : dimWay() === "angle" ? "Pick two lines that are not parallel for an angle." : "These cannot be dimensioned together: pick a line, a circle or an arc, or two points, a point and a line, or two lines."); }
+      if (dimWay() === "measure") { setMeasured({ ents: cur, at, x, y, pv }); setDimPick([]); return; }
+      setDimEdit({ entities: cur, x, y, value: String(+pv.value.toPrecision(6)), at, kind: pv.type });
       return;
     }
     const ed = EDITS[t]; if (!ed) return;
@@ -204,7 +291,8 @@ export const SketchCanvas = () => {
       if (await cadRun("parameters.change", { name: de.mark.param, expression: v })) setDimEdit(null);
       return;
     }
-    if (await cadRun("sketch.dimension", v ? { entities: de.entities, value: isNaN(+v) ? v : +v } : { entities: de.entities })) setDimEdit(null);
+    const params = { entities: de.entities, ...(v ? { value: isNaN(+v) ? v : +v } : {}), ...(de.kind ? { type: de.kind } : {}), ...(de.at ? { text_at: de.at } : {}) };
+    if (await cadRun("sketch.dimension", params)) { setDimEdit(null); setDimPick([]); }
   };
   /** The second point a sized shape uses: from the sizes typed, the rest from the pointer. */
   const num = (k: string) => { const v = typed()[k]; return v !== undefined && v.trim() !== "" && !isNaN(+v) ? +v : null; };
@@ -271,7 +359,7 @@ export const SketchCanvas = () => {
     const dt = dragText(); if (dt) { const at = toMm(x, y), q = toPx(dt.at); if (dt.moved || Math.hypot(x - q[0], y - q[1]) > 4) setDragText({ ...dt, at, moved: true }); return; }
     const bs = boxSel(); if (bs) { setBoxSel({ ...bs, x1: x, y1: y }); return; }
     if (drag) { if (drag.moved || Math.hypot(x - drag.x, y - drag.y) > 4) { drag.moved = true; dragTo(toMm(x, y)); } return; }
-    setHover(place0(x, y));
+    setHover(place0(x, y)); setPtr(toMm(x, y));
     setTrimAt(cadTool() === "trim" ? pickAt(x, y) : null);
   };
   const onUp = async (e: PointerEvent) => {
@@ -303,7 +391,7 @@ export const SketchCanvas = () => {
     const on = marks().filter(m => (m.ents ?? []).includes(pk.id) || (c && [c.start, c.end, c.center].some(q => q && (m.ents ?? []).includes(q)) && m.value === null && m.name !== "Coincident" && (m.ents ?? []).length === 1));
     const items: Item[] = [];
     if (c) items.push({ label: c.construction ? "Make Normal (not construction)" : "Make Construction", icon: "tag", run: () => cadRun("sketch.construction", { curves: [c.id] }) });
-    if (c) items.push({ label: "Dimension It", icon: "dist", run: () => { pickEdit("dimension"); setDimEdit({ entities: [c.id], x: e.clientX - r.left, y: e.clientY - r.top, value: "" }); } });
+    if (c) items.push({ label: "Dimension It", icon: "dist", run: () => { pickDim("smart"); setDimPick([c.id]); } });
     items.push({ label: "Delete", icon: "del", keys: "Del", run: () => cadRun("sketch.delete", { entities: [pk.id] }).then(ok => ok && setSel([])) });
     if (on.length) { items.push("-"); for (const m of on) items.push({ label: `Remove ${m.value !== null ? `the ${valueText(m)} size` : NAMES[m.name]?.split(":")[0] ?? m.name}`, icon: "clear", run: () => cadRun("sketch.delete", { entities: [m.id] }) }); }
     openMenu({ x: e.clientX, y: e.clientY }, items);
@@ -388,7 +476,13 @@ export const SketchCanvas = () => {
   const hint = () => {
     const t = cadTool();
     if (!t || t === "select") return sel().length ? `${sel().length} selected: Delete removes them; the sketch panel has more` : "Click to select (Shift adds), drag a point or curve to move it, drag on empty sheet to box-select; double-click a dimension to change it; right-click for more";
-    if (t === "dimension") return dimEdit() ? "Type the size and press Enter (or click a second item to measure between the two)" : "Click a line, circle or arc to size it, or a point and then another item";
+    if (t === "dimension") {
+      const w = DIM_WAYS.find(k => k.k === dimWay())!;
+      if (dimEdit()) return "Type the size (or a parameter, W / 2) and press Enter; Esc leaves it";
+      if (measured()) return "Keep it as a reference size, or click another item to measure again";
+      if (dimPick().length) return `${w.label}: move to where the value goes and click to place it, or click a second item to measure between the two (Esc starts again)`;
+      return `${w.label}: click a line, a circle or an arc, or a point and then another item (D picks this tool; ▾ on Dimension for the other kinds)`;
+    }
     if (EDITS[t]) return EDITS[t].hint[Math.min(picks().length, EDITS[t].hint.length - 1)];
     if (sizing()) return `${TOOLS[t].hint[Math.min(draft().length, TOOLS[t].hint.length - 1)]}, or type its ${sizes().map(s => s[0]).join(" and ")} (Tab between them, Enter to place)`;
     return TOOLS[t].hint[Math.min(draft().length, TOOLS[t].hint.length - 1)];
@@ -408,7 +502,14 @@ export const SketchCanvas = () => {
     return out;
   });
   const litEnts = () => { const id = lit(); if (!id) return new Set<string>(); return new Set(marks().find(m => m.id === id)?.ents ?? []); };
-  const picked = (id: string) => sel().includes(id) || picks().some(p => p.id === id) || (dimEdit()?.entities.includes(id) ?? false);
+  const picked = (id: string) => sel().includes(id) || picks().some(p => p.id === id) || (dimEdit()?.entities.includes(id) ?? false) || dimPick().includes(id) || (measured()?.ents.includes(id) ?? false);
+  /** The dimension being placed, drawn where it would go: following the pointer, or held while its value is typed. */
+  const placing = createMemo(() => {
+    if (cadTool() !== "dimension") return null;
+    const de = dimEdit(); if (de && de.at && !de.mark) return dimPreview(sk(), de.entities, de.at, dimWay());
+    const m = measured(); if (m) return m.pv;
+    const q = ptr(); return dimPick().length && q ? dimPreview(sk(), dimPick(), q, dimWay()) : null;
+  });
   const conflicted = () => new Set((sk()?.conflicts ?? []).flatMap(id => marks().find(m => m.id === id)?.ents ?? []));
   /** A pointer press on a dimension's value or a constraint icon: select it (Shift adds), or start dragging a value. */
   const markDown = (e: PointerEvent, m: CadMark) => {
@@ -456,6 +557,14 @@ export const SketchCanvas = () => {
             </g>;
           }}</For>
         </Show>
+        <Show when={placing()}>{pv => {
+          const l = () => layout(pv().frame, pv().text, px()), tp = () => toPx(l().text), txt = () => dimWay() === "measure" ? `(${pv().label})` : pv().label;
+          return <g class="dim placing" classList={{ driven: dimWay() === "measure" }}>
+            <For each={l().lines}>{ln => <polyline points={poly(ln)} />}</For>
+            <For each={l().arrows}>{([tip, dir]) => { const a = toPx(tip), u = unit([dir[0], -dir[1]]), n2 = perp(u), b0 = add(a, add(mul(u, -9), mul(n2, 3))), b1 = add(a, add(mul(u, -9), mul(n2, -3))); return <polygon class="arw" points={`${a[0]},${a[1]} ${b0[0]},${b0[1]} ${b1[0]},${b1[1]}`} />; }}</For>
+            <Show when={!dimEdit()}><g class="dval"><rect x={tp()[0] - txt().length * 3.7 - 5} y={tp()[1] - 9} width={txt().length * 7.4 + 10} height={18} rx={3} /><text x={tp()[0]} y={tp()[1] + 4}>{txt()}</text></g></Show>
+          </g>;
+        }}</Show>
         <Show when={showCons()}>
           <For each={glyphs()}>{g => <g class="glyph" classList={{ on: sel().includes(g.m.id), bad: !!g.m.failing, dim: !!g.m.redundant }} onPointerEnter={() => setLit(g.m.id)} onPointerLeave={() => setLit(null)} onPointerDown={e => markDown(e, g.m)} onContextMenu={e => markMenu(e, g.m)}>
             <title>{NAMES[g.m.name] ?? g.m.name}{g.m.failing ? " — cannot be met with the others" : g.m.redundant ? " — already implied by the others" : ""}</title>
@@ -475,10 +584,14 @@ export const SketchCanvas = () => {
         <For each={sizes()}>{([role, lab], i) => <label><span>{lab}</span><input class="mono" ref={el => { boxes[i()] = el; }} value={typed()[role] ?? ""} placeholder={liveSize(role)} title={`${role}: type a size (mm${role === "angle" ? ", degrees" : ""}) or a parameter name; Tab to the next, Enter to place`}
           onInput={e => setTyped({ ...typed(), [role]: e.currentTarget.value })} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); placeTyped(); } if (e.key === "Escape") { setTyped({}); (e.currentTarget as HTMLInputElement).blur(); } }} /></label>}</For>
       </div>; }}</Show>
-      <Show when={dimEdit()}>{de => <div class="dimbox" style={{ left: `${de().x + 10}px`, top: `${de().y - 34}px` }}>
+      <Show when={dimEdit()}>{de => <div class="dimbox" classList={{ at: !!de().at }} style={de().at ? { left: `${Math.max(4, Math.min(de().x - 46, box().w - 256 - 240))}px`, top: `${Math.max(4, de().y - 15)}px` } : { left: `${de().x + 10}px`, top: `${de().y - 34}px` }}>
         <input class="mono" value={de().value} ref={el => setTimeout(() => { el.focus(); el.select(); })} onInput={e => setDimEdit({ ...de(), value: e.currentTarget.value })}
-          onKeyDown={e => { if (e.key === "Enter") applyDim(); if (e.key === "Escape") setDimEdit(null); }} placeholder="size (mm), or W / 2" /><span>{de().mark && isAngle(de().mark!) ? "°" : "mm"}</span>
+          onKeyDown={e => { if (e.key === "Enter") applyDim(); if (e.key === "Escape") setDimEdit(null); }} placeholder="size (mm), or W / 2" /><span>{(de().mark && isAngle(de().mark!)) || (!de().mark && placing()?.angle) ? "°" : "mm"}</span>
         <button class="btn sm pri" onClick={applyDim}>OK</button></div>}</Show>
+      <Show when={measured()}>{m => <div class="dimbox measure" style={{ left: `${Math.max(4, Math.min(m().x + 14, box().w - 256 - 300))}px`, top: `${Math.max(4, m().y + 14)}px` }}>
+        <span class="mono"><b>{m().pv.label}</b>{m().pv.angle ? "" : " mm"}</span>
+        <button class="btn sm" title="Keep this size on the sketch as a reference: it shows the size and follows the sketch, but does not fix it" onClick={async () => { const x = m(); if (await cadRun("sketch.dimension", { entities: x.ents, type: x.pv.type, driven: true, text_at: x.at })) setMeasured(null); }}>Keep as Reference</button>
+        <button class="btn sm" title="Close (Esc)" onClick={() => setMeasured(null)}>×</button></div>}</Show>
       <div class="cadhint"><b>{sk()?.name ?? "Sketch"}</b><span>{hint()}</span>
         <Show when={hover()}>{h => <span class="mono">{fmt("coord", h()[0] * 1e-3)}, {fmt("coord", h()[1] * 1e-3)}</span>}</Show></div>
       <SketchPanel fit={fitSheet} />

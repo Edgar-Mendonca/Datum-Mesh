@@ -587,6 +587,15 @@ tr.behind td { background: var(--err-bg); }
 .ribbon .grp[data-fit] .stack .rb span { display: none; }
 .ribbon .grp[data-fit="3"] .rb.big span, .ribbon .grp[data-fit="3"] .splitbig .bot span { font-size: 0; }
 .ribbon .grp[data-fit="3"] .rb.big, .ribbon .grp[data-fit="3"] .splitbig .rb { min-width: 40px; max-width: 48px; }
+/* 0.10.16 (the user): the sketch's key tools keep their names when the ribbon is squeezed. */
+.ribbon .grp[data-fit="3"] .rbw[data-keep] .rb.big span, .ribbon .grp[data-fit="3"] .splitbig[data-keep] .bot span { font-size: inherit; }
+.ribbon .grp[data-fit="3"] .rbw[data-keep] .rb.big, .ribbon .grp[data-fit="3"] .splitbig[data-keep] .rb { max-width: none; }
+/* The dimension being placed follows the pointer; Measure's reading. */
+.sheet .dim.placing polyline, .dim.placing polyline { stroke: var(--accent, #2f6fd6); stroke-dasharray: 5 3; }
+.dim.placing .arw { fill: var(--accent, #2f6fd6); }
+.dim.placing .dval rect { stroke: var(--accent, #2f6fd6); }
+.dimbox.measure { display: flex; align-items: center; gap: 8px; }
+.dimbox.measure b { font-size: 14px; }
 .ribbon .grp .cap { overflow: hidden; text-overflow: ellipsis; }
 
 /* Project Setup as a page */

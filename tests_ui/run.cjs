@@ -779,7 +779,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
-  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.16", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.17", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -1652,6 +1652,46 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     const rm = await p.$$eval(".menu button", els => els.map(e => e.textContent));
     check("right-click on a line offers Construction, Dimension It, Delete and the constraints on it (0.10.12)", rm.some(t => t.startsWith("Make Construction")) && rm.includes("Dimension It") && rm.some(t => t.startsWith("Delete")) && rm.some(t => t.startsWith("Remove")), JSON.stringify(rm));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    // 0.10.16 (the user): Dimension keeps its name, has its kinds under its arrow, D picks it, and
+    // the dimension follows the pointer until it is placed, then its value is typed where it is.
+    {
+      const vp = p.viewportSize();
+      await p.setViewportSize({ width: 900, height: vp.height }); await p.waitForTimeout(400);
+      const dimFont = await p.$eval('.ribbon .splitbig[data-keep] .bot span', el => getComputedStyle(el).fontSize);
+      const trimFont = await p.$eval('.ribbon .rbw[data-keep] .rb.big span', el => getComputedStyle(el).fontSize);
+      await p.setViewportSize(vp); await p.waitForTimeout(400);
+      check("on a narrow window Dimension and Trim keep their names on the ribbon (0.10.16, the user)", dimFont !== "0px" && trimFont !== "0px", dimFont + " " + trimFont);
+      await p.click('.ribbon .splitbig:has(.bot span:text-is("Dimension")) .rb.bot'); await p.waitForTimeout(150);
+      const kinds = await p.$$eval(".menu button", els => els.map(e => e.textContent));
+      check("Dimension's arrow lists its kinds: Smart, Horizontal, Vertical, Angle, Radius, Diameter and Measure", ["Smart Dimension", "Horizontal", "Vertical", "Angle", "Radius", "Diameter"].every(k => kinds.some(t => t.startsWith(k))) && kinds.some(t => t.startsWith("Measure")), JSON.stringify(kinds));
+      await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+      await p.mouse.move(sb.x + 20, sb.y + 20); await p.keyboard.press("d"); await p.waitForTimeout(100);
+      check("D picks the Dimension tool", (await p.$$('.ribbon .splitbig.on:has(.bot span:text-is("Dimension"))')).length === 1);
+      await p.mouse.click(sb.x + mid[0], sb.y + mid[1]); await p.waitForTimeout(100);
+      const away = Math.abs(ln0[0][0] - ln0[1][0]) > Math.abs(ln0[0][1] - ln0[1][1]) ? [0, -45] : [-45, 0];
+      await p.mouse.move(sb.x + mid[0] + away[0], sb.y + mid[1] + away[1], { steps: 3 }); await p.waitForTimeout(150);
+      const pv = await p.$$eval(".cadsheet .dim.placing .dval text", els => els.map(e => e.textContent));
+      check("after a click on a line its dimension follows the pointer, with the size it has", pv.length === 1 && +pv[0] > 0 && (await p.$$(".cadsheet .dimbox")).length === 0, JSON.stringify(pv));
+      await p.mouse.click(sb.x + mid[0] + away[0], sb.y + mid[1] + away[1]); await p.waitForTimeout(150);
+      check("a click places it and opens its value box there, filled with the size it has", (await p.$$(".cadsheet .dimbox.at")).length === 1 && (await p.$eval(".cadsheet .dimbox.at input", el => el.value)) === pv[0]);
+      await p.fill(".cadsheet .dimbox.at input", "150"); await p.keyboard.press("Enter"); await p.waitForTimeout(200);
+      const dc = await cadCall();
+      check("Enter makes the dimension in one step, placed where it was clicked", dc.id === "sketch.dimension" && dc.params.entities.length === 1 && dc.params.value === 150 && dc.params.type === "auto" && Array.isArray(dc.params.text_at) && dc.params.text_at.length === 2, JSON.stringify(dc));
+      await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+      await p.click('.ribbon .splitbig:has(.bot span:text-is("Dimension")) .rb.bot'); await p.waitForTimeout(150);
+      await p.click('.menu button:has-text("Measure")'); await p.waitForTimeout(100);
+      const n0 = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").length);
+      await p.mouse.click(sb.x + mid[0], sb.y + mid[1]); await p.waitForTimeout(100);
+      const pan = await p.$eval(".skpanel", el => el.getBoundingClientRect().left);
+      await p.mouse.click(pan - 12, sb.y + mid[1] + away[1]); await p.waitForTimeout(150);
+      check("the reading stays clear of the sketch panel, even when placed beside it (0.10.16, found in the real program)", await p.$eval(".cadsheet .dimbox.measure", el => el.getBoundingClientRect().right) <= pan);
+      check("Measure reads the size and changes nothing", (await p.$$(".cadsheet .dimbox.measure")).length === 1 && +(await p.textContent(".cadsheet .dimbox.measure b")) > 0 && (await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").length)) === n0);
+      await p.click('.cadsheet .dimbox.measure button:has-text("Keep as Reference")'); await p.waitForTimeout(200);
+      const rc = await cadCall();
+      check("Keep as Reference keeps it as a reference size (it does not fix the sketch)", rc.id === "sketch.dimension" && rc.params.driven === true && Array.isArray(rc.params.text_at), JSON.stringify(rc));
+      await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+      await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
+    }
     await p.click('.ribbon button:has(span:text-is("Trim"))'); await p.waitForTimeout(100);
     await p.mouse.move(sb.x + mid[0] + 3, sb.y + mid[1]); await p.waitForTimeout(150);
     check("Trim shows the piece it would cut before the click (0.10.12)", (await p.$$(".cadsheet .trimcut")).length === 1);

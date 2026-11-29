@@ -22,17 +22,17 @@ import { parseNum } from "./api";
 import { toU, fromU, unit } from "./units";
 import { setPlanePick } from "./cad";
 import { cad3Tool, pick3, TOOLS3, holeD3, setHoleD3, holeDepth, setHoleDepth, fillet3R, setFillet3R, chamfer3D, setChamfer3D, shellT, setShellT, pressD, setPressD, bodyNames, draftA, setDraftA } from "./cad";
-import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, revolve, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
+import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, revolve, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
 
 const GH = "https://github.com/Edgar-Mendonca/Datum-Mesh";
 
-const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?: boolean; on?: boolean; off?: boolean; dd?: (e: MouseEvent) => void; title?: string }) => p.big && p.run && p.dd ? (
-  <div class="rbw big splitbig" classList={{ on: p.on }}>
+const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?: boolean; on?: boolean; off?: boolean; dd?: (e: MouseEvent) => void; title?: string; keep?: boolean }) => p.big && p.run && p.dd ? (
+  <div class="rbw big splitbig" classList={{ on: p.on }} data-keep={p.keep ? "" : undefined}>
     <button class="rb top" title={p.title ?? p.l} disabled={p.off} onClick={e => p.run!(e)}><Icon n={p.i} /></button>
     <button class="rb bot" title={`${p.l} options`} onClick={e => p.dd!(e)}><span>{p.l}</span><b class="car">▾</b></button>
   </div>
 ) : (
-  <div class="rbw" classList={{ big: p.big }}>
+  <div class="rbw" classList={{ big: p.big }} data-keep={p.keep ? "" : undefined}>
     <button class="rb" classList={{ big: p.big, on: p.on }} disabled={p.off} title={p.title ?? p.l} onClick={e => (p.run ?? p.dd)?.(e)}><Icon n={p.i} />{p.big ? <span>{p.l}{p.dd && !p.run ? " ▾" : ""}</span> : <span>{p.l}</span>}{!p.big && p.dd && !p.run && <b class="car">▾</b>}</button>
     {p.run && p.dd && <button class="rb split" onClick={e => p.dd!(e)}>▾</button>}
   </div>
@@ -242,17 +242,18 @@ const CadGroups = () => {
     </>}>
       <G l="Create"><For each={FAMILIES}>{fam}</For>
         <S><B i="dist" l="Construction" on={consMode()} run={() => setConsMode(!consMode())} title="Draw the next shapes as construction (dashed): guides that dimensions and constraints can use, not part of the solid" /></S></G>
-      <G l="Modify"><For each={["trim", "extend", "offset", "fillet", "chamfer"]}>{k => <B big i={EDITS[k].icon} l={EDITS[k].label} on={cadTool() === k} run={() => pickEdit(k)} title={EDITS[k].hint.join(", then ")} />}</For></G>
+      <G l="Modify"><For each={["trim", "extend", "offset", "fillet", "chamfer"]}>{k => <B big keep={k === "trim"} i={EDITS[k].icon} l={EDITS[k].label} on={cadTool() === k} run={() => pickEdit(k)} title={EDITS[k].hint.join(", then ")} />}</For></G>
       <G l="Pattern"><B big i="symmetry" l="Mirror" on={cadTool() === "mirror"} run={() => pickEdit("mirror")} title="Mirror the selected curves in a line" />
         <B big i="cpattern" l="Circular" on={cadTool() === "cpattern"} run={() => pickEdit("cpattern")} title="Copy the selected curves around a centre" />
         <B big i="pattern" l="Rectangular" run={() => { pickEdit(null); rectPatternDialog(); }} title="Copy the selected curves in rows (and columns): counts and spacings in a small dialog" /></G>
-      <G l="Constrain"><B big i="dist" l="Dimension" on={cadTool() === "dimension"} run={() => pickEdit("dimension")} title="Size a line, circle or arc (or the distance or angle between two items): type the value" />
-        <B big i="pin" l={EDITS[conWay()].label} on={CONSTRAINTS.includes(cadTool() ?? "")} run={() => pickEdit(conWay())} title={`${EDITS[conWay()].label}: ${EDITS[conWay()].hint.join(", then ")} (▾ for the others)`}
+      <G l="Constrain"><B big keep i={DIM_WAYS.find(w => w.k === dimWay())?.icon ?? "dim"} l="Dimension" on={cadTool() === "dimension"} run={() => pickDim()} title={`${DIM_WAYS.find(w => w.k === dimWay())?.label}: ${DIM_WAYS.find(w => w.k === dimWay())?.hint}. Click what to size, move to where the value goes, click, type the size (D; ▾ for the other kinds)`}
+          dd={e => openMenu(e, DIM_WAYS.map(w => ({ label: w.k === "measure" ? `${w.label} (does not fix the size)` : w.label, icon: w.icon, on: w.k === dimWay(), run: () => pickDim(w.k) })))} />
+        <B big keep i="pin" l={EDITS[conWay()].label} on={CONSTRAINTS.includes(cadTool() ?? "")} run={() => pickEdit(conWay())} title={`${EDITS[conWay()].label}: ${EDITS[conWay()].hint.join(", then ")} (▾ for the others)`}
           dd={e => openMenu(e, CONSTRAINTS.map(k => ({ label: EDITS[k].label, on: k === conWay(), run: () => { setConWay(k); pickEdit(k); } })))} />
         <S><B i="tag" l="Construction" run={toggleConstruction} title="Turn the selected curves into construction, or back" /><B i="del" l="Delete" run={deleteSelected} title="Delete the selected curves (Delete key)" /></S></G>
       <Show when={sizeFields().length}><G l="Sizes"><S><For each={sizeFields()}>{f => <MmNum l={f[0]} u={f[1]} int={f[2]} title={f[0]} v={f[3]} set={f[4]} />}</For></S></G></Show>
       <G l="Inspect"><S><B i="info" l="Sketch Report" run={sketchReport} title="What is still free in the sketch, its dimensions and constraints, loose ends" /><B i="fx" l="Parameters" run={parametersDialog} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
-      <G l="Exit"><B big i="check" l="Finish Sketch" run={() => finishSketch()} title="Keep the sketch and leave it (then Extrude or Revolve)" /><B big i="clear" l="Cancel" run={() => cancelSketch()} title="Leave the sketch without keeping it" />
+      <G l="Exit"><B big keep i="check" l="Finish Sketch" run={() => finishSketch()} title="Keep the sketch and leave it (then Extrude or Revolve)" /><B big i="clear" l="Cancel" run={() => cancelSketch()} title="Leave the sketch without keeping it" />
         <S><B i="undo" l="Undo" off={!cad()?.undo} run={() => cadRun("edit.undo")} /><B i="select" l="Select" on={!cadTool() || cadTool() === "select"} run={() => pickEdit("select")} /></S></G>
     </Show>
   </>;

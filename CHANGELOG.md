@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.16 — 2026-11-29
+
+Dimensions that feel right (the user's review).
+
+- Dimension has its own icon and keeps its name on the ribbon, however narrow the window. So do Trim, the constraint button and Finish Sketch.
+- **D** picks the Dimension tool.
+- Click a line, a circle or an arc (or two items), and the dimension follows the pointer, drawn as it will be. Click where it goes, and its value box opens there, filled with the size it has now. Type the size (or a parameter, W / 2) and press Enter: one step to undo. A line's dimension is level, upright or along the line depending on where you place it.
+- The arrow under Dimension gives its kinds: Smart Dimension, Horizontal, Vertical, Angle, Radius, Diameter and Measure.
+- **Measure** reads a length, a distance between two items or an angle without fixing anything; Keep as Reference keeps it on the sketch as a reference size.
+- Right-click a curve › Dimension It starts the same way.
+- The geometry tools planned for 0.10.16 move to 0.10.17.
+
 ## 0.10.15 — 2026-11-28
 
 Datum Mesh under its own name throughout.
