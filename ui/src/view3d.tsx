@@ -7,7 +7,8 @@ import { Hint } from "./hint";
 import { Icon } from "./ui";
 import type { SectionShape } from "./api";
 import { SketchCanvas } from "./sketchsheet";
-import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld } from "./cad";
+import type { CadScene } from "./cad";
+import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld, exploded } from "./cad";
 import { Timeline, bodyMenu } from "./history";
 import { showMesh, geoMesh, meshSolids } from "./study";
 import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion, usedRegions } from "./extrude";
@@ -335,8 +336,12 @@ export const View3D = () => {
     const xp = extrudePanel();
     const put = (a: Float32Array, i: number, x: number, y: number, z: number) => { a[i] = x * 1e-3; a[i + 1] = z * 1e-3; a[i + 2] = -y * 1e-3; };
     const lines = (pts: number[], col: THREE.Color) => { const a = new Float32Array(pts.length); for (let i = 0; i < pts.length; i += 3) put(a, i, pts[i], pts[i + 1], pts[i + 2]); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(a, 3)); world.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col }))); };
+    // 0.10.19: Exploded draws each solid away from the middle of them all (the view only).
+    const ex = exploded(), mid = (b: CadScene["bodies"][number]) => { const s3 = [0, 0, 0], n = b.pos.length / 3 || 1; for (let i = 0; i < b.pos.length; i += 3) for (let k = 0; k < 3; k++) s3[k] += b.pos[i + k]; return s3.map(v => v / n); };
+    const mids = ex ? c.bodies.map(mid) : [], all = mids.length ? [0, 1, 2].map(k => mids.reduce((a, q) => a + q[k], 0) / mids.length) : [0, 0, 0];
     for (const b of bodies ? c.bodies.filter(b => isShown(`body:${b.name}`)) : []) {
       const pos = new Float32Array(b.pos.length), nrm = new Float32Array(b.nrm.length);
+      const bi = c.bodies.indexOf(b), sh = ex && bi >= 0 ? [0, 1, 2].map(k => (mids[bi][k] - all[k]) * ex) : null;
       for (let i = 0; i < b.pos.length; i += 3) put(pos, i, b.pos[i], b.pos[i + 1], b.pos[i + 2]);
       for (let i = 0; i < b.nrm.length; i += 3) { nrm[i] = b.nrm[i]; nrm[i + 1] = b.nrm[i + 2]; nrm[i + 2] = -b.nrm[i + 1]; }
       const g = new THREE.BufferGeometry();
@@ -351,11 +356,13 @@ export const View3D = () => {
         : new THREE.MeshLambertMaterial({ color: sky, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       o.userData.cadBody = b.name; world.add(o);
       o.userData.cadFace = b.face;
+      if (sh) o.position.set(sh[0] * 1e-3, sh[2] * 1e-3, -sh[1] * 1e-3);
       if (ghost) o.userData.ghost = true;
       const seg: number[] = [];
       for (const e of b.edges) for (let i = 0; i + 5 < e.length; i += 3) seg.push(e[i], e[i + 1], e[i + 2], e[i + 3], e[i + 4], e[i + 5]);
       lines(seg, ghost ? accentC : ink);
       world.children[world.children.length - 1].userData.cadEdges = b.name;
+      if (sh) world.children[world.children.length - 1].position.set(sh[0] * 1e-3, sh[2] * 1e-3, -sh[1] * 1e-3);
     }
     // Finished sketches; construction lines (a frame's grid, 0.7.6) dashed.
     const dash: number[] = [], lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];

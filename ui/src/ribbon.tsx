@@ -4,7 +4,8 @@
 import { localAxes, setLocalAxes, sectionsOn, setSectionsOn, playerShown, setPlayerShown } from "./store";
 import { memberTruss, setMemberTruss, memberPlates, setMemberPlates } from "./cad";
 import { hasSolids, meshSolids } from "./study";
-import { For, Show, JSX, createSignal, createMemo, onMount } from "solid-js";
+import { For, Show, JSX, createSignal, createMemo, onMount, lazy, Suspense } from "solid-js";
+const AsmGroups = lazy(() => import("./asmtools"));
 import { holeD, setHoleD, edgeSize, setEdgeSize, sketch, solidRes, modes, modeOn, setModeOn, toast, call, out, model, tab, setTab, setBackstage, openMenu, openDialog, closeDialog, theme, setTheme, sel, opts, setOpts, tool, act, results, show, solving, partRes, setSel, setEdgeSel, view, setView, frameRes, spaceRes } from "./store";
 import { fieldsFor, curField } from "./parts";
 import { C, ALL_CMDS } from "./cmds";
@@ -22,11 +23,11 @@ import { parseNum } from "./api";
 import { toU, fromU, unit } from "./units";
 import { setPlanePick } from "./cad";
 import { cad3Tool, pick3, TOOLS3, holeD3, setHoleD3, holeDepth, setHoleDepth, fillet3R, setFillet3R, chamfer3D, setChamfer3D, shellT, setShellT, pressD, setPressD, bodyNames, draftA, setDraftA } from "./cad";
-import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
+import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, tanR, setTanR, showOpen, setShowOpen, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
 
 const GH = "https://github.com/Edgar-Mendonca/Datum-Mesh";
 
-const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?: boolean; on?: boolean; off?: boolean; dd?: (e: MouseEvent) => void; title?: string; keep?: boolean }) => p.big && p.run && p.dd ? (
+export const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?: boolean; on?: boolean; off?: boolean; dd?: (e: MouseEvent) => void; title?: string; keep?: boolean }) => p.big && p.run && p.dd ? (
   <div class="rbw big splitbig" classList={{ on: p.on }} data-keep={p.keep ? "" : undefined}>
     <button class="rb top" title={p.title ?? p.l} disabled={p.off} onClick={e => p.run!(e)}><Icon n={p.i} /></button>
     <button class="rb bot" title={`${p.l} options`} onClick={e => p.dd!(e)}><span>{p.l}</span><b class="car">▾</b></button>
@@ -37,8 +38,8 @@ const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?: boole
     {p.run && p.dd && <button class="rb split" onClick={e => p.dd!(e)}>▾</button>}
   </div>
 );
-const G = (p: { l: string; h?: string; children: JSX.Element }) => <div class="grp"><div class="items">{p.children}</div><div class="cap">{p.l}{p.h && <Help k={p.h} />}</div></div>;
-const S = (p: { children: JSX.Element }) => <div class="stack">{p.children}</div>;
+export const G = (p: { l: string; h?: string; children: JSX.Element }) => <div class="grp"><div class="items">{p.children}</div><div class="cap">{p.l}{p.h && <Help k={p.h} />}</div></div>;
+export const S = (p: { children: JSX.Element }) => <div class="stack">{p.children}</div>;
 /** A length typed on the ribbon (shown units), kept in metres. */
 const Num = (p: { l: string; title: string; v: () => number; set: (v: number) => void }) => (
   <label class="ribnum" title={p.title}>{p.l}<input class="mono" value={toU("len", p.v())} onChange={e => { const v = parseNum(e.currentTarget.value); if (v !== null && v > 0) p.set(fromU("len", v)); else e.currentTarget.value = String(toU("len", p.v())); }} /><span class="unit">{unit("len")}</span></label>
@@ -66,7 +67,7 @@ const toastAuto = () => C.mesh().then(() => C.toastSize());
 const T = (p: { i: string; l: string; t: string; big?: boolean; title?: string }) => <B i={p.i} l={p.l} big={p.big} on={tool() === p.t} title={p.title ?? p.l} run={() => C.tool(p.t)} />;
 
 /** A whole number or a length typed on the ribbon, in the sketch's millimetres. */
-const MmNum = (p: { l: string; title: string; v: () => number; set: (v: number) => void; u?: string; int?: boolean }) => (
+export const MmNum = (p: { l: string; title: string; v: () => number; set: (v: number) => void; u?: string; int?: boolean }) => (
   <label class="ribnum" title={p.title}>{p.l}<input class="mono" value={p.v()} onChange={e => { const v = parseNum(e.currentTarget.value); if (v !== null && v > 0 && (!p.int || (Number.isInteger(v) && v >= 3))) p.set(v); else e.currentTarget.value = String(p.v()); }} /><span class="unit">{p.u ?? "mm"}</span></label>
 );
 
@@ -80,6 +81,7 @@ const sizeFields = (): Field[] => {
   if (t.startsWith("slot")) return [["Slot width", "mm", false, slotW, setSlotW]];
   if (t === "rectr") return [["Corner radius", "mm", false, roundR, setRoundR]];
   if (t === "fillet") return [["Radius", "mm", false, filletR, setFilletR]];
+  if (t === "tancircle") return [["Radius", "mm", false, tanR, setTanR]];
   if (t === "chamfer") return [["Distance", "mm", false, chamferD, setChamferD]];
   if (t === "offset") return [["Distance", "mm", false, offsetD, setOffsetD]];
   if (t === "cpattern") return [["Copies", "", true, patN, setPatN], ["Angle", "°", false, patA, v => setPatA(Math.min(360, v))]];
@@ -241,6 +243,9 @@ const CadGroups = () => {
       <G l="Edit"><S><B i="undo" l="Undo" off={!cad()?.undo} run={() => cadRun("edit.undo")} /><B i="redo" l="Redo" off={!cad()?.redo} run={() => cadRun("edit.redo")} /><B i="select" l="Select" on={!cad3Tool()} run={() => pick3(null)} /></S></G>
     </>}>
       <G l="Create"><For each={FAMILIES}>{fam}</For>
+        <S><B i="w-arc3" l="Tangent Arc" on={cadTool() === "tanarc"} run={() => pickEdit("tanarc")} title={EDITS.tanarc.hint.join(", then ")} />
+          <B i="w-circle2" l="Tangent Circle" on={cadTool() === "tancircle"} run={() => pickEdit("tancircle")} title={`${EDITS.tancircle.hint.join(", then ")}; its radius under Sizes`} />
+          <B i="w-line" l="Project Solids" off={!(cad()?.bodies.length)} run={() => cadRun("sketch.project", { refs: (cad()?.bodies ?? []).map(b => ({ body: b.name })) })} title="Bring the solids' outlines, as seen square to the sketch, into it: lines to draw on and dimension to" /></S>
         <S><B i="dist" l="Construction" on={consMode()} run={() => setConsMode(!consMode())} title="Draw the next shapes as construction (dashed): guides that dimensions and constraints can use, not part of the solid" /></S></G>
       <G l="Modify"><For each={["trim", "extend", "offset", "fillet", "chamfer"]}>{k => <B big keep={k === "trim"} i={EDITS[k].icon} l={EDITS[k].label} on={cadTool() === k} run={() => pickEdit(k)} title={EDITS[k].hint.join(", then ")} />}</For></G>
       <G l="Pattern"><B big i="symmetry" l="Mirror" on={cadTool() === "mirror"} run={() => pickEdit("mirror")} title="Mirror the selected curves in a line" />
@@ -252,7 +257,7 @@ const CadGroups = () => {
           dd={e => openMenu(e, CONSTRAINTS.map(k => ({ label: EDITS[k].label, on: k === conWay(), run: () => { setConWay(k); pickEdit(k); } })))} />
         <S><B i="tag" l="Construction" run={toggleConstruction} title="Turn the selected curves into construction, or back" /><B i="del" l="Delete" run={deleteSelected} title="Delete the selected curves (Delete key)" /></S></G>
       <Show when={sizeFields().length}><G l="Sizes"><S><For each={sizeFields()}>{f => <MmNum l={f[0]} u={f[1]} int={f[2]} title={f[0]} v={f[3]} set={f[4]} />}</For></S></G></Show>
-      <G l="Inspect"><S><B i="info" l="Sketch Report" run={sketchReport} title="What is still free in the sketch, its dimensions and constraints, loose ends" /><B i="fx" l="Parameters" run={parametersDialog} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
+      <G l="Inspect"><S><B i="w-spline" l="Open Ends" on={showOpen()} run={() => setShowOpen(!showOpen())} title="Show the points where only one curve ends: a shape that is not closed cannot be extruded" /><B i="info" l="Sketch Report" run={sketchReport} title="What is still free in the sketch, its dimensions and constraints, loose ends" /><B i="fx" l="Parameters" run={parametersDialog} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
       <G l="Exit"><B big keep i="check" l="Finish Sketch" run={() => finishSketch()} title="Keep the sketch and leave it (then Extrude or Revolve)" /><B big i="clear" l="Cancel" run={() => cancelSketch()} title="Leave the sketch without keeping it" />
         <S><B i="undo" l="Undo" off={!cad()?.undo} run={() => cadRun("edit.undo")} /><B i="select" l="Select" on={!cadTool() || cadTool() === "select"} run={() => pickEdit("select")} /></S></G>
     </Show>
@@ -521,6 +526,7 @@ export const Ribbon = () => {
         <Show when={modes()}>{r => <Show when={isBuckle(r())} fallback={<G l="Vibration" h="modes"><B big i="modes" l="Mode Shapes" on={modeOn()} run={() => setModeOn(!modeOn())} title="Show the natural modes on the drawing instead of the static results" /></G>}><G l="Buckling" h="buckle"><B big i="buckle" l="Buckled Shapes" on={modeOn()} run={() => setModeOn(!modeOn())} title="Show the buckled shapes on the drawing instead of the static results" /></G></Show>}</Show>
         <G l="Report" h="report"><B big i="print" l="Print" run={C.print} /><S><B i="doc" l="Results Report" run={() => C.view("report")} /><B i="csv" l="Send to Datum Plot" off={!results()} dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); import("./link").then(k => { const t = k.plotTables(); if (t.length) openMenu({ x: r.left, y: r.bottom + 2 }, t); else toast("Nothing to plot yet: a nonlinear step, a time history or natural frequencies give curves and lists."); }); }} title="A curve or list from this solve, as a table for Datum Plot (graphs)" /><B i="calc" l="Send to Datum Calc" off={!results()} run={() => import("./link").then(k => k.sendCalc())} title="The largest stress, movement, safety factor or frequency, as values with units for a hand check in Datum Calc" /></S></G>
       </Show>
+      <Show when={tab() === "assembly" && isSolidA(m()?.analysis) && !m()?.parts?.length}><Suspense><AsmGroups /></Suspense></Show>
       <Show when={tab() === "assembly"}>
         <G l="Parts" h="parts"><B big i="new" l="New Part" run={() => import("./sketchmode").then(k => k.newSketch())} title="Pick a plane and sketch a new part on it; then extrude or revolve it" />
           <S><B i="repeat" l="Move or Copy…" off={!m()?.parts?.length} run={() => Mo().then(k => k.moveParts())} title="Move the selected parts, or copy them in a row" /><B i="cpattern" l="Turn or Pattern…" off={!m()?.parts?.length} run={() => Mo().then(k => k.turnParts())} title="Turn the selected parts about an axis, or copy them round it" /></S></G>

@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Geometry tools: reference planes, axes and points; split, delete or replace a face; overlaps, an exploded view and repairing imported solids; tangent arcs and circles, projected outlines and open ends in the sketcher",
     "A quick view bar over the 3D view: fit, standard views, a section cut and the drawing style, each with its name; moved anywhere or hidden",
     "Extrude and Revolve that behave: a see-through preview until OK, an arrow to drag, the regions to use picked in the view, a compact panel, and each analysis step marked implicit, explicit or modal",
     "Dimensions that feel right: the dimension follows the pointer until you place it, its value is typed where it sits, D picks the tool, and Measure reads a size without fixing it",
@@ -70,18 +71,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.19",
-      "title": "Geometry tools",
-      "when": "Next",
-      "items": [
-        "Datum planes, axes and points; split a face; overlaps and exploded view",
-        "Sketch: project edges, tangent arcs; repairing imported STEP"
-      ]
-    },
-    {
       "v": "0.11–0.15",
       "title": "Filling in the map",
-      "when": "Later",
+      "when": "Next",
       "items": [
         "Results tools, materials (Johnson–Cook, kinematic hardening, more rubber models), setup on named faces, more analyses",
         "Swept hexahedra, refinement by itself, job queue and Python"

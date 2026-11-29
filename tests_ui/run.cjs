@@ -779,7 +779,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
-  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.19", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  check("File › Roadmap lists the whole map: 90 or more planned features (fewer as they are built), by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 90 && JSON.stringify(rmv) === JSON.stringify(["0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -1693,6 +1693,22 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
       await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
       await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
     }
+    // 0.10.19: tangent arcs and circles, projecting the solids, and open ends.
+    for (const l of ["Tangent Arc", "Tangent Circle", "Project Solids", "Open Ends"]) check(`the sketcher offers ${l} (0.10.19)`, (await p.$$(`.ribbon button:has(span:text-is("${l}"))`)).length === 1);
+    await p.click('.ribbon button:has(span:text-is("Tangent Arc"))'); await p.waitForTimeout(100);
+    check("Tangent Arc asks for the end of a line or arc to go on from", (await p.textContent(".cadsheet .cadhint")).includes("Click the end of a line or arc"));
+    await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
+    await p.click('.ribbon button:has(span:text-is("Tangent Circle"))'); await p.waitForTimeout(100);
+    check("Tangent Circle asks its radius under Sizes", (await p.$$('.ribbon label[title="Radius"] input')).length === 1);
+    await p.keyboard.press("Escape"); await p.keyboard.press("Escape");
+    await p.click('.ribbon button:has(span:text-is("Open Ends"))'); await p.waitForTimeout(100);
+    {
+      const sk0 = fix.cad.dimensioned.sketches[0], n = new Map();
+      for (const c of sk0.curves) if (!c.construction && c.kind !== "circle" && c.kind !== "ellipse") for (const id of [c.start, c.end]) if (id) n.set(id, (n.get(id) ?? 0) + 1);
+      const want = [...n.values()].filter(k => k === 1).length;
+      check("Open Ends marks each point where only one curve ends", (await p.$$(".cadsheet .openend")).length === want, String(want));
+    }
+    await p.click('.ribbon button:has(span:text-is("Open Ends"))'); await p.waitForTimeout(100);
     await p.click('.ribbon button:has(span:text-is("Trim"))'); await p.waitForTimeout(100);
     await p.mouse.move(sb.x + mid[0] + 3, sb.y + mid[1]); await p.waitForTimeout(150);
     check("Trim shows the piece it would cut before the click (0.10.12)", (await p.$$(".cadsheet .trimcut")).length === 1);
@@ -1770,6 +1786,24 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("× hides the bar, leaving a small View tab", (await p.$$(".view3d .qbar")).length === 0 && (await p.$$(".view3d .qtab")).length === 1);
     await p.click(".view3d .qtab"); await p.waitForTimeout(100);
     check("and the tab brings it back", (await p.$$(".view3d .qbar")).length === 1);
+  }
+  // 0.10.19: the geometry tools on the Assembly tab of a modelled solid, and in the sketcher.
+  {
+    await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(200);
+    const caps = await p.$$eval(".ribbon .grp .cap", els => els.map(e => e.textContent.trim()));
+    check("the Assembly tab of a modelled solid has Reference, Faces, Check and Clean up (0.10.19)", ["Reference", "Faces", "Check", "Clean up"].every(c => caps.some(t => t.startsWith(c))), JSON.stringify(caps));
+    await p.click('.ribbon button:has(span:text-matches("^Plane( ▾)?$"))'); await p.waitForTimeout(150);
+    const pm = await p.$$eval(".menu button", els => els.map(e => e.textContent));
+    check("Plane offers a plane off a face, midway between two faces, and off the floor, front or side", ["Off a face", "Midway between two faces", "Off the floor"].every(k => pm.some(t => t.startsWith(k))), JSON.stringify(pm));
+    await p.click('.menu button:has-text("Off a face")'); await p.waitForTimeout(150);
+    check("Off a face waits for a face and asks the offset under Sizes", (await p.$$('.ribbon label[title="Offset"] input')).length === 1);
+    await p.keyboard.press("Escape");
+    for (const l of ["Split a Face", "Delete a Face", "Replace a Face", "Axis", "Point", "Overlaps", "Exploded", "Repair"]) check(`${l} is on the Assembly tab with its name`, (await p.$$(`.ribbon button:has(span:text-matches("^${l}( ▾)?$"))`)).length >= 1);
+    check("Overlaps and Exploded need two solids", await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled) === (fix.cad.extruded.bodies.length < 2));
+    await p.click('.ribbon button:has(span:text-is("Repair"))'); await p.waitForTimeout(300);
+    check("Repair asks which solid, the gap to sew and whether to patch holes", (await p.textContent(".dlg")).includes("Repair a solid") && (await p.$$(".dlg select option")).length === fix.cad.extruded.bodies.length);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await stepHead(1); await p.waitForTimeout(150);
   }
   check("the tree lists the solid with its faces, and step 1 is done", (await p.textContent(".tree .step:nth-of-type(1)")).includes("17 faces") && await p.$eval(".tree .step:nth-of-type(1)", el => el.classList.contains("done")));
 

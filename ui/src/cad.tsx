@@ -152,7 +152,7 @@ export type Pick = { kind: "point" | "curve"; id: string; at: P2; line?: boolean
 export type Need = "curve" | "line" | "any" | "spot";
 /** An editing tool: what it asks to be clicked, in order, and the engine command it then runs
  * (with the curves selected beforehand, for the tools that work on a selection). */
-type Edit = { label: string; icon: string; hint: string[]; picks: Need[]; sel?: boolean; run: (p: Pick[], sel: string[]) => [string, object] };
+type Edit = { label: string; icon: string; hint: string[]; picks: Need[]; sel?: boolean; run: (p: Pick[], sel: string[]) => [string, object] | null };
 export const [consMode, setConsMode] = createSignal(false);
 export const [filletR, setFilletR] = createSignal(5);
 export const [chamferD, setChamferD] = createSignal(5);
@@ -168,6 +168,13 @@ export const EDITS: Record<string, Edit> = {
   trim: { label: "Trim", icon: "cut", hint: ["Click the piece of a curve to cut away (up to where it crosses others)"], picks: ["curve"], run: p => ["sketch.trim", { curve: p[0].id, at: p[0].at }] },
   extend: { label: "Extend", icon: "repeat", hint: ["Click near the end of a line or arc to run it on to the next curve"], picks: ["curve"], run: p => ["sketch.extend", { curve: p[0].id, at: p[0].at }] },
   offset: { label: "Offset", icon: "offset", hint: ["Click a curve (its connected chain is offset)", "Click the side to offset it to"], picks: ["curve", "spot"], run: p => ["sketch.offset", { curves: [p[0].id], distance: offsetD(), side: p[1].at }] },
+  // 0.10.19: an arc tangent to the line or arc ending at a point, and a circle tangent to two curves.
+  tanarc: { label: "Tangent Arc", icon: "w-arc3", hint: ["Click the end of a line or arc to go on from", "Click where the arc ends"], picks: ["any", "spot"], run: p => {
+    const s = activeSketch(), c = s?.curves.filter(k => !k.construction).find(k => k.end === p[0].id) ?? s?.curves.filter(k => !k.construction).find(k => k.start === p[0].id);
+    if (!c) { toast("Click the end point of a line or an arc: the arc goes on from it, tangent."); return null; }
+    return ["sketch.arc.tangent", { start: `${c.id}.${c.end === p[0].id ? "end" : "start"}`, end: p[1].at, curve: c.id }];
+  } },
+  tancircle: { label: "Tangent Circle", icon: "w-circle2", hint: ["Click the first curve the circle touches", "Click the second", "Click near where the circle goes"], picks: ["curve", "curve", "spot"], run: p => ["sketch.circle.two_tangent", { curves: [p[0].id, p[1].id], radius: tanR(), near: p[2].at }] },
   fillet: { label: "Fillet", icon: "fillet", hint: ["Click the first of two curves meeting at a corner", "Click the second"], picks: ["curve", "curve"], run: p => ["sketch.fillet", { a: p[0].id, b: p[1].id, radius: filletR() }] },
   chamfer: { label: "Chamfer", icon: "chamfer", hint: ["Click the first of two lines meeting at a corner", "Click the second"], picks: ["curve", "curve"], run: p => ["sketch.chamfer.equal_distance", { a: p[0].id, b: p[1].id, distance: chamferD() }] },
   mirror: { label: "Mirror", icon: "symmetry", hint: ["Click the line to mirror the selected curves in"], picks: ["line"], sel: true, run: (p, sel) => ["sketch.mirror", { entities: sel, line: p[0].id }] },
@@ -258,6 +265,12 @@ export const revolve = () => {
 export type CadHit = { face: { body: string; index: number; at: [number, number, number] } | null; edge: { body: string; at: [number, number, number] } | null };
 export const [cad3Tool, setCad3Tool] = createSignal<string | null>(null);
 export const [holeD3, setHoleD3] = createSignal(10);
+/** 0.10.19: a reference plane's offset off a face (mm); the tangent circle's radius; how far apart the solids are drawn (0: together). */
+export const [planeOff, setPlaneOff] = createSignal(10);
+export const [tanR, setTanR] = createSignal(10);
+export const [exploded, setExploded] = createSignal(0);
+/** The sketch's open ends shown (0.10.19): points where only one curve ends. */
+export const [showOpen, setShowOpen] = createSignal(false);
 export const [holeDepth, setHoleDepth] = createSignal(0);
 export const [fillet3R, setFillet3R] = createSignal(3);
 export const [chamfer3D, setChamfer3D] = createSignal(2);
@@ -279,8 +292,11 @@ export const TOOLS3: Record<string, { label: string; icon: string; hint: string;
 export const pick3 = (t: string | null) => { setCad3Tool(t); pickTool(null); };
 export const cad3Click = async (h: CadHit, tool?: string) => {
   const t = tool ?? cad3Tool(); if (!t) return;
-  const T = TOOLS3[t];
   if (t === "measure3") return import("./solidtools").then(k => k.measureClick(h));
+  if (exploded() > 0) return toast("The solids are drawn apart (Exploded): turn it off to pick on them (Assembly › Exploded).");
+  // 0.10.19: the Assembly tab's tools live with it (asmtools.tsx).
+  if (t.startsWith("g:")) return import("./asmtools").then(k => k.geoClick(h, t));
+  const T = TOOLS3[t];
   if ((T.needs === "face" && !h.face) || (T.needs === "edge" && !h.edge)) return toast(T.hint);
   const c = T.run(h); if (!c) return;
   if (await cadRun(c[0], c[1]) && t === "sketchface") { setCad3Tool(null); setTab("geometry"); pickTool(ways().Line); }

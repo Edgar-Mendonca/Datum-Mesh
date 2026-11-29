@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.10.19 — 2026-11-29
+
+Geometry tools the engine already had, now in the window (the planned map's 0.10.19 items).
+
+**Assembly tab (modelled solids)**
+- **Reference** geometry: a **Plane** off a face (by an offset under Sizes), midway between two faces, or off the floor, front or side; an **Axis** along an edge or through a hole or cylinder; a **Point** at the centre of a round edge. They can be sketched on and used to split.
+- **Faces**: **Split a Face** by a plane (the origin planes, a reference plane, or one through the point clicked, square to X, Y or Z); **Delete a Face** (a rounded edge, a boss, a blind hole: the faces around it close the gap; the engine says when it cannot, as for a hole straight through); **Replace a Face** by moving it to a plane.
+- **Check**: **Overlaps** lists the solids that overlap and by how much; **Exploded** draws the solids apart, a little or far (the view only).
+- **Clean up**: **Repair** sews the gaps of an imported solid and patches its holes if asked; a sound solid is left alone, with the reason.
+
+**Sketcher**
+- **Tangent Arc** goes on from the end of a line or arc, held tangent; **Tangent Circle** touches two curves (its radius under Sizes).
+- **Project Solids** brings the solids' outlines, seen square to the sketch, into it.
+- **Open Ends** marks each point where only one curve ends: a shape that is not closed cannot be extruded.
+
+**Also**
+- Place Against, Repeat a Part and Find Contact Pairs move to 0.11 (they need more than the engine offers today). Section View is the view bar's Section (0.10.18).
+- Unused style rules from the family's shared skeleton are gone, so the window stays within its size budget; the Assembly tab's tools load when the tab is opened.
+
 ## 0.10.18 — 2026-11-29
 
 A quick view bar (the user's review).

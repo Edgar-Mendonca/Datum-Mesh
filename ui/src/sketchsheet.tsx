@@ -11,7 +11,7 @@ import { toast, openMenu, Item, model } from "./store";
 import { invoke } from "./api";
 import {
   activeSketch, cadRun, setCad, cadTool, setCadTool, pickTool, TOOLS, NEED, EDITS, BADGE, draft, setDraft, picks, setPicks, dimEdit, setDimEdit,
-  dimWay, dimPick, setDimPick, pickDim, DIM_WAYS, CadSketch,
+  dimWay, dimPick, setDimPick, pickDim, DIM_WAYS, CadSketch, showOpen,
   sel, setSel, consMode, setConsMode, sheetView, setSheetView, deleteSelected, toggleConstruction, finishSketch, cancelSketch,
   showDims, setShowDims, showCons, setShowCons, showPts, setShowPts, snapOn, setSnapOn, autoCons, setAutoCons, sides, slotW,
   d, ang, minorR, P2, Pick, Need, CadCurve, CadMark, DimShape,
@@ -278,7 +278,8 @@ export const SketchCanvas = () => {
     const ps = [...picks(), p];
     if (ps.length < ed.picks.length) { setPicks(ps); return; }
     setPicks([]);
-    const [cmd, params] = ed.run(ps, sel());
+    const r = ed.run(ps, sel()); if (!r) return;
+    const [cmd, params] = r;
     if (await cadRun(cmd, params) && ed.sel) setSel([]);
   };
   /** A new dimension, or a changed value of one already there (its parameter is set). */
@@ -503,6 +504,12 @@ export const SketchCanvas = () => {
   });
   const litEnts = () => { const id = lit(); if (!id) return new Set<string>(); return new Set(marks().find(m => m.id === id)?.ents ?? []); };
   const picked = (id: string) => sel().includes(id) || picks().some(p => p.id === id) || (dimEdit()?.entities.includes(id) ?? false) || dimPick().includes(id) || (measured()?.ents.includes(id) ?? false);
+  const openEnds = createMemo(() => {
+    const s = sk(); if (!s) return [] as V[];
+    const n = new Map<string, number>();
+    for (const c of s.curves) if (!c.construction && c.kind !== "circle" && c.kind !== "ellipse") for (const id of [c.start, c.end]) if (id) n.set(id, (n.get(id) ?? 0) + 1);
+    return [...n].filter(([, k]) => k === 1).map(([id]) => s.points.find(q => q.id === id)?.at as V | undefined).filter((q): q is V => !!q);
+  });
   /** The dimension being placed, drawn where it would go: following the pointer, or held while its value is typed. */
   const placing = createMemo(() => {
     if (cadTool() !== "dimension") return null;
@@ -557,6 +564,8 @@ export const SketchCanvas = () => {
             </g>;
           }}</For>
         </Show>
+        {/* 0.10.19: open ends: points where one curve ends and no other meets it. */}
+        <Show when={showOpen()}><For each={openEnds()}>{q => <circle class="openend" cx={toPx(q)[0]} cy={toPx(q)[1]} r={7}><title>An open end: only one curve ends here</title></circle>}</For></Show>
         <Show when={placing()}>{pv => {
           const l = () => layout(pv().frame, pv().text, px()), tp = () => toPx(l().text), txt = () => dimWay() === "measure" ? `(${pv().label})` : pv().label;
           return <g class="dim placing" classList={{ driven: dimWay() === "measure" }}>
