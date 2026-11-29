@@ -9,6 +9,7 @@ Geometry tools the engine already had, now in the window (the planned map's 0.10
 - **Faces**: **Split a Face** by a plane (the origin planes, a reference plane, or one through the point clicked, square to X, Y or Z); **Delete a Face** (a rounded edge, a boss, a blind hole: the faces around it close the gap; the engine says when it cannot, as for a hole straight through); **Replace a Face** by moving it to a plane.
 - **Check**: **Overlaps** lists the solids that overlap and by how much; **Exploded** draws the solids apart, a little or far (the view only).
 - **Clean up**: **Repair** sews the gaps of an imported solid and patches its holes if asked; a sound solid is left alone, with the reason.
+- Reference planes are drawn in the 3D view as see-through squares, and the Assembly tab shows the modelled solids (not the mesh), so their faces can be picked.
 
 **Sketcher**
 - **Tangent Arc** goes on from the end of a line or arc, held tangent; **Tangent Circle** touches two curves (its radius under Sizes).

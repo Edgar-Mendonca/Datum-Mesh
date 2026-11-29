@@ -382,6 +382,25 @@ export const View3D = () => {
       const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(a, 3));
       const o = new THREE.LineSegments(g, new THREE.LineDashedMaterial({ color: faint, dashSize: 0.25, gapSize: 0.15 })); o.computeLineDistances(); world.add(o);
     }
+    // 0.10.19: reference planes made on a 3D solid (Assembly › Plane) drawn as see-through squares
+    // the size of the solids, so a new one is seen where it is.
+    if (isSolidA(model()?.analysis) && c.bodies.length) {
+      const bb = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity];
+      for (const b of c.bodies) for (let i = 0; i < b.pos.length; i += 3) for (let k = 0; k < 3; k++) { bb[k] = Math.min(bb[k], b.pos[i + k]); bb[k + 3] = Math.max(bb[k + 3], b.pos[i + k]); }
+      const half = 0.6 * Math.max(bb[3] - bb[0], bb[4] - bb[1], bb[5] - bb[2]), mid = [0, 1, 2].map(k => (bb[k] + bb[k + 3]) / 2);
+      for (const p of c.planes ?? []) {
+        const pl = p.plane; if (!pl) continue;
+        // Centred where the solids' middle falls on the plane.
+        const n = [pl.x_dir[1] * pl.y_dir[2] - pl.x_dir[2] * pl.y_dir[1], pl.x_dir[2] * pl.y_dir[0] - pl.x_dir[0] * pl.y_dir[2], pl.x_dir[0] * pl.y_dir[1] - pl.x_dir[1] * pl.y_dir[0]];
+        const d = [0, 1, 2].reduce((a, k) => a + (mid[k] - pl.origin[k]) * n[k], 0), c0 = [0, 1, 2].map(k => mid[k] - d * n[k]);
+        const q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => [0, 1, 2].map(k => c0[k] + half * (u * pl.x_dir[k] + v * pl.y_dir[k])));
+        const pos = new Float32Array(12); q.forEach((w, j) => put(pos, j * 3, w[0], w[1], w[2]));
+        const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
+        const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: new THREE.Color("#E8A26A"), transparent: true, opacity: 0.18, side: THREE.DoubleSide, depthWrite: false }));
+        o.userData.refPlane = p.name; world.add(o);
+        lines([...q[0], ...q[1], ...q[1], ...q[2], ...q[2], ...q[3], ...q[3], ...q[0]], new THREE.Color("#C0703A"));
+      }
+    }
     // Levels (0.7.6): each plane parallel to the ground drawn as an outline over the sketches.
     if (isFinite(lo[0])) {
       const lv: number[] = [];

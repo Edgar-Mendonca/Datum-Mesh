@@ -15,7 +15,8 @@ export const geoMesh = () => model()?.volume?.source === "geometry";
 /** There are modelled solids to analyse. */
 export const hasSolids = () => isSolidA(model()?.analysis) && !!cad()?.bodies.length && !model()?.parts?.length && !(model()?.shapes.length);
 /** The 3D view shows the mesh (not the solids being modelled): after step 1, once meshed and current. */
-export const showMesh = () => geoMesh() && !meshOld() && tab() !== "geometry" && tab() !== "home" && !activeSketch();
+/** The mesh is drawn in place of the modelled solids, except where they are modelled: Home, Geometry and (0.10.19, its geometry tools) Assembly. */
+export const showMesh = () => geoMesh() && !meshOld() && tab() !== "geometry" && tab() !== "home" && tab() !== "assembly" && !activeSketch();
 
 let busy: Promise<boolean> | null = null;
 /** Mesh the solids now (Mesh › Mesh, or by itself when needed). */

@@ -3,12 +3,13 @@
 // repairing an imported solid. Loaded when the tab is opened (the window's startup stays small).
 import { For, Show, createSignal } from "solid-js";
 import { B, G, S, MmNum, offsetPlaneDialog } from "./ribbon";
-import { Dialog } from "./ui";
+import { Dialog, Row } from "./ui";
 import { toast, openDialog, openMenu } from "./store";
 import { cad, cadRun, cadQuery, cad3Tool, pick3, CadHit, planeOff, setPlaneOff, exploded, setExploded } from "./cad";
 
 type Tool = { label: string; hint: string; needs: "face" | "edge"; two?: string; menu?: (h: CadHit, plane: unknown) => [string, object]; run?: (h: CadHit, first: CadHit | null) => [string, object] | null };
-const ref = (h: CadHit, k: "face" | "edge") => ({ [k]: h[k]!.at, body: h[k]!.body });
+// A face is named by its point, its solid and its index (the engine needs all three for an exact pick).
+const ref = (h: CadHit, k: "face" | "edge") => k === "face" ? { face: h.face!.at, body: h.face!.body, index: h.face!.index } : { edge: h.edge!.at, body: h.edge!.body };
 export const GEO3: Record<string, Tool> = {
   "g:planeoff": { label: "Plane off a face", hint: "Click a flat face: a plane parallel to it, set off by the offset (Sizes)", needs: "face", run: h => ["construct.plane.offset", { base: ref(h, "face"), offset: planeOff() }] },
   "g:planemid": { label: "Plane midway", hint: "Click the first of two faces: the plane goes halfway between them", two: "Now click the second face", needs: "face", run: (h, f) => f?.face ? ["construct.plane.midplane", { a: ref(f, "face"), b: ref(h, "face") }] : null },
@@ -50,14 +51,14 @@ const AsmGroups = () => {
         <B i="point" l="Point" on={on("g:pointctr")} run={() => pick3("g:pointctr")} title={GEO3["g:pointctr"].hint} /></S></G>
     <G l="Faces" h="modelling"><S><For each={[["g:splitface", "cut", "Split a Face"], ["g:deleteface", "del", "Delete a Face"], ["g:replaceface", "move", "Replace a Face"]] as const}>{([k, i, l]) => <B i={i} l={l} on={on(k)} run={() => pick3(k)} title={GEO3[k].hint} />}</For></S></G>
     <G l="Check" h="modelling"><B big i="verify" l="Overlaps" off={two()} run={overlapsDialog} title="Find solids that overlap one another, and by how much (needs two solids or more)" />
-      <B big i="move" l="Exploded" on={exploded() > 0} off={two()} run={() => setExploded(exploded() ? 0 : 0.6)} dd={e => openMenu(e, ([["Together", 0], ["A little apart", 0.3], ["Apart", 0.6], ["Far apart", 1.2]] as const).map(([l, v]) => ({ label: l, on: exploded() === v, run: () => setExploded(v) })))} title="Draw the solids apart from one another, to see how they fit (the view only; the model is not moved)" /></G>
+      <B big i="move" l="Exploded" on={exploded() > 0} off={two()} run={() => setExploded(exploded() ? 0 : 1)} dd={e => openMenu(e, ([["Together", 0], ["A little apart", 0.4], ["Apart", 1], ["Far apart", 2]] as const).map(([l, v]) => ({ label: l, on: exploded() === v, run: () => setExploded(v) })))} title="Draw the solids apart from one another, to see how they fit (the view only; the model is not moved)" /></G>
     <G l="Clean up" h="modelling"><B big i="solid" l="Repair" off={!(cad()?.bodies.length)} run={repairDialog} title="Repair an imported solid: sew its gaps, and patch its holes if asked" /></G>
     <Show when={cad3Tool() === "g:planeoff"}><G l="Sizes"><S><MmNum l="Offset" title="Offset" v={planeOff} set={setPlaneOff} /></S></G></Show>
   </>;
 };
 export default AsmGroups;
 
-type Overlap = { a: string; b: string; volume?: number };
+type Overlap = { a: string; b: string; volume_mm3?: number };
 /** Solids that overlap one another, and by how much (the engine intersects each pair). */
 export const overlapsDialog = async () => {
   const r = await cadQuery<{ interferences?: Overlap[]; unchecked?: { a: string; b: string | null; reason: string }[] }>("inspect.interference", {});
@@ -66,7 +67,7 @@ export const overlapsDialog = async () => {
   openDialog(() => <Dialog title="Overlaps" help="modelling">
     <Show when={list.length} fallback={<p>No two solids overlap{skipped.length ? " among those checked" : ""}.</p>}>
       <table class="tbl"><thead><tr><th>Solid</th><th>With</th><th class="r">Overlap (mm³)</th></tr></thead>
-        <tbody><For each={list}>{o => <tr><td>{o.a}</td><td>{o.b}</td><td class="r mono">{o.volume !== undefined ? (+o.volume.toPrecision(4)).toLocaleString() : "—"}</td></tr>}</For></tbody></table>
+        <tbody><For each={list}>{o => <tr><td>{o.a}</td><td>{o.b}</td><td class="r mono">{o.volume_mm3 !== undefined ? (+o.volume_mm3.toPrecision(4)).toLocaleString() : "—"}</td></tr>}</For></tbody></table>
       <p class="muted small">Where solids overlap they are joined when meshed; to keep them apart, move one, or cut one with the other (Combine).</p>
     </Show>
     <Show when={skipped.length}><p class="muted small">Not checked: {skipped.map(u => `${u.a}${u.b ? ` and ${u.b}` : ""} (${u.reason})`).join("; ")}.</p></Show>
@@ -80,8 +81,10 @@ export const repairDialog = () => {
   const [body, setBody] = createSignal(bodies[0]), [gap, setGap] = createSignal("0.2"), [patch, setPatch] = createSignal(false);
   openDialog(() => <Dialog title="Repair a solid" help="modelling" okText="Repair" ok={async () => { if (!(await cadRun("body.repair", { body: body(), gap: +gap() || 0.2, patch_holes: patch() }))) return false; toast(`${body()} repaired: one step to undo.`, true); }}>
     <p class="muted small">For a solid imported from a STEP file that does not close: free edges that pair up within the gap are sewn together; holes left can be patched.</p>
-    <div class="row"><span>Solid</span><select value={body()} onChange={e => setBody(e.currentTarget.value)}><For each={bodies}>{b => <option value={b}>{b}</option>}</For></select></div>
-    <div class="row"><span>Gap to sew (mm, at most 1)</span><input class="mono" value={gap()} onInput={e => setGap(e.currentTarget.value)} /></div>
-    <label class="chk"><input type="checkbox" checked={patch()} onChange={e => setPatch(e.currentTarget.checked)} /> Patch the holes left</label>
+    <div class="form">
+      <Row label="Solid"><select value={body()} onChange={e => setBody(e.currentTarget.value)}><For each={bodies}>{b => <option value={b}>{b}</option>}</For></select></Row>
+      <Row label="Gap to sew (mm, at most 1)"><input class="mono" value={gap()} onInput={e => setGap(e.currentTarget.value)} /></Row>
+      <Row label="Holes left"><label class="chk"><input type="checkbox" checked={patch()} onChange={e => setPatch(e.currentTarget.checked)} /> Patch them</label></Row>
+    </div>
   </Dialog>);
 };

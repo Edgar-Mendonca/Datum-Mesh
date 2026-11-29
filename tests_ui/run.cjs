@@ -1800,8 +1800,19 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.keyboard.press("Escape");
     for (const l of ["Split a Face", "Delete a Face", "Replace a Face", "Axis", "Point", "Overlaps", "Exploded", "Repair"]) check(`${l} is on the Assembly tab with its name`, (await p.$$(`.ribbon button:has(span:text-matches("^${l}( ▾)?$"))`)).length >= 1);
     check("Overlaps and Exploded need two solids", await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled) === (fix.cad.extruded.bodies.length < 2));
+    // Two solids: Overlaps and Exploded come on; Exploded draws them apart.
+    await p.evaluate(f => { const two = { ...f.cad.extruded, bodies: [...f.cad.extruded.bodies, ...f.cad.revolved.bodies.map(b => ({ ...b, name: "Body2" }))] }; window.__cad = two; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(400);
+    await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(300);
+    check("with two solids, Overlaps and Exploded can be used", !(await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled)));
+    await p.click('.ribbon .splitbig:has(.bot span:text-matches("^Exploded")) .rb.top'); await p.waitForTimeout(200);
+    check("Exploded draws the solids apart (its button stays on)", (await p.$$('.ribbon .splitbig.on:has(.bot span:text-matches("^Exploded"))')).length === 1);
+    await p.click('.ribbon .splitbig:has(.bot span:text-matches("^Exploded")) .rb.top'); await p.waitForTimeout(200);
+    check("and a second click puts them back together", (await p.$$('.ribbon .splitbig.on:has(.bot span:text-matches("^Exploded"))')).length === 0);
+    await p.evaluate(f => { window.__cad = f.cad.extruded; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+    await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(300);
     await p.click('.ribbon button:has(span:text-is("Repair"))'); await p.waitForTimeout(300);
     check("Repair asks which solid, the gap to sew and whether to patch holes", (await p.textContent(".dlg")).includes("Repair a solid") && (await p.$$(".dlg select option")).length === fix.cad.extruded.bodies.length);
+    check("the Repair dialog's fields sit one under another (0.10.19, found in the real program)", await p.$eval(".dlg", d => { const sel = d.querySelector("select").getBoundingClientRect(), inp = d.querySelector(".form input.mono").getBoundingClientRect(); return sel.bottom <= inp.top + 1; }));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
     await stepHead(1); await p.waitForTimeout(150);
   }
