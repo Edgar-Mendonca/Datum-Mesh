@@ -779,7 +779,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
-  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.17", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  check("File › Roadmap lists the whole map: 100 or more planned features, by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 100 && JSON.stringify(rmv) === JSON.stringify(["0.10.19", "0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -960,6 +960,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const esd = await p.textContent(".dlg").catch(() => "");
   check("an imported mesh can be solved elastic-plastic or through large deformation", esd.includes("Add an elastic-plastic step") && esd.includes("Add a large-deformation step"), esd.slice(0, 200));
+  check("the kinds of step are grouped under how they are solved: Implicit, Explicit (0.10.17, the user)", JSON.stringify(await p.$$eval(".dlg .stepadd > b", els => els.map(e => e.textContent))) === JSON.stringify(["Implicit", "Explicit"]), JSON.stringify(await p.$$eval(".dlg .stepadd > b", els => els.map(e => e.textContent))));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
   // 0.5.6: natural frequencies of an imported mesh.
   await p.evaluate(() => { window.__modesKey = "elbow_modes"; });
@@ -1726,7 +1727,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   }
   await p.click('.view3d .xpanel .xseg button:has-text("Both")'); await p.waitForTimeout(300);
   check("Both turns the extrusion symmetric", (await cadCall()).id === "solid.extrude" && (await cadCall()).params.direction === "symmetric" && (await cadCall()).params.distance === 21);
-  check("the panel counts the sketch's regions", (await p.textContent(".view3d .xpanel .xreg")).includes(`All ${fix.cad.finished.sketches[0].regions.length}`), await p.textContent(".view3d .xpanel .xreg"));
+  check("the panel counts the sketch's regions", (await p.textContent(".view3d .xpanel .xreg")).includes((rg => { const n = rg.length, u = rg.filter(r => r.material !== false).length; return u === n ? `All ${n}` : `${u} of ${n}`; })(fix.cad.finished.sketches[0].regions)), await p.textContent(".view3d .xpanel .xreg"));
   check("the panel is compact: one slim field with its own arrows, OK and Cancel as ticks (0.10.17, the user)", (await p.$$(".view3d .xpanel .xnum .xspin button")).length === 2 && (await p.$$(".view3d .xpanel .xact button")).length === 2 && await p.$eval(".view3d .xpanel", el => el.getBoundingClientRect().height) < 230, String(await p.$eval(".view3d .xpanel", el => el.getBoundingClientRect().height)));
   {
     const n0 = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").length);

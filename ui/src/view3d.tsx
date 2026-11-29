@@ -9,7 +9,7 @@ import { SketchCanvas } from "./sketchsheet";
 import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld } from "./cad";
 import { Timeline, bodyMenu } from "./history";
 import { showMesh, geoMesh, meshSolids } from "./study";
-import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion } from "./extrude";
+import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion, usedRegions } from "./extrude";
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -342,7 +342,7 @@ export const View3D = () => {
       const n = [sk.x[1] * sk.y[2] - sk.x[2] * sk.y[1], sk.x[2] * sk.y[0] - sk.x[0] * sk.y[2], sk.x[0] * sk.y[1] - sk.x[1] * sk.y[0]];
       const nl = Math.hypot(n[0], n[1], n[2]) || 1; for (let k = 0; k < 3; k++) n[k] /= nl;
       const at = (q: [number, number], lift = 0) => [0, 1, 2].map(k => sk.origin[k] + q[0] * sk.x[k] + q[1] * sk.y[k] + lift * n[k]);
-      const regs = sk.regions ?? [], used = (i: number) => !xp.regions || xp.regions.includes(i);
+      const regs = sk.regions ?? [], inUse = usedRegions(xp), used = (i: number) => inUse.includes(i);
       const muted = new THREE.Color(css("--muted"));
       let area = 0;
       regs.forEach((rg, i) => {
@@ -361,12 +361,18 @@ export const View3D = () => {
       const size = dragSize() ?? parseFloat(xp.size);
       const first = regs.findIndex((_, i) => used(i));
       if (xp.kind === "extrude" && first >= 0 && size > 0 && isFinite(size)) {
-        const o2 = regs[first].outer, cx = o2.reduce((a, q) => a + q[0], 0) / o2.length, cy = o2.reduce((a, q) => a + q[1], 0) / o2.length;
-        const sign = xp.dir === "negative" ? -1 : 1, len = xp.dir === "symmetric" ? size / 2 : size;
-        const base = at([cx, cy]), tip = at([cx, cy], sign * len), dir = n.map(v => v * sign);
+        // A point in the region's material (not in a hole): its middle when that is solid, else
+        // the first point on the way out to its outline that is.
+        const rg = regs[first], o2 = rg.outer, cx = o2.reduce((a, q) => a + q[0], 0) / o2.length, cy = o2.reduce((a, q) => a + q[1], 0) / o2.length;
+        const inPoly = (q: [number, number], poly: [number, number][]) => { let c2 = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > q[1]) !== (yj > q[1]) && q[0] < (xj - xi) * (q[1] - yi) / (yj - yi) + xi) c2 = !c2; } return c2; };
+        const solid = (q: [number, number]) => inPoly(q, o2) && !rg.holes.some(h => inPoly(q, h));
+        let mid: [number, number] = [cx, cy];
+        if (!solid(mid)) for (const t of [0.6, 0.75, 0.9, 0.45]) { const cand = o2.map(q => [cx + (q[0] - cx) * t, cy + (q[1] - cy) * t] as [number, number]).find(solid); if (cand) { mid = cand; break; } }
+        // The arrow stands on the end face, pointing the way the solid grows: drag it to set the distance.
+        const sign = xp.dir === "negative" ? -1 : 1, len = xp.dir === "symmetric" ? size / 2 : size, dir = n.map(v => v * sign);
         const toW = (q: number[]) => new THREE.Vector3(q[0] * 1e-3, q[2] * 1e-3, -q[1] * 1e-3);
-        const W0 = toW(base), W1 = toW(tip), D = toW(dir).normalize();
-        const s0 = Math.max(Math.sqrt(area || regs[first].area) * 1e-3, 1e-3), head = s0 * 0.18;
+        const s0 = Math.max(Math.sqrt(area || rg.area) * 1e-3, 1e-3), head = s0 * 0.12, D = toW(dir).normalize();
+        const W0 = toW(at(mid, sign * len)), W1 = W0.clone().addScaledVector(D, head * 3.2);
         const shaft = new THREE.Mesh(new THREE.CylinderGeometry(head * 0.12, head * 0.12, Math.max(W0.distanceTo(W1) - head, 1e-6), 8), new THREE.MeshBasicMaterial({ color: accentC }));
         shaft.position.copy(W0.clone().lerp(W1, 0.5).addScaledVector(D, -head / 2)); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), D);
         const cone = new THREE.Mesh(new THREE.ConeGeometry(head * 0.42, head, 18), new THREE.MeshBasicMaterial({ color: accentC }));

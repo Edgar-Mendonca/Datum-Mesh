@@ -15,7 +15,7 @@ export type Panel = {
   kind: FeatureKind; sketch: number; name: string;
   /** The distance (mm) for Extrude, the angle (°) for Revolve, as typed. */
   size: string; dir: Dir; axis: "x" | "y";
-  /** The regions used, by the engine's index; null: all of them. */
+  /** The regions used, by the engine's index; null: as drawn (a region inside another's hole is a hole). */
   regions: number[] | null;
   /** Whether the feature is in the design now (one step of the history), and its name. */
   made: boolean; feature: string;
@@ -79,11 +79,16 @@ export const changePanel = (ch: Partial<Panel>, wait = 0) => {
 /** A region clicked in the view: added to the ones used, or taken out (never the last one). */
 export const toggleRegion = (i: number) => {
   const p = extrudePanel(); if (!p) return;
-  const n = cad()?.sketches.find(s => s.id === p.sketch)?.regions?.length ?? 0;
-  const cur = p.regions ?? Array.from({ length: n }, (_, k) => k);
+  const cur = usedRegions(p);
   const next = cur.includes(i) ? cur.filter(k => k !== i) : [...cur, i].sort((a, b) => a - b);
   if (!next.length) return toast("At least one region is used: click another region first, then this one to leave it out.");
-  changePanel({ regions: next.length === n ? null : next });
+  const def = usedRegions({ ...p, regions: null });
+  changePanel({ regions: JSON.stringify(next) === JSON.stringify(def) ? null : next });
+};
+/** The regions in use: those picked, or as drawn (every region but those inside another's hole). */
+export const usedRegions = (p: Panel) => {
+  const rs = cad()?.sketches.find(s => s.id === p.sketch)?.regions ?? [];
+  return p.regions ?? rs.map((r, k) => r.material === false ? -1 : k).filter(k => k >= 0);
 };
 const nudge = (k: number) => {
   const p = extrudePanel(); if (!p || isNaN(+p.size)) return;
@@ -114,7 +119,7 @@ const DIRS: [Dir, string, string, string][] = [["positive", "Out", "xout", "Out 
 export const ExtrudePanel = () => (
   <Show when={extrudePanel()}>{p => {
     const regions = () => cad()?.sketches.find(s => s.id === p().sketch)?.regions ?? [];
-    const used = () => p().regions?.length ?? regions().length;
+    const used = () => usedRegions(p()).length;
     return (
       <div class="xpanel" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onWheel={e => { e.stopPropagation(); e.preventDefault(); nudge(e.deltaY < 0 ? 1 : -1); }}>
         <header><Icon n={p().kind === "extrude" ? "solid" : "axi"} /><b>{p().kind === "extrude" ? "Extrude" : "Revolve"}</b><small>{p().name}</small>
@@ -129,8 +134,8 @@ export const ExtrudePanel = () => (
           <div class="xf"><span>Axis</span><div class="xseg"><For each={["x", "y"] as const}>{k => <button classList={{ on: p().axis === k }} title={`About the sketch's ${k} axis`} onClick={() => changePanel({ axis: k })}>{k.toUpperCase()}</button>}</For></div></div>}>
           <div class="xf"><span>Direction</span><div class="xseg"><For each={DIRS}>{([k, l, , t]) => <button classList={{ on: p().dir === k }} title={t} onClick={() => changePanel({ dir: k })}>{l}</button>}</For></div></div>
         </Show>
-        <div class="xf"><span>Regions</span><small class="xreg">{used() === regions().length ? `All ${regions().length}` : `${used()} of ${regions().length}`}
-          <Show when={p().regions}><button class="xlink" onClick={() => changePanel({ regions: null })}>use all</button></Show></small></div>
+        <div class="xf"><span>Regions</span><small class="xreg">{used() === regions().length ? `All ${regions().length}` : `${used()} of ${regions().length}`}{p().regions ? "" : used() < regions().length ? " (as drawn: holes stay open)" : ""}
+          <Show when={p().regions}><button class="xlink" title="Back to the regions as drawn" onClick={() => changePanel({ regions: null })}>as drawn</button></Show></small></div>
         <small class="xhint">{regions().length > 1 ? "Click a region in the view to leave it out or take it back. " : ""}{p().kind === "extrude" ? "Drag the arrow to set the distance." : ""} The solid is shown see-through until OK.</small>
       </div>
     );

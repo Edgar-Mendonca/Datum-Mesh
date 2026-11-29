@@ -202,6 +202,9 @@ pub struct RegionOutline {
     pub outer: Vec<[f64; 2]>,
     pub holes: Vec<Vec<[f64; 2]>>,
     pub area: f64,
+    /// Whether Extrude and Revolve use it when no regions are picked: a region nested inside
+    /// another's hole an odd number of times is a hole itself (the engine's own rule).
+    pub material: bool,
 }
 
 /// A loop of a region as points (sketch mm): lines by their ends, arcs and curves sampled.
@@ -716,11 +719,15 @@ impl Cad {
                         .profiles
                         .iter()
                         .map(|p| {
+                            use datum_geo_geom::{Loop2Geom, Region2Geom};
+                            let probe = p.region.interior_point();
+                            let depth = s.profiles.iter().filter(|o| o.region.holes.iter().any(|h| h.contains(probe))).count();
                             let rv = serde_json::to_value(&p.region).unwrap_or(Value::Null);
                             RegionOutline {
                                 outer: loop_points(rv.get("outer").unwrap_or(&Value::Null)),
                                 holes: rv.get("holes").and_then(Value::as_array).map(|h| h.iter().map(loop_points).collect()).unwrap_or_default(),
                                 area: p.area,
+                                material: depth % 2 == 0,
                             }
                         })
                         .collect(),
@@ -862,6 +869,7 @@ mod tests {
         assert!((plate.area - (1200.0 - std::f64::consts::PI * 25.0)).abs() < 1.0, "{}", plate.area);
         assert!(plate.outer.len() >= 4 && plate.holes[0].len() >= 8);
         assert!(sk.regions.iter().any(|r| r.holes.is_empty() && (r.area - std::f64::consts::PI * 25.0).abs() < 1.0));
+        assert!(plate.material && sk.regions.iter().filter(|r| r.material).count() == 1, "the disc sits in the plate's hole: by default it is a hole");
     }
 
     #[test]

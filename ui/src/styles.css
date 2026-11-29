@@ -1785,3 +1785,6 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 
 /* 0.10.17: how a kind of analysis is solved, on the new-study cards. */
 .kcard .meth { display: inline-block; margin-top: 4px; font-style: normal; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text2); border: 1px solid var(--line3); border-radius: 3px; padding: 0 4px; }
+.stepadd { display: grid; grid-template-columns: 70px 1fr; gap: 4px 10px; align-items: center; }
+.stepadd > b { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text2); }
+.stepadd .ibtns { margin: 0; }

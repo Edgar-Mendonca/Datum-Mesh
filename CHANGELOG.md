@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.17 — 2026-11-29
+
+Extrude and Revolve that behave (the user's review).
+
+- While Extrude or Revolve is open, what it makes is shown **see-through**, in the accent colour; it becomes a solid only on OK.
+- **Drag the arrow** on the end face to set the distance; the number follows as you drag.
+- **Pick the regions** to use: the sketch's regions are drawn on its plane, and a click leaves one out or takes it back. It opens as drawn (a circle inside a square is a hole); click the circle to fill it, or leave out the square to extrude only the circle. "as drawn" goes back.
+- A **compact panel**: a slim size field with its own arrows (and the wheel), small Out / In / Both (or the axis for Revolve), the regions in use, and OK and Cancel as ticks in its header. Revolve has the same panel, with its angle and axis.
+- Every change rebuilds the feature, so it is always one step of the history: OK keeps it, Cancel leaves no trace.
+- **Names on the ribbon**: when the ribbon is squeezed, big buttons keep a small name under their icon (two lines at most); only when even that cannot fit do the names go, and the key sketch tools keep theirs.
+- **Implicit, explicit or modal**: each analysis step says how it is solved, in the tree, in the step dialog (its kinds grouped under Implicit, Explicit and Modal) and on the new-study cards.
+
 ## 0.10.16 — 2026-11-29
 
 Dimensions that feel right (the user's review).
