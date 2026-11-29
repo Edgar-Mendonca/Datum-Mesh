@@ -1788,3 +1788,14 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .stepadd { display: grid; grid-template-columns: 70px 1fr; gap: 4px 10px; align-items: center; }
 .stepadd > b { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text2); }
 .stepadd .ibtns { margin: 0; }
+/* 0.10.18 (the user): the quick view bar, floating over the 3D view; moved by its grip, hidden by ×. */
+.qbar { position: absolute; right: 12px; bottom: 44px; z-index: 3; display: flex; flex-direction: column; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.qbar > button { display: flex; flex-direction: column; align-items: center; gap: 0; width: 46px; padding: 3px 0 2px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--text); cursor: pointer; }
+.qbar > button svg { width: 18px; height: 18px; }
+.qbar > button span { font-size: 9.5px; line-height: 10px; color: var(--text2); }
+.qbar > button:hover { background: var(--line2); }
+.qbar > button.on { background: color-mix(in srgb, var(--blue) 14%, transparent); border-color: var(--blue); }
+.qgrip { display: flex; align-items: center; justify-content: space-between; height: 14px; padding: 0 2px 0 6px; font-size: 10px; letter-spacing: -2px; color: var(--text2); cursor: grab; user-select: none; }
+.qgrip button { border: 0; background: none; padding: 0 2px; font-size: 13px; line-height: 1; letter-spacing: 0; color: var(--text2); cursor: pointer; }
+.qtab { position: absolute; right: 12px; bottom: 44px; z-index: 3; padding: 3px 8px; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text2); cursor: pointer; }
+.qdock .ipop { max-height: calc(100% - 52px - 300px); }

@@ -4,6 +4,7 @@
 // nodes and members (and places supports and loads); drawing happens on a working plane.
 import { sectionsOn, isShown, planesAsked, localAxes, openMenu } from "./store";
 import { Hint } from "./hint";
+import { Icon } from "./ui";
 import type { SectionShape } from "./api";
 import { SketchCanvas } from "./sketchsheet";
 import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld } from "./cad";
@@ -48,6 +49,56 @@ export const View3D = () => {
   scene.add(world);
   /** Extrude's arrow as last drawn (0.10.17): its tip and direction (view metres) and the size it shows. */
   let handle: { tip: THREE.Vector3; dir: THREE.Vector3; size: number; sym: boolean } | null = null;
+  // 0.10.18 (the user): the quick view bar: how the solids are drawn, a section cut, where the bar is.
+  const VSTYLES = [["edges", "Shaded with edges"], ["shaded", "Shaded"], ["wire", "Wireframe"], ["xray", "See-through"]] as const;
+  const store = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* private window: not kept */ } return null; };
+  const [vstyle, setVstyle] = createSignal<string>(store("datum.vstyle") ?? "edges");
+  const [vcut, setVcut] = createSignal<"" | "x" | "y" | "z">("");
+  const [qpos, setQpos] = createSignal<{ x: number; y: number } | null>((() => { try { return JSON.parse(store("datum.qbar") ?? "null"); } catch { return null; } })());
+  const [qhide, setQhide] = createSignal(store("datum.qhide") === "1");
+  let cutPlane: THREE.Plane | null = null;
+  let qdrag: { dx: number; dy: number; w: number; h: number; hr: DOMRect } | null = null;
+  // Docked on the right (not moved), the bar keeps the properties card clear of it (0.10.18).
+  createEffect(() => document.documentElement.classList.toggle("qdock", isSolidA(model()?.analysis) && !activeSketch() && !qhide() && !qpos()));
+  onCleanup(() => document.documentElement.classList.remove("qdock"));
+  /** The view bar's style and cut, put on what is drawn (before each frame; cheap when nothing changes). */
+  const viewLook = () => {
+    const st = vstyle();
+    for (const o of world.children) {
+      if (o.userData.handle || o.userData.region !== undefined || o.userData.origin || o.userData.ghost) continue;
+      const mesh = o as THREE.Mesh;
+      if (mesh.isMesh && !Array.isArray(mesh.material)) {
+        const m = mesh.material as THREE.MeshLambertMaterial;
+        if (m.userData.was === undefined) m.userData.was = [m.opacity, m.transparent, m.depthWrite];
+        const [op, tr, dw] = m.userData.was as [number, boolean, boolean], xr = st === "xray", wire = st === "wire";
+        const want: [number, boolean, boolean] = xr ? [Math.min(op, 0.3), true, false] : [op, tr, dw];
+        if ("wireframe" in m && m.wireframe !== wire) { m.wireframe = wire; m.needsUpdate = true; }
+        if (m.opacity !== want[0] || m.transparent !== want[1] || m.depthWrite !== want[2]) { [m.opacity, m.transparent, m.depthWrite] = want; m.needsUpdate = true; }
+      } else if (o.userData.cadEdges) o.visible = st !== "shaded";
+    }
+    // The cut is on the model's own materials, so the floor and its grid stay whole.
+    const planes = vcut() && cutPlane ? [cutPlane] : [];
+    renderer.localClippingEnabled = true;
+    for (const o of world.children) {
+      const mats = (o as THREE.Mesh).material; if (!mats) continue;
+      for (const m of Array.isArray(mats) ? mats : [mats]) {
+        // A material's own cut (the results' X/Y/Z cut) is kept and given back when the bar's cut is off.
+        if (planes.length && m.userData.cut !== cutPlane) { if (!m.userData.cut) m.userData.own = m.clippingPlanes; m.clippingPlanes = [...(m.userData.own ?? []), ...planes]; m.userData.cut = cutPlane; m.needsUpdate = true; }
+        else if (!planes.length && m.userData.cut) { m.clippingPlanes = m.userData.own ?? null; m.userData.cut = null; m.needsUpdate = true; }
+      }
+    }
+  };
+  /** A section through the middle of the model, square to an engine axis (Z up): the far half is cut away. */
+  const placeCut = (k: "" | "x" | "y" | "z") => {
+    setVcut(k);
+    if (!k) { cutPlane = null; draw(); return; }
+    const box = new THREE.Box3();
+    for (const o of world.children) if ((o as THREE.Mesh).isMesh && !o.userData.handle && !o.userData.origin) box.expandByObject(o);
+    const c = box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
+    // Engine X, Y, Z are view x, −z, y.
+    const n = k === "x" ? new THREE.Vector3(-1, 0, 0) : k === "y" ? new THREE.Vector3(0, 0, 1) : new THREE.Vector3(0, -1, 0);
+    cutPlane = new THREE.Plane(n, -n.dot(c)); draw();
+  };
   /** The size while the arrow is dragged (mm), before the engine has made it. */
   const [dragSize, setDragSize] = createSignal<number | null>(null);
   // A mode or buckled shape (0.2.6), redrawn alone as it swings.
@@ -63,7 +114,7 @@ export const View3D = () => {
   const lineMats: LineMaterial[] = [];
   const size = () => [host?.clientWidth || 1, host?.clientHeight || 1];
   let frame = 0;
-  const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; camera.updateMatrixWorld(); gizmo(); adaptFloor(); renderer.render(scene, cam()); }); };
+  const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; camera.updateMatrixWorld(); gizmo(); adaptFloor(); viewLook(); renderer.render(scene, cam()); }); };
 
   // The stage (0.6.1): a floor grid fixed in size, fading into the distance, the axes (Z up, as
   // shown: red X, green Y, blue Z) and, while nothing is drawn or a plane is to be picked, the
@@ -1279,6 +1330,28 @@ export const View3D = () => {
         </svg>
       </div>
       <div class="zoomctl"><button title="Fit the whole model in view (F)" onClick={() => fit(true)}>Fit</button></div>
+      <Show when={isSolidA(model()?.analysis) && !activeSketch()}>
+        <Show when={!qhide()} fallback={<button class="qtab" title="Show the view bar" onClick={() => { setQhide(false); store("datum.qhide", "0"); }}>View ▸</button>}>
+          <div class="qbar" style={qpos() ? { left: `${qpos()!.x}px`, top: `${qpos()!.y}px`, right: "auto", bottom: "auto" } : {}} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
+            <div class="qgrip" title="Drag to move the bar" onPointerDown={e => {
+              if ((e.target as HTMLElement).tagName === "BUTTON") return;
+              const g = e.currentTarget as HTMLElement, bar = g.parentElement!, hr = host.getBoundingClientRect(), br = bar.getBoundingClientRect();
+              qdrag = { dx: e.clientX - br.left, dy: e.clientY - br.top, w: br.width, h: br.height, hr };
+              g.setPointerCapture(e.pointerId); e.preventDefault();
+            }} onPointerMove={e => {
+              const d = qdrag; if (!d) return;
+              setQpos({ x: Math.round(Math.max(0, Math.min(d.hr.width - d.w, e.clientX - d.hr.left - d.dx))), y: Math.round(Math.max(0, Math.min(d.hr.height - d.h, e.clientY - d.hr.top - d.dy))) });
+            }} onPointerUp={() => { if (qdrag && qpos()) store("datum.qbar", JSON.stringify(qpos())); qdrag = null; }}>⋮⋮<button title="Hide the view bar (View ▸ brings it back)" onClick={() => { setQhide(true); store("datum.qhide", "1"); }}>×</button></div>
+            <button title="Fit the whole model in view (F)" onClick={() => fit(true)}><Icon n="fit" /><span>Fit</span></button>
+            <button title="The corner view of the whole model" onClick={() => fit()}><Icon n="home" /><span>Iso</span></button>
+            <button title="Look from the front" onClick={() => lookFrom([0, 0, 1])}><Icon n="vfront" /><span>Front</span></button>
+            <button title="Look from the top" onClick={() => lookFrom([0, 1, 0])}><Icon n="vtop" /><span>Top</span></button>
+            <button title="Look from the right" onClick={() => lookFrom([1, 0, 0])}><Icon n="vright" /><span>Right</span></button>
+            <button classList={{ on: !!vcut() }} title={`Section: cut the model through its middle (now ${vcut() ? `square to ${vcut().toUpperCase()}` : "off"}); click again for the next axis, then off`} onClick={() => placeCut(vcut() === "" ? "x" : vcut() === "x" ? "y" : vcut() === "y" ? "z" : "")}><Icon n="vcut" /><span>{vcut() ? `Cut ${vcut().toUpperCase()}` : "Section"}</span></button>
+            <button title={`How the solids are drawn: ${VSTYLES.find(v => v[0] === vstyle())?.[1]} (click for the next)`} onClick={() => { const i = VSTYLES.findIndex(v => v[0] === vstyle()), nx = VSTYLES[(i + 1) % VSTYLES.length][0]; setVstyle(nx); store("datum.vstyle", nx); draw(); }}><Icon n="vstyle" /><span>{({ edges: "Edges", shaded: "Shaded", wire: "Wire", xray: "See-thru" } as Record<string, string>)[vstyle()]}</span></button>
+          </div>
+        </Show>
+      </Show>
     </div>
   );
 };

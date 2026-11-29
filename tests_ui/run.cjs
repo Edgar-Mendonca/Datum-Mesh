@@ -1749,6 +1749,28 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     const names = await p.$$eval('.ribbon .grp[data-fit="3"] .rb.big span', els => els.map(e => getComputedStyle(e).fontSize));
     check("where the Geometry ribbon is squeezed, each big button keeps a small name (0.10.17, the user)", squeezed > 0 && names.length > 0 && names.every(f => f !== "0px"), squeezed + " " + JSON.stringify(names));
   }
+  // 0.10.18 (the user): the quick view bar over the 3D view.
+  {
+    const labels = await p.$$eval(".view3d .qbar > button span", els => els.map(e => e.textContent));
+    check("the 3D view has a quick view bar: Fit, Iso, Front, Top, Right, Section and the drawing style, each with its name (0.10.18, the user)", JSON.stringify(labels) === JSON.stringify(["Fit", "Iso", "Front", "Top", "Right", "Section", "Edges"]), JSON.stringify(labels));
+    await p.click('.view3d .qbar > button:has(span:text-is("Edges"))'); await p.waitForTimeout(100);
+    check("the style button steps to the next way of drawing: Shaded", (await p.textContent('.view3d .qbar > button:nth-last-child(1) span')) === "Shaded");
+    for (let k = 0; k < 3; k++) { await p.click(".view3d .qbar > button:nth-last-child(1)"); await p.waitForTimeout(60); }
+    check("and round again to Edges", (await p.textContent('.view3d .qbar > button:nth-last-child(1) span')) === "Edges");
+    await p.click('.view3d .qbar > button:has(span:text-is("Section"))'); await p.waitForTimeout(100);
+    check("Section cuts the model through its middle, square to X first", (await p.$$('.view3d .qbar > button.on:has(span:text-is("Cut X"))')).length === 1);
+    for (let k = 0; k < 3; k++) { await p.click(".view3d .qbar > button:nth-last-child(2)"); await p.waitForTimeout(60); }
+    check("then Y, Z and off", (await p.$$(".view3d .qbar > button.on")).length === 0 && (await p.textContent(".view3d .qbar > button:nth-last-child(2) span")) === "Section");
+    const card = await p.$eval(".ipop", el => el.getBoundingClientRect().bottom).catch(() => null), barT = await p.$eval(".view3d .qbar", el => el.getBoundingClientRect().top);
+    check("docked on the right, the bar sits below the properties card: they do not overlap (0.10.18, found by this check)", card === null || card <= barT, `${card} ${barT}`);
+    const g = await p.$eval(".view3d .qgrip", el => { const r = el.getBoundingClientRect(); return [r.left + 8, r.top + 6]; });
+    await p.mouse.move(g[0], g[1]); await p.mouse.down(); await p.mouse.move(g[0] - 650, g[1] + 80, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
+    check("the bar is moved by its grip, anywhere over the view", await p.$eval(".view3d .qbar", el => el.style.left !== "" && el.style.right === "auto"));
+    await p.click(".view3d .qgrip button"); await p.waitForTimeout(100);
+    check("× hides the bar, leaving a small View tab", (await p.$$(".view3d .qbar")).length === 0 && (await p.$$(".view3d .qtab")).length === 1);
+    await p.click(".view3d .qtab"); await p.waitForTimeout(100);
+    check("and the tab brings it back", (await p.$$(".view3d .qbar")).length === 1);
+  }
   check("the tree lists the solid with its faces, and step 1 is done", (await p.textContent(".tree .step:nth-of-type(1)")).includes("17 faces") && await p.$eval(".tree .step:nth-of-type(1)", el => el.classList.contains("done")));
 
   // 0.7.2: the history, its right-click menu, Edit Feature, the timeline; no browser menu.

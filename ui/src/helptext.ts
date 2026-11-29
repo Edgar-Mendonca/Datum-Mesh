@@ -133,7 +133,7 @@ export const HELP: Record<string, Topic> = {
   results: { t: "Results", what: "Frames: the deflected shape, member diagrams, reactions, utilisation. Parts: contours of stress, displacement, safety factor, temperature or heat flux, the deformed shape, and the largest and smallest values. Both: the equilibrium check.",
     how: ["Results › Deflected Shape, Bending Moment, Shear Force and Axial Force switch the pictures; the legend shows the largest values.", "Hover a member: the probe reads N, V, M and the deflection there.", "View › Results lists the reactions, every member's largest forces, stress and utilisation, and the solver report."] },
   report: { t: "Report", what: "Print the model and its results to PDF: title block, model, mesh, materials, loads, supports, result pictures with legends, maxima and reactions." },
-  zoom: { t: "Zoom", what: "The wheel zooms about the pointer; Fit shows the whole model. Pan with the middle button, Space + drag or Shift + wheel." },
+  zoom: { t: "Zoom", what: "The wheel zooms about the pointer; Fit shows the whole model. Pan with the middle button, Space + drag or Shift + wheel. In 3D, the view bar on the right (0.10.18) has Fit, Iso, Front, Top and Right, Section (a cut through the middle, square to X, Y or Z) and the drawing style (Edges, Shaded, Wire, See-thru); drag it by its grip, or hide it with × (the View tab brings it back)." },
   show: { t: "Show", what: "The grid, snapping to it, and the rulers along the canvas." },
   // Panels
   tree: { t: "Model", what: "Everything in the model by kind. Click an item to select it; + adds one." },

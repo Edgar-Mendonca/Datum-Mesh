@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.10.18 — 2026-11-29
+
+A quick view bar (the user's review).
+
+- A small bar floats over the 3D view, on the right above Fit: **Fit**, **Iso**, **Front**, **Top**, **Right**, **Section** and the drawing style, each with its name under its icon.
+- **Section** cuts the model through its middle, square to X, then Y, then Z, then off. Only the model is cut: the floor stays whole, and a result's own cut is kept.
+- The style button steps through **Edges** (shaded with edges), **Shaded**, **Wire** and **See-thru**, and is remembered.
+- Drag the bar by its grip to anywhere over the view; × hides it, leaving a small **View** tab that brings it back. Where it is, and whether it is shown, are remembered.
+- Docked on the right, the bar stays clear of the properties card: the card stops above it (and scrolls if it is long).
+
 ## 0.10.17 — 2026-11-29
 
 Extrude and Revolve that behave (the user's review).

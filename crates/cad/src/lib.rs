@@ -873,6 +873,72 @@ mod tests {
     }
 
     #[test]
+    fn the_geometry_tools_of_0_10_19() {
+        // A 40 x 30 x 10 block with a Ø10 hole through it: the engine commands the window's
+        // geometry tools send, each with the reference the window gives (a point on a face or
+        // an edge, in engine mm).
+        let mut c = Cad::new();
+        let j = |v: serde_json::Value| v;
+        c.run("sketch.create", &j(serde_json::json!({"plane": "XY"}))).unwrap();
+        c.run("sketch.rectangle.two_point", &j(serde_json::json!({"p0": [0, 0], "p1": [40, 30]}))).unwrap();
+        c.run("sketch.circle.center", &j(serde_json::json!({"center": [20, 15], "radius": 5}))).unwrap();
+        c.run("sketch.finish", &j(serde_json::json!({}))).unwrap();
+        let sk = c.scene().unwrap().sketches.last().unwrap().id;
+        c.run("solid.extrude", &j(serde_json::json!({"distance": 10, "sketch": sk}))).unwrap();
+        let planes = |c: &Cad| c.scene().unwrap().planes.len();
+        let n0 = planes(&c);
+        // Reference plane 5 mm off the top face, and halfway between the two ends.
+        c.run("construct.plane.offset", &j(serde_json::json!({"base": {"face": [10, 5, 10]}, "offset": 5}))).unwrap();
+        c.run("construct.plane.midplane", &j(serde_json::json!({"a": {"face": [0, 15, 5]}, "b": {"face": [40, 15, 5]}}))).unwrap();
+        assert_eq!(planes(&c), n0 + 2, "two reference planes");
+        // Axes along an edge and through the hole; a point at the hole's centre.
+        c.run("construct.axis.edge", &j(serde_json::json!({"edge": {"edge": [20, 0, 10]}}))).unwrap();
+        c.run("construct.axis.through_cylinder", &j(serde_json::json!({"face": {"face": [15, 15, 5]}}))).unwrap();
+        c.run("construct.point.center", &j(serde_json::json!({"of": {"edge": [25, 15, 10]}}))).unwrap();
+        // Split the top face by the midplane between the ends: one face more.
+        let faces = |c: &Cad| c.scene().unwrap().bodies.iter().map(|b| *b.face.iter().max().unwrap_or(&0) + 1).sum::<u32>();
+        let f0 = faces(&c);
+        c.run("solid.split_face", &j(serde_json::json!({"faces": [[10, 5, 10]], "plane": {"origin": [20, 0, 0], "normal": [1, 0, 0]}}))).unwrap();
+        assert_eq!(faces(&c), f0 + 1, "the top face is split in two");
+        // A rounded edge, then its face deleted: the neighbouring faces close over it again. (A
+        // hole straight through cannot be closed this way: the engine says so.)
+        c.run("solid.fillet", &j(serde_json::json!({"edges": [[10, 0, 10]], "radius": 2}))).unwrap();
+        let f1 = faces(&c);
+        c.run("face.delete", &j(serde_json::json!({"faces": [[10, 0.586, 9.414]]}))).unwrap();
+        assert_eq!(faces(&c), f1 - 1, "the rounded face is gone");
+        assert!(c.run("face.delete", &j(serde_json::json!({"faces": [[15, 15, 5]]}))).is_err(), "a hole through cannot be closed by its neighbours");
+        // Overlaps: a second block through the first is found, with its volume.
+        c.run("solid.box", &j(serde_json::json!({"length": 10, "width": 10, "height": 10, "corner": [35, 0, 0], "operation": "new"}))).unwrap();
+        let ov = c.run("inspect.interference", &j(serde_json::json!({}))).unwrap();
+        let list = ov.get("interferences").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        assert_eq!(list.len(), 1, "{ov}");
+        // Repair takes a body by name; a sound one is refused with the reason, which the window shows.
+        let body = c.scene().unwrap().bodies[0].name.clone();
+        let rep = c.run("body.repair", &j(serde_json::json!({"body": body}))).unwrap_err();
+        assert!(rep.contains("nothing to repair"), "{rep}");
+    }
+
+    #[test]
+    fn sketch_tools_project_and_tangent_arcs() {
+        let mut c = Cad::new();
+        c.run("solid.box", &serde_json::json!({"length": 40, "width": 30, "height": 10})).unwrap();
+        c.run("sketch.create", &serde_json::json!({"plane": "XY"})).unwrap();
+        let body = c.scene().unwrap().bodies[0].name.clone();
+        let before = c.scene().unwrap().sketches.last().unwrap().curves.len();
+        c.run("sketch.project", &serde_json::json!({"refs": [{"body": body}]})).unwrap();
+        let sk = c.scene().unwrap().sketches.last().unwrap().curves.len();
+        assert!(sk >= before + 4, "the box's outline projected: {sk} curves");
+        // A line, then an arc tangent to it from its end.
+        c.run("sketch.line", &serde_json::json!({"points": [[60, 0], [80, 0]]})).unwrap();
+        let s = c.scene().unwrap();
+        let ln = s.sketches.last().unwrap().curves.last().unwrap().id.clone();
+        c.run("sketch.arc.tangent", &serde_json::json!({"start": format!("{ln}.end"), "end": [90, 10]})).unwrap();
+        let after = c.scene().unwrap();
+        assert!(after.sketches.last().unwrap().curves.iter().any(|k| k.kind == "arc"), "a tangent arc");
+        assert!(after.sketches.last().unwrap().marks.iter().any(|m| m.name == "Tangent"), "held tangent");
+    }
+
+    #[test]
     fn extrude_takes_only_the_regions_picked() {
         let setup = || {
             let mut c = Cad::new();
