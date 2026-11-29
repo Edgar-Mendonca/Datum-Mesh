@@ -5,7 +5,7 @@ import { openDialog, act, model, frameRes, spaceRes, results, stale } from "./st
 import { numIn } from "./panels";
 import { Dialog } from "./ui";
 import { fmt, unit, toU } from "./units";
-import { KINDS, isDyn, toTable, fromTable, key, unkey, stepOf, dynOf } from "./steps";
+import { KINDS, isDyn, toTable, fromTable, key, unkey, stepOf, dynOf, METHOD, METHOD_TIP } from "./steps";
 
 /** Results › Dynamics: a spectrum's modes, or a time history's record of a node. */
 export const dynDialog = () => openDialog(() => {
@@ -69,7 +69,7 @@ export const stepsDialog = () => openDialog(() => {
         <For each={sts()}>{(s, i) => <tr>
           <td class="r mono">{i() + 1}</td>
           <td><input value={s.name} onChange={e => e.currentTarget.value.trim() && set(s, { name: e.currentTarget.value.trim() })} /></td>
-          <td><select value={s.kind} onChange={e => { const k = e.currentTarget.value as StepKind, d = stepOf(k, m().analysis); set(s, (k === "explicit") !== (s.kind === "explicit") ? { kind: k, duration: d.duration, dt: d.dt, time: d.time } : { kind: k }); }}><For each={kinds()}>{([k, l]) => <option value={k} selected={s.kind === k}>{l}</option>}</For></select></td>
+          <td><select value={s.kind} onChange={e => { const k = e.currentTarget.value as StepKind, d = stepOf(k, m().analysis); set(s, (k === "explicit") !== (s.kind === "explicit") ? { kind: k, duration: d.duration, dt: d.dt, time: d.time } : { kind: k }); }}><For each={(["implicit", "modal", "explicit"] as const).filter(g => kinds().some(([k]) => (METHOD[k] ?? "implicit") === g))}>{g => <optgroup label={g === "implicit" ? "Implicit" : g === "explicit" ? "Explicit" : "Modal"}><For each={kinds().filter(([k]) => (METHOD[k] ?? "implicit") === g)}>{([k, l]) => <option value={k} selected={s.kind === k} title={METHOD_TIP[g]}>{l}</option>}</For></optgroup>}</For></select></td>
           <td><select value={key(s.load)} onChange={e => set(s, { load: unkey(e.currentTarget.value) })}>
             <option value="" selected={!s.load}>As picked on the Loads tab</option>
             <For each={m().cases ?? []}>{c => <option value={key({ on: "case", id: c.id })} selected={key(s.load) === key({ on: "case", id: c.id })}>{c.name}</option>}</For>

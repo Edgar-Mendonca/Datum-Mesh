@@ -585,11 +585,15 @@ tr.behind td { background: var(--err-bg); }
 /* Ribbon fitting: 1 = tighter, 2 = small buttons show icons only, 3 = big buttons too */
 .ribbon[data-fit="1"] .grp { padding: 0 2px; }
 .ribbon .grp[data-fit] .stack .rb span { display: none; }
-.ribbon .grp[data-fit="3"] .rb.big span, .ribbon .grp[data-fit="3"] .splitbig .bot span { font-size: 0; }
-.ribbon .grp[data-fit="3"] .rb.big, .ribbon .grp[data-fit="3"] .splitbig .rb { min-width: 40px; max-width: 48px; }
+/* 0.10.17 (the user): squeezed, big buttons keep a small name (two lines at most); only when even
+   that cannot fit (level 4) do the names go, and the key tools keep theirs even then. */
+.ribbon .grp[data-fit="3"] .rb.big span, .ribbon .grp[data-fit="3"] .splitbig .bot span { font-size: 10px; line-height: 11px; white-space: normal; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ribbon .grp[data-fit="3"] .rb.big, .ribbon .grp[data-fit="3"] .splitbig .rb { min-width: 40px; max-width: 54px; }
+.ribbon .grp[data-fit="4"] .rb.big span, .ribbon .grp[data-fit="4"] .splitbig .bot span { font-size: 0; }
+.ribbon .grp[data-fit="4"] .rb.big, .ribbon .grp[data-fit="4"] .splitbig .rb { min-width: 40px; max-width: 48px; }
 /* 0.10.16 (the user): the sketch's key tools keep their names when the ribbon is squeezed. */
-.ribbon .grp[data-fit="3"] .rbw[data-keep] .rb.big span, .ribbon .grp[data-fit="3"] .splitbig[data-keep] .bot span { font-size: inherit; }
-.ribbon .grp[data-fit="3"] .rbw[data-keep] .rb.big, .ribbon .grp[data-fit="3"] .splitbig[data-keep] .rb { max-width: none; }
+.ribbon .grp[data-fit] .rbw[data-keep] .rb.big span, .ribbon .grp[data-fit] .splitbig[data-keep] .bot span { font-size: inherit; line-height: inherit; }
+.ribbon .grp[data-fit] .rbw[data-keep] .rb.big, .ribbon .grp[data-fit] .splitbig[data-keep] .rb { max-width: none; }
 /* The dimension being placed follows the pointer; Measure's reading. */
 .sheet .dim.placing polyline, .dim.placing polyline { stroke: var(--accent, #2f6fd6); stroke-dasharray: 5 3; }
 .dim.placing .arw { fill: var(--accent, #2f6fd6); }
@@ -1108,15 +1112,32 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .pickplane { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; padding: 6px 10px;
   background: var(--panel); border: 1px solid var(--blue); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.1); z-index: 6; font-size: 13px; }
 /* 0.7.2: the Extrude panel over the 3D view. */
-.xpanel { position: absolute; top: 12px; left: 12px; width: 230px; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--blue); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.12); z-index: 6; font-size: 13px; }
-.xpanel header { display: flex; justify-content: space-between; align-items: baseline; }
-.xpanel label { display: flex; flex-direction: column; gap: 4px; color: var(--text2); }
-.xrow { display: flex; gap: 4px; align-items: center; }
-.xrow input { width: 80px; text-align: right; }
-.xpanel .seg { display: flex; }
-.xpanel .seg button { flex: 1; padding: 4px 0; border: 1px solid var(--line); }
-.xpanel .seg button.on { background: var(--blue); color: var(--bg2); border-color: var(--blue); }
-.xpanel footer { display: flex; gap: 6px; justify-content: flex-end; }
+/* 0.10.17 (the user): Extrude and Revolve in a compact panel: a slim size field with its own
+   arrows, small segmented choices, and OK / Cancel as ticks in the header. */
+.xpanel { position: absolute; top: 12px; left: 12px; width: 236px; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px 9px; background: var(--panel); border: 1px solid var(--line); border-top: 3px solid var(--blue); border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,.12); z-index: 6; font-size: 12.5px; }
+.xpanel header { display: flex; align-items: center; gap: 6px; }
+.xpanel header svg { width: 16px; height: 16px; flex: none; }
+.xpanel header small { color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xpanel .xact { margin-left: auto; display: flex; gap: 4px; }
+.xpanel .xact button { width: 24px; height: 22px; padding: 0; border-radius: 4px; border: 1px solid var(--line3); background: var(--bg2); font-size: 13px; line-height: 1; cursor: pointer; }
+.xpanel .xact .xok { color: var(--bg2); background: var(--blue); border-color: var(--blue); }
+.xpanel .xact .xok:disabled { opacity: .4; cursor: default; }
+.xpanel .xact .xno { color: var(--red, #c0392b); }
+.xpanel .xf { display: grid; grid-template-columns: 62px 1fr auto; align-items: center; gap: 6px; color: var(--text2); }
+.xpanel .xf > i { font-style: normal; color: var(--text2); min-width: 18px; }
+.xpanel .xnum { display: flex; align-items: stretch; border: 1px solid var(--line3); border-radius: 4px; background: var(--bg2); overflow: hidden; height: 24px; }
+.xpanel .xnum input { flex: 1; min-width: 0; border: 0; background: transparent; text-align: right; padding: 0 6px; font-size: 12.5px; outline: none; }
+.xpanel .xspin { display: flex; flex-direction: column; border-left: 1px solid var(--line3); }
+.xpanel .xspin button { flex: 1; width: 18px; padding: 0; border: 0; background: transparent; font-size: 9px; line-height: 1; cursor: pointer; color: var(--text2); }
+.xpanel .xspin button:hover { background: var(--line2); color: var(--text); }
+.xpanel .xseg { grid-column: 2 / 4; display: flex; border: 1px solid var(--line3); border-radius: 4px; overflow: hidden; height: 24px; }
+.xpanel .xseg button { flex: 1; border: 0; border-left: 1px solid var(--line3); background: var(--bg2); font-size: 12px; cursor: pointer; padding: 0; }
+.xpanel .xseg button:first-child { border-left: 0; }
+.xpanel .xseg button.on { background: var(--blue); color: var(--bg2); }
+.xpanel .xreg { grid-column: 2 / 4; color: var(--text); display: flex; gap: 8px; align-items: center; }
+.xpanel .xlink { border: 0; background: none; padding: 0; color: var(--blue); text-decoration: underline; cursor: pointer; font-size: 12px; }
+.xpanel .xhint { color: var(--text2); font-size: 11.5px; line-height: 1.35; }
+.xpanel .err { color: var(--red, #c0392b); }
 
 /* 0.9.1: no side bar; the steps and the right panel can be widened; the bottom panel (messages,
    solver monitor, log); the results in the right panel; a bar above the tables and the report. */
@@ -1761,3 +1782,6 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .canvas .cadover.flat .cadsheet { background: var(--bg2); }
 .warnline { color: var(--warn-fg); background: var(--warn-bg); border: 1px solid var(--warn-line); padding: 6px 8px; font-size: 12px; }
 .tree .repairrow { color: var(--warn-fg); }
+
+/* 0.10.17: how a kind of analysis is solved, on the new-study cards. */
+.kcard .meth { display: inline-block; margin-top: 4px; font-style: normal; font-size: 10.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--text2); border: 1px solid var(--line3); border-radius: 3px; padding: 0 4px; }

@@ -25,6 +25,11 @@ export const stepOf = (kind: StepKind, analysis?: string): Step => kind === "exp
 const stepOf0 = (kind: StepKind): Step => ({ id: 0, name: "", kind, load: null, factor: 1, increments: 10, pieces: isDyn(kind) ? 4 : 10, monitor: null, along: [1, 0, 0], spectrum: [[0, 2.5], [0.5, 2.5], [4, 0.3125]], damping: 0.05, modes: 12, cqc: true, time: kind === "history" ? [[0, 0], [0.1, 1], [0.2, -1], [0.3, 0]] : kind === "explicit" ? [] : [[0, 1], [10, 1]], ground: kind === "history", dt: kind === "explicit" ? 0 : 0.005, duration: kind === "explicit" ? 0.001 : 2 });
 
 /** The analyses each kind of model offers (the Analysis stage, 0.6.0): a step kind, its name, what it is for. */
+/** How each kind of step is solved (0.10.17, the user): implicit (balance found at each step or
+ *  increment; large steps), explicit (small time steps, for fast events), or modal (from the
+ *  modes, for the response spectrum). */
+export const METHOD: Record<string, "implicit" | "explicit" | "modal"> = { linear: "implicit", newton: "implicit", arc: "implicit", large: "implicit", largeplastic: "implicit", history: "implicit", spectrum: "modal", explicit: "explicit" };
+export const METHOD_TIP: Record<string, string> = { implicit: "Implicit: the balance is found at each step or increment (Newton iterations); large steps", explicit: "Explicit: stepped in small time steps without iterations (central differences); for fast events", modal: "Modal: from the natural modes, their peak responses combined" };
 export const analysesFor = (a: string): [StepKind, string, string][] => {
   const lin: [StepKind, string, string] = ["linear", "Static, linear", "Small movements, elastic materials: most design checks"];
   if (a === "frame") return [lin, ["newton", "Large deflection", "Second-order (P-delta) effects and large rotations, in increments"], ["arc", "Past limit loads", "Follows snap-through past the largest load, by arc length"], ["spectrum", "Earthquake (spectrum)", "Peak response to a design spectrum, modes combined by CQC"], ["history", "Time history", "Response to a record of ground shaking or a load in time"]];

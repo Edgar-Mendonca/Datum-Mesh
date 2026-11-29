@@ -1717,25 +1717,36 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   const ex = await cadCall();
   check("Extrude makes the solid from the sketch just finished (0.7.2; 0.10.12)", ex.id === "solid.extrude" && ex.params.distance === 20 && ex.params.direction === "positive" && ex.params.sketch === fix.cad.finished.sketches[0].id, JSON.stringify(ex));
-  check("the Extrude panel shows the feature's distance", (await p.$$(".view3d .xpanel")).length === 1 && (await p.$eval(".view3d .xpanel input", el => el.value)) === "15");
-  await p.click('.view3d .xpanel button[title="More"]'); await p.waitForTimeout(350);
-  check("+ on the Extrude panel changes the solid at once, through its distance", JSON.stringify(await cadCall()) === JSON.stringify({ id: "parameters.change", params: { name: "d1", expression: "16" } }));
-  await p.click('.view3d .xpanel button:has-text("Both ways")'); await p.waitForTimeout(200);
-  check("Both ways turns the extrusion symmetric", (await cadCall()).id === "timeline.edit" && (await cadCall()).params.set.extent.direction === "symmetric");
-  await p.click('.view3d .xpanel button:has-text("OK")'); await p.waitForTimeout(300);
+  check("the Extrude panel shows the distance", (await p.$$(".view3d .xpanel")).length === 1 && (await p.$eval(".view3d .xpanel input", el => el.value)) === "20");
+  // 0.10.17 (the user): every change rebuilds the extrusion, so it is always one step of the history.
+  await p.click('.view3d .xpanel button[title^="More"]'); await p.waitForTimeout(450);
   {
-    const ids = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-4));
-    check("OK keeps the solid as ONE step: the panel's changes are undone and it is made once, as it now is (0.10.12, the review)", ids.slice(0, 3).every(c => c.id === "edit.undo") && ids[3].id === "solid.extrude" && ids[3].params.distance === 16 && ids[3].params.direction === "symmetric", JSON.stringify(ids));
+    const ids = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-2));
+    check("the arrow on the distance makes the solid again at the new size: the last one undone, the new one made (0.10.17)", ids[0].id === "edit.undo" && ids[1].id === "solid.extrude" && ids[1].params.distance === 21, JSON.stringify(ids));
   }
-  check("OK keeps the solid and closes the panel", !(await p.$(".view3d .xpanel")));
+  await p.click('.view3d .xpanel .xseg button:has-text("Both")'); await p.waitForTimeout(300);
+  check("Both turns the extrusion symmetric", (await cadCall()).id === "solid.extrude" && (await cadCall()).params.direction === "symmetric" && (await cadCall()).params.distance === 21);
+  check("the panel counts the sketch's regions", (await p.textContent(".view3d .xpanel .xreg")).includes(`All ${fix.cad.finished.sketches[0].regions.length}`), await p.textContent(".view3d .xpanel .xreg"));
+  check("the panel is compact: one slim field with its own arrows, OK and Cancel as ticks (0.10.17, the user)", (await p.$$(".view3d .xpanel .xnum .xspin button")).length === 2 && (await p.$$(".view3d .xpanel .xact button")).length === 2 && await p.$eval(".view3d .xpanel", el => el.getBoundingClientRect().height) < 230, String(await p.$eval(".view3d .xpanel", el => el.getBoundingClientRect().height)));
+  {
+    const n0 = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").length);
+    await p.click('.view3d .xpanel .xok'); await p.waitForTimeout(300);
+    check("OK keeps the solid as it is: nothing more to make, one step in the history", (await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").length)) === n0 && !(await p.$(".view3d .xpanel")));
+  }
   // 0.10.12 (the review): an expression is passed to the engine as it is; Cancel leaves no trace.
   await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
-  await p.fill(".view3d .xpanel input", "plate_thickness"); await p.waitForTimeout(400);
-  check("a distance given by a parameter name goes to the engine (0.10.12, the review)", JSON.stringify(await cadCall()) === JSON.stringify({ id: "parameters.change", params: { name: "d1", expression: "plate_thickness" } }), JSON.stringify(await cadCall()));
-  await p.click('.view3d .xpanel button:has-text("Cancel")'); await p.waitForTimeout(300);
+  await p.fill(".view3d .xpanel input", "plate_thickness"); await p.waitForTimeout(500);
+  check("a distance given by a parameter name goes to the engine (0.10.12, the review)", (await cadCall()).id === "solid.extrude" && (await cadCall()).params.distance === "plate_thickness", JSON.stringify(await cadCall()));
+  await p.click('.view3d .xpanel .xno'); await p.waitForTimeout(300);
+  check("Cancel takes the extrusion back: one undo, and the panel is gone", (await cadCall()).id === "edit.undo" && !(await p.$(".view3d .xpanel")), JSON.stringify(await cadCall()));
+  await p.click('.ribbon button[title^="Turn the sketch selected"]'); await p.waitForTimeout(400);
+  check("Revolve opens the same panel: angle and axis (0.10.17)", (await cadCall()).id === "solid.revolve" && (await p.textContent(".view3d .xpanel header")).includes("Revolve") && (await p.$$(".view3d .xpanel .xseg button")).length === 2, JSON.stringify(await cadCall()));
+  await p.click('.view3d .xpanel .xno'); await p.waitForTimeout(300);
+  await p.evaluate(f => { window.__cad = f.cad.extruded; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
   {
-    const ids = await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1].id).slice(-2));
-    check("Cancel undoes the extrusion and every change the panel made", JSON.stringify(ids) === JSON.stringify(["edit.undo", "edit.undo"]) && !(await p.$(".view3d .xpanel")), JSON.stringify(ids));
+    const squeezed = await p.$eval('.ribbon', el => [...el.querySelectorAll(":scope > .grp[data-fit='3']")].length);
+    const names = await p.$$eval('.ribbon .grp[data-fit="3"] .rb.big span', els => els.map(e => getComputedStyle(e).fontSize));
+    check("where the Geometry ribbon is squeezed, each big button keeps a small name (0.10.17, the user)", squeezed > 0 && names.length > 0 && names.every(f => f !== "0px"), squeezed + " " + JSON.stringify(names));
   }
   check("the tree lists the solid with its faces, and step 1 is done", (await p.textContent(".tree .step:nth-of-type(1)")).includes("17 faces") && await p.$eval(".tree .step:nth-of-type(1)", el => el.classList.contains("done")));
 
@@ -1808,7 +1819,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("the Mesh step of a modelled solid offers Finer Near a Face (0.7.7)", (await p.$$('.ribbon button:has-text("Finer Near a Face")')).length === 1);
   await p.keyboard.press("Escape");
   await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
-  await p.click('.view3d .xpanel button:has-text("OK")'); await p.waitForTimeout(100);
+  await p.click('.view3d .xpanel .xok'); await p.waitForTimeout(100);
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
   check("Solve after the solids changed meshes them again first", (await meshCalls()) === 2);
   check("the File page's Roadmap icon follows the text colour like the others (0.7.3, the user)", await p.evaluate(() => document.querySelector("#i-roadmap path")?.getAttribute("stroke") === "currentColor" && [...document.querySelectorAll(".bs aside button use, .tabs use")].length >= 0));

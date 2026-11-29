@@ -185,12 +185,66 @@ pub struct Sketch {
     pub marks: Vec<SketchMark>,
     /// Closed regions the sketch makes (what Extrude and Revolve can use).
     pub profiles: usize,
+    /// Those regions as outlines in sketch mm (0.10.17): drawn while Extrude or Revolve is open,
+    /// so the regions to use can be clicked. Index i is the engine's profile i.
+    pub regions: Vec<RegionOutline>,
     /// Whether the sketch is fully defined, says what is still free, or that it failed.
     pub status: String,
     /// Sizes and positions still free (0: fully defined; 0.10.11).
     pub dof: usize,
     /// Constraints and dimensions that cannot all be met (over-defined; 0.10.11).
     pub conflicts: Vec<String>,
+}
+
+/// A closed region of a sketch as outlines (sketch mm): its outer loop and its holes.
+#[derive(Serialize)]
+pub struct RegionOutline {
+    pub outer: Vec<[f64; 2]>,
+    pub holes: Vec<Vec<[f64; 2]>>,
+    pub area: f64,
+}
+
+/// A loop of a region as points (sketch mm): lines by their ends, arcs and curves sampled.
+fn loop_points(lp: &Value) -> Vec<[f64; 2]> {
+    let v2 = |v: &Value| -> Option<[f64; 2]> { Some([v.get(0)?.as_f64()?, v.get(1)?.as_f64()?]) };
+    let lerp = |a: [f64; 2], b: [f64; 2], t: f64| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    let bez = |ctrl: &[[f64; 2]], t: f64| -> [f64; 2] {
+        let mut p = ctrl.to_vec();
+        while p.len() > 1 {
+            p = p.windows(2).map(|w| lerp(w[0], w[1], t)).collect();
+        }
+        p.first().copied().unwrap_or([0.0, 0.0])
+    };
+    let mut out = vec![];
+    for sg in lp.get("segs").and_then(Value::as_array).into_iter().flatten() {
+        let kind = sg.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "line" => out.extend(v2(sg.get("a").unwrap_or(&Value::Null))),
+            "arc" => {
+                let (Some(c), Some(r), Some(a0), Some(sw)) = (sg.get("center").and_then(v2), sg.get("radius").and_then(Value::as_f64), sg.get("start").and_then(Value::as_f64), sg.get("sweep").and_then(Value::as_f64)) else { continue };
+                let n = ((sw.abs() / 0.12).ceil() as usize).clamp(4, 96);
+                out.extend((0..n).map(|i| {
+                    let t = a0 + sw * i as f64 / n as f64;
+                    [c[0] + r * t.cos(), c[1] + r * t.sin()]
+                }));
+            }
+            _ => {
+                // Cubic, conic and Bézier pieces: their control points, sampled as a Bézier.
+                let ctrl: Vec<[f64; 2]> = match kind {
+                    "cubic" => ["p0", "p1", "p2", "p3"].iter().filter_map(|k| sg.get(*k).and_then(v2)).collect(),
+                    "conic" => ["a", "apex", "b"].iter().filter_map(|k| sg.get(*k).and_then(v2)).collect(),
+                    _ => {
+                        let n = sg.get("n").and_then(Value::as_u64).unwrap_or(0) as usize + 1;
+                        sg.get("p").and_then(Value::as_array).map(|a| a.iter().take(n).filter_map(v2).collect()).unwrap_or_default()
+                    }
+                };
+                if ctrl.len() >= 2 {
+                    out.extend((0..16).map(|i| bez(&ctrl, i as f64 / 16.0)));
+                }
+            }
+        }
+    }
+    out
 }
 
 /// A feature of the design's history, in order: what the tree and the timeline list.
@@ -658,6 +712,18 @@ impl Cad {
                     points: s.sketch.points.iter().enumerate().map(|(i, p)| SketchPoint { id: p.id.clone(), at: [p.pos.x, p.pos.y], fixed: s.report.point_determined.get(i).copied().unwrap_or(false) }).collect(),
                     marks: s.sketch.constraints.iter().filter_map(|c| mark(&s.sketch, &s.report, c)).collect(),
                     profiles: s.profiles.len(),
+                    regions: s
+                        .profiles
+                        .iter()
+                        .map(|p| {
+                            let rv = serde_json::to_value(&p.region).unwrap_or(Value::Null);
+                            RegionOutline {
+                                outer: loop_points(rv.get("outer").unwrap_or(&Value::Null)),
+                                holes: rv.get("holes").and_then(Value::as_array).map(|h| h.iter().map(loop_points).collect()).unwrap_or_default(),
+                                area: p.area,
+                            }
+                        })
+                        .collect(),
                     status: if s.report.dof == 0 { format!("{:?}", s.report.status) } else { format!("{:?}, {} free", s.report.status, s.report.dof) },
                     dof: s.report.dof,
                     conflicts: s.report.failing.clone(),
@@ -780,6 +846,48 @@ mod tests {
     /// top (an arc edge) and a round hole goes into a sketch and comes back as the same outline
     /// and hole, the arc as an arc; finished and asked for again, the same sketch is found (its
     /// dimensions kept); a 2D frame's lines become members.
+    #[test]
+    fn a_sketch_lists_its_regions_as_outlines() {
+        // A 40 x 30 rectangle with a circle of radius 5 inside: two regions, the plate with its
+        // hole and the disc (0.10.17: Extrude and Revolve let the regions be picked).
+        let mut c = Cad::new();
+        c.run("sketch.create", &serde_json::json!({"plane": "XY"})).unwrap();
+        c.run("sketch.rectangle.two_point", &serde_json::json!({"p0": [0, 0], "p1": [40, 30]})).unwrap();
+        c.run("sketch.circle.center", &serde_json::json!({"center": [20, 15], "radius": 5})).unwrap();
+        let sc = c.scene().unwrap();
+        let sk = sc.sketches.last().unwrap();
+        assert_eq!(sk.regions.len(), sk.profiles);
+        assert_eq!(sk.regions.len(), 2, "the plate and the disc");
+        let plate = sk.regions.iter().find(|r| r.holes.len() == 1).expect("the plate has the hole");
+        assert!((plate.area - (1200.0 - std::f64::consts::PI * 25.0)).abs() < 1.0, "{}", plate.area);
+        assert!(plate.outer.len() >= 4 && plate.holes[0].len() >= 8);
+        assert!(sk.regions.iter().any(|r| r.holes.is_empty() && (r.area - std::f64::consts::PI * 25.0).abs() < 1.0));
+    }
+
+    #[test]
+    fn extrude_takes_only_the_regions_picked() {
+        let setup = || {
+            let mut c = Cad::new();
+            c.run("sketch.create", &serde_json::json!({"plane": "XY"})).unwrap();
+            c.run("sketch.rectangle.two_point", &serde_json::json!({"p0": [0, 0], "p1": [40, 30]})).unwrap();
+            c.run("sketch.circle.center", &serde_json::json!({"center": [20, 15], "radius": 5})).unwrap();
+            c.run("sketch.finish", &serde_json::json!({})).unwrap();
+            let sk = c.scene().unwrap().sketches.last().unwrap().id;
+            let sc = c.scene().unwrap();
+            let regions = &sc.sketches.last().unwrap().regions;
+            let plate = regions.iter().position(|r| r.holes.len() == 1).unwrap();
+            let disc = regions.iter().position(|r| r.holes.is_empty()).unwrap();
+            (c, sk, plate, disc)
+        };
+        let faces = |c: &Cad| c.scene().unwrap().bodies.iter().map(|b| *b.face.iter().max().unwrap_or(&0) + 1).sum::<u32>();
+        let (mut c, sk, plate, _) = setup();
+        c.run("solid.extrude", &serde_json::json!({"distance": 10, "sketch": sk, "profiles": [plate], "exact_regions": true})).unwrap();
+        assert_eq!(faces(&c), 7, "the plate with its hole: six sides and the bore");
+        let (mut c, sk, _, disc) = setup();
+        c.run("solid.extrude", &serde_json::json!({"distance": 10, "sketch": sk, "profiles": [disc], "exact_regions": true})).unwrap();
+        assert_eq!(faces(&c), 3, "the disc alone: a cylinder");
+    }
+
     #[test]
     fn a_step_file_exported_names_datum_mesh() {
         let mut c = Cad::new();

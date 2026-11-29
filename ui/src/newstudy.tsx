@@ -3,7 +3,7 @@ import { For, Show, createSignal } from "solid-js";
 import { Analysis, StepKind } from "./api";
 import { act, loadOut, setTool, opts, setBackstage, setTab } from "./store";
 import { keepChanges } from "./dialogs";
-import { analysesFor, setAnalysis } from "./steps";
+import { analysesFor, setAnalysis, METHOD, METHOD_TIP } from "./steps";
 import { fit } from "./canvas";
 
 type Kind = { id: string; name: string; what: string; art: string; group: string; analysis?: Analysis; sub?: [string, string, string, Analysis][] };
@@ -48,7 +48,7 @@ export const NewStudy = () => {
       <Show when={k().sub}><h3><span class="qn">1b</span>Which kind of {k().name.toLowerCase()}?</h3>
         <div class="subs"><For each={k().sub!}>{(s, i) => <button class="kcard sub" classList={{ on: sub() === i() }} data-sub={s[0]} onClick={() => setSub(i())}><span><b>{s[1]}</b><small>{s[2]}</small></span></button>}</For></div></Show>
       <Show when={analysesFor(analysis()).length}><h3><span class="qn">2</span>What do you want to know?</h3>
-        <div class="subs"><For each={analysesFor(analysis())}>{([w, l, t]) => <button class="kcard sub" classList={{ on: want() === w }} data-want={w} onClick={() => setWant(w)}><span><b>{l}</b><small>{t}</small></span></button>}</For></div>
+        <div class="subs"><For each={analysesFor(analysis())}>{([w, l, t]) => <button class="kcard sub" classList={{ on: want() === w }} data-want={w} onClick={() => setWant(w)}><span><b>{l}</b><small>{t}</small><em class="meth" title={METHOD_TIP[METHOD[w] ?? "implicit"]}>{METHOD[w] ?? "implicit"}</em></span></button>}</For></div>
         <p class="muted small">Natural frequencies{k().id === "frame" || k().id === "truss" ? " and buckling" : ""} can be found from any of these, on the Solve tab.</p></Show>
       <h3><span class="qn">3</span>Units</h3>
       <div class="subs"><For each={[["SI", "SI: mm, kN, MPa, °C"], ["US", "US: in, kip, ksi, °F"]] as const}>{([u, l]) => <button class="kcard sub" classList={{ on: units() === u }} onClick={() => setUnits(u)}><span><b>{l}</b></span></button>}</For></div>

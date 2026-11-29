@@ -22,7 +22,7 @@ import { parseNum } from "./api";
 import { toU, fromU, unit } from "./units";
 import { setPlanePick } from "./cad";
 import { cad3Tool, pick3, TOOLS3, holeD3, setHoleD3, holeDepth, setHoleDepth, fillet3R, setFillet3R, chamfer3D, setChamfer3D, shellT, setShellT, pressD, setPressD, bodyNames, draftA, setDraftA } from "./cad";
-import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, revolve, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
+import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
 
 const GH = "https://github.com/Edgar-Mendonca/Datum-Mesh";
 
@@ -219,7 +219,7 @@ const CadGroups = () => {
           ...(cad()?.planes ?? []).map(({ name: n }) => ({ label: `On ${n}`, run: () => { pick3(null); newSketch({ named: n }); } })),
           { label: "On a face of a solid…", run: () => pick3("sketchface") }, { label: "On an offset plane…", run: offsetPlaneDialog }])} /></G>
       <G l="Create"><B big i="solid" l="Extrude" run={() => { pick3(null); import("./extrude").then(k => k.openExtrude()); }} title="Extrude the sketch selected in the tree (or the last one) into a solid; the panel sets distance and direction" />
-        <B big i="axi" l="Revolve" run={() => { pick3(null); revolve(); }} title="Turn the sketch selected in the tree (or the last one) about one of its axes into a solid" />
+        <B big i="axi" l="Revolve" run={() => { pick3(null); import("./extrude").then(k => k.openRevolve()); }} title="Turn the sketch selected in the tree (or the last one) about one of its axes into a solid" />
         <B big i={TOOLS3.hole3.icon} l="Hole" on={cad3Tool() === "hole3"} run={() => pick3("hole3")} title={TOOLS3.hole3.hint} />
         <S><B i="curve" l="Sweep" run={() => { pick3(null); import("./solidtools").then(k => k.sweepDialog()); }} title="Carry a closed profile along a path drawn in another sketch (pipes, rails, springs)" />
           <B i="poly" l="Loft" run={() => { pick3(null); import("./solidtools").then(k => k.loftDialog()); }} title="A solid through closed sections drawn on different planes (a square base to a round top)" /></S></G>
@@ -341,7 +341,7 @@ const fitRibbon = (el: HTMLElement) => {
     if (more) { if (!hidden) more.dataset.hide = ""; const n = more.querySelector(".pv"); if (n) n.textContent = String(hidden); }
     if (!over()) return;
     el.dataset.fit = "1";
-    for (const lvl of ["2", "3"]) for (let i = gs.length - 1; i >= 0 && over(); i--) gs[i].dataset.fit = lvl;
+    for (const lvl of ["2", "3", "4"]) for (let i = gs.length - 1; i >= 0 && over(); i--) gs[i].dataset.fit = lvl;
   };
   new ResizeObserver(fit).observe(el);
   new MutationObserver(() => requestAnimationFrame(fit)).observe(el, { childList: true, subtree: false });

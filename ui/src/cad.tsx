@@ -14,7 +14,9 @@ export type DimShape = { k: "linear"; p0: [number, number]; p1: [number, number]
   | { k: "angular"; v: [number, number]; d0: [number, number]; sweep: number } | { k: "arc"; c: [number, number]; r: number; start: number; sweep: number };
 /** A dimension or constraint: what it ties (ents), whether it is a reference size, its parameter. */
 export type CadMark = { id: string; name: string; value: number | null; at: [number, number]; ents?: string[]; driven?: boolean; param?: string | null; failing?: boolean; redundant?: boolean; frame?: DimShape | null; text?: [number, number] | null };
-export type CadSketch = { id: number; name: string; origin: number[]; x: number[]; y: number[]; curves: CadCurve[]; points: CadPoint[]; marks: CadMark[]; profiles: number; status: string; dof?: number; conflicts?: string[] };
+export type CadSketch = { id: number; name: string; origin: number[]; x: number[]; y: number[]; curves: CadCurve[]; points: CadPoint[]; marks: CadMark[]; profiles: number; status: string; dof?: number; conflicts?: string[];
+  /** The closed regions as outlines, sketch mm (0.10.17): index i is the engine's profile i. */
+  regions?: { outer: [number, number][]; holes: [number, number][][]; area: number }[] };
 export type CadScene = { bodies: CadBody[]; sketches: CadSketch[]; features: { id: number; name: string; kind: string; suppressed: boolean }[]; marker: number | null; active: number | null; undo: boolean; redo: boolean; planes?: { name: string; plane: { origin: number[]; x_dir: number[]; y_dir: number[] } | null }[] };
 
 export const [cad, setCad] = createSignal<CadScene | null>(null);

@@ -9,7 +9,7 @@ import { SketchCanvas } from "./sketchsheet";
 import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld } from "./cad";
 import { Timeline, bodyMenu } from "./history";
 import { showMesh, geoMesh, meshSolids } from "./study";
-import { ExtrudePanel } from "./extrude";
+import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion } from "./extrude";
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -46,6 +46,10 @@ export const View3D = () => {
   let controls: OrbitControls | null = null;
   const world = new THREE.Group();
   scene.add(world);
+  /** Extrude's arrow as last drawn (0.10.17): its tip and direction (view metres) and the size it shows. */
+  let handle: { tip: THREE.Vector3; dir: THREE.Vector3; size: number; sym: boolean } | null = null;
+  /** The size while the arrow is dragged (mm), before the engine has made it. */
+  const [dragSize, setDragSize] = createSignal<number | null>(null);
   // A mode or buckled shape (0.2.6), redrawn alone as it swings.
   const modeGroup = new THREE.Group();
   scene.add(modeGroup);
@@ -276,7 +280,8 @@ export const View3D = () => {
    * with Z up; the view keeps the engine's metres with y up: (X, Y, Z) mm → (X, Z, −Y) m. */
   const addCad = (bodies = true) => {
     const c = cad(); if (!c) return;
-    const sky = new THREE.Color(css("--solid")), ink = new THREE.Color(css("--text")), faint = new THREE.Color(css("--blue2"));
+    const sky = new THREE.Color(css("--solid")), ink = new THREE.Color(css("--text")), faint = new THREE.Color(css("--blue2")), accentC = new THREE.Color(css("--blue"));
+    const xp = extrudePanel();
     const put = (a: Float32Array, i: number, x: number, y: number, z: number) => { a[i] = x * 1e-3; a[i + 1] = z * 1e-3; a[i + 2] = -y * 1e-3; };
     const lines = (pts: number[], col: THREE.Color) => { const a = new Float32Array(pts.length); for (let i = 0; i < pts.length; i += 3) put(a, i, pts[i], pts[i + 1], pts[i + 2]); const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(a, 3)); world.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: col }))); };
     for (const b of bodies ? c.bodies.filter(b => isShown(`body:${b.name}`)) : []) {
@@ -287,12 +292,18 @@ export const View3D = () => {
       g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
       if (nrm.length === pos.length) g.setAttribute("normal", new THREE.BufferAttribute(nrm, 3)); else g.computeVertexNormals();
       g.setIndex(b.tris);
-      const o = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: sky, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+      // 0.10.17 (the user): while Extrude or Revolve is open, what it makes or changes is shown
+      // see-through, in the accent colour; it becomes solid on OK.
+      const ghost = !!xp && !xp.before.includes(bodyKey(b));
+      const o = new THREE.Mesh(g, ghost
+        ? new THREE.MeshLambertMaterial({ color: accentC, transparent: true, opacity: 0.3, depthWrite: false, side: THREE.DoubleSide })
+        : new THREE.MeshLambertMaterial({ color: sky, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       o.userData.cadBody = b.name; world.add(o);
       o.userData.cadFace = b.face;
+      if (ghost) o.userData.ghost = true;
       const seg: number[] = [];
       for (const e of b.edges) for (let i = 0; i + 5 < e.length; i += 3) seg.push(e[i], e[i + 1], e[i + 2], e[i + 3], e[i + 4], e[i + 5]);
-      lines(seg, ink);
+      lines(seg, ghost ? accentC : ink);
       world.children[world.children.length - 1].userData.cadEdges = b.name;
     }
     // Finished sketches; construction lines (a frame's grid, 0.7.6) dashed.
@@ -322,6 +333,49 @@ export const View3D = () => {
         lv.push(lo[0], lo[1], z, hi[0], lo[1], z, hi[0], lo[1], z, hi[0], hi[1], z, hi[0], hi[1], z, lo[0], hi[1], z, lo[0], hi[1], z, lo[0], lo[1], z);
       }
       if (lv.length) lines(lv, new THREE.Color(css("--line3")));
+    }
+    // 0.10.17: the sketch's regions on its plane while Extrude or Revolve is open (click one to
+    // leave it out or take it back), and Extrude's arrow to drag.
+    handle = null;
+    const sk = xp ? c.sketches.find(q => q.id === xp.sketch) : null;
+    if (xp && sk) {
+      const n = [sk.x[1] * sk.y[2] - sk.x[2] * sk.y[1], sk.x[2] * sk.y[0] - sk.x[0] * sk.y[2], sk.x[0] * sk.y[1] - sk.x[1] * sk.y[0]];
+      const nl = Math.hypot(n[0], n[1], n[2]) || 1; for (let k = 0; k < 3; k++) n[k] /= nl;
+      const at = (q: [number, number], lift = 0) => [0, 1, 2].map(k => sk.origin[k] + q[0] * sk.x[k] + q[1] * sk.y[k] + lift * n[k]);
+      const regs = sk.regions ?? [], used = (i: number) => !xp.regions || xp.regions.includes(i);
+      const muted = new THREE.Color(css("--muted"));
+      let area = 0;
+      regs.forEach((rg, i) => {
+        if (rg.outer.length < 3) return;
+        const on = used(i); if (on) area += rg.area;
+        const tri = THREE.ShapeUtils.triangulateShape(rg.outer.map(q => new THREE.Vector2(q[0], q[1])), rg.holes.map(h => h.map(q => new THREE.Vector2(q[0], q[1]))));
+        const all = [rg.outer, ...rg.holes].flat(), pos = new Float32Array(all.length * 3);
+        all.forEach((q, j) => { const w = at(q); put(pos, j * 3, w[0], w[1], w[2]); });
+        const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setIndex(tri.flat());
+        const o = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: on ? accentC : muted, transparent: true, opacity: on ? 0.32 : 0.12, side: THREE.DoubleSide, depthWrite: false }));
+        o.userData.region = i; world.add(o);
+        const ring: number[] = [];
+        for (const lp of [rg.outer, ...rg.holes]) lp.forEach((q, j) => ring.push(...at(q), ...at(lp[(j + 1) % lp.length])));
+        lines(ring, on ? accentC : muted);
+      });
+      const size = dragSize() ?? parseFloat(xp.size);
+      const first = regs.findIndex((_, i) => used(i));
+      if (xp.kind === "extrude" && first >= 0 && size > 0 && isFinite(size)) {
+        const o2 = regs[first].outer, cx = o2.reduce((a, q) => a + q[0], 0) / o2.length, cy = o2.reduce((a, q) => a + q[1], 0) / o2.length;
+        const sign = xp.dir === "negative" ? -1 : 1, len = xp.dir === "symmetric" ? size / 2 : size;
+        const base = at([cx, cy]), tip = at([cx, cy], sign * len), dir = n.map(v => v * sign);
+        const toW = (q: number[]) => new THREE.Vector3(q[0] * 1e-3, q[2] * 1e-3, -q[1] * 1e-3);
+        const W0 = toW(base), W1 = toW(tip), D = toW(dir).normalize();
+        const s0 = Math.max(Math.sqrt(area || regs[first].area) * 1e-3, 1e-3), head = s0 * 0.18;
+        const shaft = new THREE.Mesh(new THREE.CylinderGeometry(head * 0.12, head * 0.12, Math.max(W0.distanceTo(W1) - head, 1e-6), 8), new THREE.MeshBasicMaterial({ color: accentC }));
+        shaft.position.copy(W0.clone().lerp(W1, 0.5).addScaledVector(D, -head / 2)); shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), D);
+        const cone = new THREE.Mesh(new THREE.ConeGeometry(head * 0.42, head, 18), new THREE.MeshBasicMaterial({ color: accentC }));
+        cone.position.copy(W1.clone().addScaledVector(D, -head / 2)); cone.quaternion.copy(shaft.quaternion);
+        const grip = new THREE.Mesh(new THREE.SphereGeometry(head * 0.6, 16, 12), new THREE.MeshBasicMaterial({ color: accentC, transparent: true, opacity: 0.25, depthWrite: false }));
+        grip.position.copy(W1);
+        for (const o of [shaft, cone, grip]) { o.userData.handle = true; o.renderOrder = 5; world.add(o); }
+        handle = { tip: W1, dir: D, size, sym: xp.dir === "symmetric" };
+      }
     }
   };
   /** Results are shown on a dark ground (0.10.2, the mock-ups): the colours of a contour read best
@@ -874,6 +928,14 @@ export const View3D = () => {
     const moved = Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4; down = null;
     if (moved) return;
     const rc = host.getBoundingClientRect(); let t = tool();
+    // 0.10.17: with Extrude or Revolve open, a click on one of the sketch's regions leaves it out or takes it back.
+    if (extrudePanel()) {
+      const [w, h] = size(), ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - rc.left) / w * 2 - 1, 1 - (e.clientY - rc.top) / h * 2), cam());
+      const hit = ray.intersectObjects(world.children.filter(o => o.userData.region !== undefined), false)[0];
+      if (hit) toggleRegion(hit.object.userData.region);
+      return;
+    }
     // Picking the plane to sketch on (0.6.2).
     if (picking()) {
       const o = pickOrigin(e.clientX - rc.left, e.clientY - rc.top);
@@ -1069,6 +1131,25 @@ export const View3D = () => {
   onMount(() => {
     host.appendChild(renderer.domElement);
     controls = new OrbitControls(camera, renderer.domElement);
+    // 0.10.17 (the user): Extrude's arrow is dragged to set the distance; the view does not turn meanwhile.
+    host.addEventListener("pointerdown", e => {
+      const h0 = handle; if (!h0 || e.button !== 0 || !extrudePanel()) return;
+      const rc = host.getBoundingClientRect(), [w, h] = size(), ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((e.clientX - rc.left) / w * 2 - 1, 1 - (e.clientY - rc.top) / h * 2), cam());
+      if (!ray.intersectObjects(world.children.filter(o => o.userData.handle), false).length) return;
+      e.stopPropagation(); e.preventDefault();
+      if (controls) controls.enabled = false;
+      const px = (v: THREE.Vector3) => { const q = v.clone().project(cam()); return [(q.x + 1) / 2 * w, (1 - q.y) / 2 * h]; };
+      const a = px(h0.tip), b = px(h0.tip.clone().addScaledVector(h0.dir, 0.001)), sv = [b[0] - a[0], b[1] - a[1]], s2 = sv[0] ** 2 + sv[1] ** 2 || 1;
+      const x0 = e.clientX, y0 = e.clientY;
+      const nice = (v: number) => { const st = v >= 100 ? 1 : v >= 10 ? 0.5 : 0.1; return Math.max(st, Math.round(v / st) * st); };
+      const move = (m: PointerEvent) => {
+        const mm = ((m.clientX - x0) * sv[0] + (m.clientY - y0) * sv[1]) / s2, v = +nice(h0.size + (h0.sym ? 2 : 1) * mm).toFixed(3);
+        setDragSize(v); changePanel({ size: String(v) }, 140);
+      };
+      const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); if (controls) controls.enabled = true; setDragSize(null); };
+      window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+    }, { capture: true });
     controls.enableDamping = false;
     controls.addEventListener("change", draw);
     const ro = new ResizeObserver(() => {
