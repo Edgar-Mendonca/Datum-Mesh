@@ -23,7 +23,7 @@ import { parseNum } from "./api";
 import { toU, fromU, unit } from "./units";
 import { setPlanePick } from "./cad";
 import { cad3Tool, pick3, TOOLS3, holeD3, setHoleD3, holeDepth, setHoleDepth, fillet3R, setFillet3R, chamfer3D, setChamfer3D, shellT, setShellT, pressD, setPressD, bodyNames, draftA, setDraftA } from "./cad";
-import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, tanR, setTanR, showOpen, setShowOpen, consMode, setConsMode, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
+import { cad, cadRun, cadQuery, activeSketch, cadTool, pickTool, ways, setWays, TOOLS, FAMILIES, sides, setSides, slotW, setSlotW, roundR, setRoundR, EDITS, CONSTRAINTS, pickEdit, pickDim, dimWay, DIM_WAYS, tanR, setTanR, showOpen, setShowOpen, toggleConstruction, deleteSelected, rectPattern, sel as cadSel, filletR, setFilletR, chamferD, setChamferD, offsetD, setOffsetD, patN, setPatN, patA, setPatA, rowN, setRowN, rowS, setRowS, colN, setColN, colS, setColS, newSketch, finishSketch, cancelSketch, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis } from "./cad";
 
 const GH = "https://github.com/Edgar-Mendonca/Datum-Mesh";
 
@@ -38,7 +38,26 @@ export const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?
     {p.run && p.dd && <button class="rb split" onClick={e => p.dd!(e)}>▾</button>}
   </div>
 );
-export const G = (p: { l: string; h?: string; children: JSX.Element }) => <div class="grp"><div class="items">{p.children}</div><div class="cap">{p.l}{p.h && <Help k={p.h} />}</div></div>;
+/** A ribbon group. When the ribbon cannot fit, a group folds into one named button that opens
+ *  its tools, with their names (0.10.20, the user); Exit and Sizes never fold. */
+export const G = (p: { l: string; h?: string; pin?: boolean; children: JSX.Element }) => (
+  <div class="grp" data-pin={p.l === "Sizes" || p.l === "Exit" ? "hard" : p.pin ? "soft" : undefined}>
+    <div class="items" onClick={e => { if ((e.target as HTMLElement).closest(".rb:not(.split):not(.bot)")) setTimeout(closeFolds); }}>{p.children}</div>
+    <button class="gcol" onClick={e => openFold(e.currentTarget.parentElement!)}><span class="gico" /><span>{p.l}</span><b class="car">▾</b></button>
+    <div class="cap">{p.l}{p.h && <Help k={p.h} />}</div></div>
+);
+/** Closes any folded group that is open. */
+const closeFolds = () => document.querySelectorAll<HTMLElement>(".ribbon .grp.gopen").forEach(g => { g.classList.remove("gopen"); const it = g.querySelector<HTMLElement>(":scope > .items"); if (it) it.style.cssText = ""; });
+/** Opens a folded group's tools under it (fixed, so the ribbon's edge does not clip them). */
+const openFold = (g: HTMLElement) => {
+  const was = g.classList.contains("gopen"); closeFolds(); if (was) return;
+  g.classList.add("gopen");
+  const it = g.querySelector<HTMLElement>(":scope > .items")!, r = g.getBoundingClientRect(), rb = g.closest(".ribbon")!.getBoundingClientRect();
+  it.style.top = `${rb.bottom}px`; it.style.left = `${r.left}px`;
+  requestAnimationFrame(() => { const w = it.getBoundingClientRect().width; if (r.left + w > window.innerWidth - 8) it.style.left = `${Math.max(8, window.innerWidth - 8 - w)}px`; });
+};
+document.addEventListener("pointerdown", e => { const t = e.target as HTMLElement; if (!t.closest?.(".grp.gopen") && !t.closest?.(".menu")) closeFolds(); }, true);
+document.addEventListener("keydown", e => { if (e.key === "Escape") closeFolds(); });
 export const S = (p: { children: JSX.Element }) => <div class="stack">{p.children}</div>;
 /** A length typed on the ribbon (shown units), kept in metres. */
 const Num = (p: { l: string; title: string; v: () => number; set: (v: number) => void }) => (
@@ -242,20 +261,20 @@ const CadGroups = () => {
         <B i="fx" l="Parameters" run={parametersDialog} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
       <G l="Edit"><S><B i="undo" l="Undo" off={!cad()?.undo} run={() => cadRun("edit.undo")} /><B i="redo" l="Redo" off={!cad()?.redo} run={() => cadRun("edit.redo")} /><B i="select" l="Select" on={!cad3Tool()} run={() => pick3(null)} /></S></G>
     </>}>
-      <G l="Create"><For each={FAMILIES}>{fam}</For>
+      <G l="Create" pin><For each={FAMILIES}>{fam}</For>
         <S><B i="w-arc3" l="Tangent Arc" on={cadTool() === "tanarc"} run={() => pickEdit("tanarc")} title={EDITS.tanarc.hint.join(", then ")} />
           <B i="w-circle2" l="Tangent Circle" on={cadTool() === "tancircle"} run={() => pickEdit("tancircle")} title={`${EDITS.tancircle.hint.join(", then ")}; its radius under Sizes`} />
           <B i="w-line" l="Project Solids" off={!(cad()?.bodies.length)} run={() => cadRun("sketch.project", { refs: (cad()?.bodies ?? []).map(b => ({ body: b.name })) })} title="Bring the solids' outlines, as seen square to the sketch, into it: lines to draw on and dimension to" /></S>
-        <S><B i="dist" l="Construction" on={consMode()} run={() => setConsMode(!consMode())} title="Draw the next shapes as construction (dashed): guides that dimensions and constraints can use, not part of the solid" /></S></G>
+        {/* 0.10.20: drawing as construction is the sketch panel's Draw as switch (one place for it). */}</G>
       <G l="Modify"><For each={["trim", "extend", "offset", "fillet", "chamfer"]}>{k => <B big keep={k === "trim"} i={EDITS[k].icon} l={EDITS[k].label} on={cadTool() === k} run={() => pickEdit(k)} title={EDITS[k].hint.join(", then ")} />}</For></G>
       <G l="Pattern"><B big i="symmetry" l="Mirror" on={cadTool() === "mirror"} run={() => pickEdit("mirror")} title="Mirror the selected curves in a line" />
         <B big i="cpattern" l="Circular" on={cadTool() === "cpattern"} run={() => pickEdit("cpattern")} title="Copy the selected curves around a centre" />
         <B big i="pattern" l="Rectangular" run={() => { pickEdit(null); rectPatternDialog(); }} title="Copy the selected curves in rows (and columns): counts and spacings in a small dialog" /></G>
-      <G l="Constrain"><B big keep i={DIM_WAYS.find(w => w.k === dimWay())?.icon ?? "dim"} l="Dimension" on={cadTool() === "dimension"} run={() => pickDim()} title={`${DIM_WAYS.find(w => w.k === dimWay())?.label}: ${DIM_WAYS.find(w => w.k === dimWay())?.hint}. Click what to size, move to where the value goes, click, type the size (D; ▾ for the other kinds)`}
+      <G l="Constrain" pin><B big keep i={DIM_WAYS.find(w => w.k === dimWay())?.icon ?? "dim"} l="Dimension" on={cadTool() === "dimension"} run={() => pickDim()} title={`${DIM_WAYS.find(w => w.k === dimWay())?.label}: ${DIM_WAYS.find(w => w.k === dimWay())?.hint}. Click what to size, move to where the value goes, click, type the size (D; ▾ for the other kinds)`}
           dd={e => openMenu(e, DIM_WAYS.map(w => ({ label: w.k === "measure" ? `${w.label} (does not fix the size)` : w.label, icon: w.icon, on: w.k === dimWay(), run: () => pickDim(w.k) })))} />
         <B big keep i="pin" l={EDITS[conWay()].label} on={CONSTRAINTS.includes(cadTool() ?? "")} run={() => pickEdit(conWay())} title={`${EDITS[conWay()].label}: ${EDITS[conWay()].hint.join(", then ")} (▾ for the others)`}
           dd={e => openMenu(e, CONSTRAINTS.map(k => ({ label: EDITS[k].label, on: k === conWay(), run: () => { setConWay(k); pickEdit(k); } })))} />
-        <S><B i="tag" l="Construction" run={toggleConstruction} title="Turn the selected curves into construction, or back" /><B i="del" l="Delete" run={deleteSelected} title="Delete the selected curves (Delete key)" /></S></G>
+        <S><B i="tag" l="Make Construction" run={toggleConstruction} title="Turn the selected curves into construction, or back" /><B i="del" l="Delete" run={deleteSelected} title="Delete the selected curves (Delete key)" /></S></G>
       <Show when={sizeFields().length}><G l="Sizes"><S><For each={sizeFields()}>{f => <MmNum l={f[0]} u={f[1]} int={f[2]} title={f[0]} v={f[3]} set={f[4]} />}</For></S></G></Show>
       <G l="Inspect"><S><B i="w-spline" l="Open Ends" on={showOpen()} run={() => setShowOpen(!showOpen())} title="Show the points where only one curve ends: a shape that is not closed cannot be extruded" /><B i="info" l="Sketch Report" run={sketchReport} title="What is still free in the sketch, its dimensions and constraints, loose ends" /><B i="fx" l="Parameters" run={parametersDialog} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
       <G l="Exit"><B big keep i="check" l="Finish Sketch" run={() => finishSketch()} title="Keep the sketch and leave it (then Extrude or Revolve)" /><B big i="clear" l="Cancel" run={() => cancelSketch()} title="Leave the sketch without keeping it" />
@@ -336,7 +355,7 @@ const fitRibbon = (el: HTMLElement) => {
     // planned ▾; the working tools then shrink as before.
     const gs = [...el.querySelectorAll<HTMLElement>(":scope > .grp:not(.planned)")];
     const ps = [...el.querySelectorAll<HTMLElement>(":scope > .grp.planned:not(.pmore)")], more = el.querySelector<HTMLElement>(":scope > .grp.pmore");
-    el.dataset.fit = "0"; gs.forEach(g => delete g.dataset.fit); ps.forEach(g => delete g.dataset.hide);
+    el.dataset.fit = "0"; closeFolds(); gs.forEach(g => { delete g.dataset.fit; delete g.dataset.col; }); ps.forEach(g => delete g.dataset.hide);
     if (more) more.dataset.hide = "";
     const over = () => el.scrollWidth > el.clientWidth + 1;
     if (!over()) return;
@@ -345,8 +364,19 @@ const fitRibbon = (el: HTMLElement) => {
     for (let i = ps.length - 1; i >= 0 && over(); i--) { ps[i].dataset.hide = ""; hidden += ps[i].querySelectorAll("button[data-planned]").length; }
     if (more) { if (!hidden) more.dataset.hide = ""; const n = more.querySelector(".pv"); if (n) n.textContent = String(hidden); }
     if (!over()) return;
+    // 0.10.20 (the user: names could not be seen): tighter, then smaller names, then whole groups
+    // fold, from the right, into one named button each. A name is never hidden.
     el.dataset.fit = "1";
-    for (const lvl of ["2", "3", "4"]) for (let i = gs.length - 1; i >= 0 && over(); i--) gs[i].dataset.fit = lvl;
+    for (let i = gs.length - 1; i >= 0 && over(); i--) gs[i].dataset.fit = "2";
+    // Groups the work leans on (pin: the sketch's Create and Constrain) fold only after the others;
+    // Exit and Sizes never fold.
+    const fold = (g: HTMLElement) => {
+      g.dataset.col = "";
+      const ico = g.querySelector(":scope > .gcol .gico"), first = g.querySelector(":scope > .items svg");
+      if (ico && first && !ico.firstChild) ico.appendChild(first.cloneNode(true));
+    };
+    for (let i = gs.length - 1; i >= 0 && over(); i--) if (!gs[i].hasAttribute("data-pin")) fold(gs[i]);
+    for (let i = gs.length - 1; i >= 0 && over(); i--) if (gs[i].dataset.pin === "soft") fold(gs[i]);
   };
   new ResizeObserver(fit).observe(el);
   new MutationObserver(() => requestAnimationFrame(fit)).observe(el, { childList: true, subtree: false });
@@ -402,7 +432,7 @@ export const Ribbon = () => {
           <S><B i="pstrain" l="Plane strain" on={m()?.analysis === "strain"} run={() => C.analysis("strain")} /><B i="heat" l="Heat conduction" on={m()?.analysis === "heat"} run={() => C.analysis("heat")} /></S>
           <S><B i="axi" l="Axisymmetric" on={m()?.analysis === "axi"} run={() => C.analysis("axi")} title="Axisymmetric: draw the half-section right of the y axis; it is turned a full circle about it (vessels, shafts, discs)" /><B i="space" l="3D Frame" on={sp()} run={() => C.analysis("space")} title="3D frames and trusses: members bend both ways and twist; drawn on planes, seen in 3D" /></S>
           <S><B i="solid" l="3D Solid" on={m()?.analysis === "solid"} run={() => C.analysis("solid")} title="3D solids: the part's section extruded along z or revolved about y, solved in 3D for stress and vibration" /><B i="heat3" l="3D Heat" on={m()?.analysis === "solidheat"} run={() => C.analysis("solidheat")} title="Heat conduction in a 3D solid, extruded or revolved: temperatures and heat flow in 3D" /></S></G>
-        <G l="Units" h="units"><S><B i="units" l="SI: mm, kN, MPa" on={m()?.units === "SI"} run={() => C.units("SI")} /><B i="units" l="US: in, kip, ksi" on={m()?.units === "US"} run={() => C.units("US")} /></S></G>
+        <G l="Units" h="units"><S><B i="units" l={frame() ? "SI: m, kN" : "SI: mm, N, MPa"} on={m()?.units === "SI"} run={() => C.units("SI")} /><B i="units" l={frame() ? "US: ft, kip" : "US: in, lbf, ksi"} on={m()?.units === "US"} run={() => C.units("US")} /></S></G>
         <G l="Select" h="select"><T big i="select" l="Select" t="select" /><S><B i="all" l="Select All" run={C.selectAll} /><B i="del" l="Delete" run={C.del} off={!sel().length} /></S></G>
         <G l="Examples" h="examples"><B big i="open" l="Examples" dd={exampleMenu} /></G>
         <G l="Solve" h="solve"><B big i="solve" l="Solve" run={C.solve} off={solving()} title="Solve the model (F5)" /></G>

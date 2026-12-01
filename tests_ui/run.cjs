@@ -51,6 +51,15 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const p = await b.newPage({ viewport: { width: 1440, height: 900 } }); __page = p;
   // 0.10.2: a solve opens the tree's Results tab; a click on a row of the model goes to its Model tab first, as a person would.
   { const click = p.click.bind(p); p.click = async (sel, o) => { if (typeof sel === "string" && /^\.tree /.test(sel) && !/ttabs|tres|tfilter|rinsp|rtree/.test(sel)) { const t = await p.$('.tree .ttabs button:has-text("Model"):not(.on)'); if (t) { await click('.tree .ttabs button:has-text("Model")'); await p.waitForTimeout(60); } } return click(sel, o); }; }
+  // 0.10.20: a ribbon button in a group folded to fit is reached as a person reaches it: the
+  // group's named button first, then the tool in it.
+  { const click = p.click.bind(p); p.click = async (sel, o) => {
+    if (typeof sel === "string" && sel.startsWith(".ribbon")) {
+      const el = await p.$(sel).catch(() => null);
+      if (el && !(await el.isVisible())) { const g = await el.evaluateHandle(e => e.closest(".grp[data-col]")); const gc = g && await g.asElement()?.$(":scope > .gcol"); if (gc) { await gc.click(); await p.waitForTimeout(80); } }
+    }
+    return click(sel, o);
+  }; }
   const errors = [];
   p.on("pageerror", e => errors.push(e.message));
   await p.addInitScript(f => {
@@ -128,6 +137,48 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.waitForTimeout(150);
   };
 
+  // AUDIT=dir (0.10.20, the user: "check the ease of understanding"): every ribbon tab of a 3D
+  // solid, a 2D part, a frame and a sketch at three screen sizes, saved as pictures, with every
+  // button whose name cannot be read listed.
+  if (process.env.AUDIT) {
+    const out = process.env.AUDIT; fs.mkdirSync(out, { recursive: true });
+    const report = [];
+    const unreadable = () => p.$$eval(".ribbon button.rb:not(.top):not(.split), .ribbon .gcol", els => els.filter(b => b.offsetParent).map(b => {
+      const sp = b.querySelector("span:not(.gico)"), t = (b.title || b.getAttribute("aria-label") || "").split(":")[0].slice(0, 40);
+      if (!sp) return b.closest(".planned, .pmore") ? null : `${t} (icon only)`;
+      const cs = getComputedStyle(sp), r = sp.getBoundingClientRect();
+      if (cs.display === "none" || cs.visibility === "hidden" || parseFloat(cs.fontSize) < 9 || r.width < 4) return `${sp.textContent || t} (name hidden)`;
+      if (sp.scrollWidth > sp.clientWidth + 2 && cs.webkitLineClamp === "none") return `${sp.textContent} (cut off)`;
+      return null;
+    }).filter(Boolean));
+    const tabs = async () => (await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent.trim()))).filter(t => t);
+    for (const [w, h] of [[1536, 780], [1366, 768], [1280, 720]]) {
+      await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(300);
+      for (const [model, cadScene] of [["blank-solid", "extruded"], ["portal", null], ["bracket", null]]) {
+        if (!fix.examples_list.some(e => e.id === model)) continue;
+        await open(model); await p.waitForTimeout(400);
+        if (cadScene) { await p.evaluate(([f, k]) => { window.__cad = f.cad[k]; window.dispatchEvent(new Event("cad-reload")); }, [fix, cadScene]); await p.waitForTimeout(400); }
+        for (const t of await tabs()) {
+          await p.click(`.tabs > button:text-is("${t}")`).catch(() => {}); await p.waitForTimeout(250);
+          const bad = await unreadable();
+          report.push(`${w}x${h} ${model} ${t}: ${bad.length ? bad.join(", ") : "all named"}`);
+          await p.screenshot({ path: `${out}/${w}-${model}-${t.replace(/\W+/g, "_")}.png`, clip: { x: 0, y: 0, width: w, height: 175 } });
+        }
+      }
+      // A sketch open: the sketch ribbon.
+      await open("blank-solid"); await p.waitForTimeout(300);
+      await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(500);
+      await p.click('.tabs > button:text-is("Geometry")').catch(() => {}); await p.waitForTimeout(400);
+      const bad = await unreadable();
+      report.push(`${w}x${h} sketch: ${bad.length ? bad.join(", ") : "all named"}`);
+      await p.screenshot({ path: `${out}/${w}-sketch.png`, clip: { x: 0, y: 0, width: w, height: 175 } });
+      await p.screenshot({ path: `${out}/${w}-sketch-full.png` });
+      await p.evaluate(f => { window.__cad = f.cad.empty; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
+    }
+    fs.writeFileSync(`${out}/report.txt`, report.join("\n") + "\n");
+    console.log(report.join("\n"));
+    await b.close(); srv.close(); process.exit(0);
+  }
   // 0.10.3: things that must never be confused have different shapes (the specification's icon rule).
   const pairs = [["force", "mass"], ["release", "pinned"], ["rigidlink", "beam"], ["temp", "tgradient"], ["st-linear", "st-newton"], ["modes", "st-spectrum"]];
   const drawn2 = await p.evaluate(ps => ps.map(([a, b]) => [document.getElementById(`i-${a}`)?.innerHTML, document.getElementById(`i-${b}`)?.innerHTML]), pairs);
@@ -1412,7 +1463,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const emp = await p.$eval(".canvas .empty", el => { const r = el.getBoundingClientRect(), c = el.parentElement.getBoundingClientRect(); return { cx: r.left + r.width / 2 - (c.left + c.width / 2), w: r.width, bg: getComputedStyle(el).position }; });
   check("the empty canvas shows its card in the middle (0.1.1 bug)", emp.bg === "absolute" && Math.abs(emp.cx) < 5 && emp.w > 200, JSON.stringify(emp));
   // (12) Switching to US units makes the grid a round number of feet.
-  await p.click('.tabs > button:text-is("Home")'); await p.click('.ribbon button[title="US: in, kip, ksi"]'); await p.waitForTimeout(150);
+  await p.click('.tabs > button:text-is("Home")'); await p.click('.ribbon button[title^="US: "]'); await p.waitForTimeout(150);
   const us = (await ops()).reverse().find(o => o.SetSettings);
   check("US units give a 2 ft grid for a 0.5 m one", !!us && us.SetSettings.s.units === "US" && Math.abs(us.SetSettings.s.grid - 0.6096) < 1e-12, JSON.stringify(us));
   // (6) A model with no loads: no garbage deflected shape, the legend says so.
@@ -1657,11 +1708,11 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     // the dimension follows the pointer until it is placed, then its value is typed where it is.
     {
       const vp = p.viewportSize();
-      await p.setViewportSize({ width: 900, height: vp.height }); await p.waitForTimeout(400);
-      const dimFont = await p.$eval('.ribbon .splitbig[data-keep] .bot span', el => getComputedStyle(el).fontSize);
-      const trimFont = await p.$eval('.ribbon .rbw[data-keep] .rb.big span', el => getComputedStyle(el).fontSize);
+      await p.setViewportSize({ width: 1024, height: vp.height }); await p.waitForTimeout(400);
+      const hidden = await p.$$eval(".ribbon button.rb:not(.top):not(.split) span, .ribbon .gcol span:not(.gico)", els => els.filter(e => e.offsetParent).filter(e => { const c = getComputedStyle(e); return parseFloat(c.fontSize) < 9 || c.display === "none"; }).map(e => e.textContent));
+      const finish = await p.$$('.ribbon button:visible:has(span:text-is("Finish Sketch"))');
       await p.setViewportSize(vp); await p.waitForTimeout(400);
-      check("on a narrow window Dimension and Trim keep their names on the ribbon (0.10.16, the user)", dimFont !== "0px" && trimFont !== "0px", dimFont + " " + trimFont);
+      check("on a narrow window every sketch tool shows its name or sits in a named group, and Finish Sketch stays in view (0.10.16; 0.10.20, the user)", hidden.length === 0 && finish.length === 1, JSON.stringify(hidden));
       await p.click('.ribbon .splitbig:has(.bot span:text-is("Dimension")) .rb.bot'); await p.waitForTimeout(150);
       const kinds = await p.$$eval(".menu button", els => els.map(e => e.textContent));
       check("Dimension's arrow lists its kinds: Smart, Horizontal, Vertical, Angle, Radius, Diameter and Measure", ["Smart Dimension", "Horizontal", "Vertical", "Angle", "Radius", "Diameter"].every(k => kinds.some(t => t.startsWith(k))) && kinds.some(t => t.startsWith("Measure")), JSON.stringify(kinds));
@@ -1761,9 +1812,21 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.view3d .xpanel .xno'); await p.waitForTimeout(300);
   await p.evaluate(f => { window.__cad = f.cad.extruded; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
   {
-    const squeezed = await p.$eval('.ribbon', el => [...el.querySelectorAll(":scope > .grp[data-fit='3']")].length);
-    const names = await p.$$eval('.ribbon .grp[data-fit="3"] .rb.big span', els => els.map(e => getComputedStyle(e).fontSize));
-    check("where the Geometry ribbon is squeezed, each big button keeps a small name (0.10.17, the user)", squeezed > 0 && names.length > 0 && names.every(f => f !== "0px"), squeezed + " " + JSON.stringify(names));
+    for (const w of [1280, 1024]) {
+      const vp = p.viewportSize();
+      await p.setViewportSize({ width: w, height: vp.height }); await p.waitForTimeout(400);
+      const hidden = await p.$$eval(".ribbon button.rb:not(.top):not(.split) span, .ribbon .gcol span:not(.gico)", els => els.filter(e => e.offsetParent).filter(e => { const c = getComputedStyle(e); return parseFloat(c.fontSize) < 9 || c.display === "none"; }).map(e => e.textContent));
+      const folded = await p.$$eval(".ribbon .grp[data-col] > .gcol", els => els.map(e => e.textContent));
+      check(`at ${w} px every button on the Geometry ribbon shows its name; groups that do not fit fold into one named button (0.10.20, the user)`, hidden.length === 0 && (w > 1280 || folded.length > 0), JSON.stringify({ hidden, folded }));
+      if (folded.length) {
+        await p.click(".ribbon .grp[data-col]:has(.items button.rb) > .gcol >> nth=0"); await p.waitForTimeout(150);
+        const shown = await p.$$eval(".ribbon .grp.gopen > .items button.rb span", els => els.filter(e => e.offsetParent).map(e => e.textContent));
+        check(`a folded group opens its tools under it, each with its name (${w} px)`, shown.length > 0 && shown.every(t => t.trim().length > 1), JSON.stringify(shown));
+        await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+        check("Esc closes it", (await p.$$(".ribbon .grp.gopen")).length === 0);
+      }
+      await p.setViewportSize(vp); await p.waitForTimeout(400);
+    }
   }
   // 0.10.18 (the user): the quick view bar over the 3D view.
   {
@@ -1777,8 +1840,15 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("Section cuts the model through its middle, square to X first", (await p.$$('.view3d .qbar > button.on:has(span:text-is("Cut X"))')).length === 1);
     for (let k = 0; k < 3; k++) { await p.click(".view3d .qbar > button:nth-last-child(2)"); await p.waitForTimeout(60); }
     check("then Y, Z and off", (await p.$$(".view3d .qbar > button.on")).length === 0 && (await p.textContent(".view3d .qbar > button:nth-last-child(2) span")) === "Section");
-    const card = await p.$eval(".ipop", el => el.getBoundingClientRect().bottom).catch(() => null), barT = await p.$eval(".view3d .qbar", el => el.getBoundingClientRect().top);
-    check("docked on the right, the bar sits below the properties card: they do not overlap (0.10.18, found by this check)", card === null || card <= barT, `${card} ${barT}`);
+    // 0.10.20 (the user: the card on the right did not open properly): a card opened keeps its full
+    // height, and the docked bar steps to its left.
+    await p.click('.tree .ti:has-text("Body1"), .tree .ti:has-text("Extrude1")').catch(() => {}); await p.waitForTimeout(250);
+    {
+      const card = await p.$eval(".ipop", el => { const r = el.getBoundingClientRect(); return { l: r.left, h: r.height, b: r.bottom }; }).catch(() => null);
+      const bar = await p.$eval(".view3d .qbar", el => el.getBoundingClientRect().right);
+      check("a properties card opens at its own height, and the view bar sits to its left, not over it (0.10.20, the user)", !!card && card.h > 120 && bar <= card.l + 1, JSON.stringify({ card, bar }));
+      await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+    }
     const g = await p.$eval(".view3d .qgrip", el => { const r = el.getBoundingClientRect(); return [r.left + 8, r.top + 6]; });
     await p.mouse.move(g[0], g[1]); await p.mouse.down(); await p.mouse.move(g[0] - 650, g[1] + 80, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
     check("the bar is moved by its grip, anywhere over the view", await p.$eval(".view3d .qbar", el => el.style.left !== "" && el.style.right === "auto"));

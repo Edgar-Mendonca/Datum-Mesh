@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.10.20 — 2026-12-01
+
+Readable at any size (the user's review).
+
+- **Every button keeps its name.** When the ribbon cannot fit, names get smaller first; then whole groups fold, from the right, into one named button ("Modify ▾", "Arrange ▾") that opens its tools under it, each with its name. A name is never hidden. In a sketch, Create and Constrain fold last; Finish Sketch, Cancel and Sizes never fold.
+- **Extrude's arrow drags smoothly**: while you drag, the see-through solid stretches with the pointer at screen speed; the solid is made once, when you let go.
+- **The properties card opens at its full height**: the view bar now steps to its left while the card is open (it used to cut the card short). The sketch's card closes when Extrude or Revolve opens, so the view is clear.
+- Clearer names: the two "Construction" buttons are now **Make Construction** (for what is selected) and the sketch panel's **Draw as** switch (for what you draw next); Home › Units says the model's real units (mm, N, MPa for parts and solids; m, kN for frames), as the units box does.
+- The sketch's hint wraps to a second line instead of being cut off.
+- Checked at 1536 × 780, 1366 × 768 and 1280 × 720: every tab of a 3D solid, a 2D part and a frame, and the sketcher (the window tests' new audit mode, `AUDIT=dir`).
+
 ## 0.10.19 — 2026-11-29
 
 Geometry tools the engine already had, now in the window (the planned map's 0.10.19 items).

@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Readable at any size: ribbon groups that do not fit fold into one named button instead of losing their names, and Extrude's arrow drags smoothly",
     "Geometry tools: reference planes, axes and points; split, delete or replace a face; overlaps, an exploded view and repairing imported solids; tangent arcs and circles, projected outlines and open ends in the sketcher",
     "A quick view bar over the 3D view: fit, standard views, a section cut and the drawing style, each with its name; moved anywhere or hidden",
     "Extrude and Revolve that behave: a see-through preview until OK, an arrow to drag, the regions to use picked in the view, a compact panel, and each analysis step marked implicit, explicit or modal",

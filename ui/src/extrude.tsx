@@ -7,7 +7,7 @@
 import { For, Show, createSignal } from "solid-js";
 import { toast } from "./store";
 import { Icon } from "./ui";
-import { cad, cadRun, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis, chosenSketch, meshOld, setMeshOld, type CadScene } from "./cad";
+import { cad, cadRun, extrudeD, setExtrudeD, extrudeDir, setExtrudeDir, revolveA, setRevolveA, revolveAxis, setRevolveAxis, chosenSketch, meshOld, setMeshOld, setSelFeature, type CadScene } from "./cad";
 
 export type FeatureKind = "extrude" | "revolve";
 type Dir = "positive" | "negative" | "symmetric";
@@ -19,6 +19,8 @@ export type Panel = {
   regions: number[] | null;
   /** Whether the feature is in the design now (one step of the history), and its name. */
   made: boolean; feature: string;
+  /** The size the feature in the design was made at (0.10.20: the drag stretches the preview from it). */
+  built: number | null;
   /** The bodies as they were when the panel opened: the ones made or changed since are the preview. */
   before: string[];
   mesh: boolean; err: string | null;
@@ -44,7 +46,8 @@ const rebuild = (p: Panel) => {
     const ok = await cadRun(id, ps, true);
     const f = ok ? (cad()?.features ?? []).slice(-1)[0] : null;
     const now = extrudePanel(); if (!now) return;
-    setExtrudePanel({ ...now, made: ok, feature: f?.name ?? now.feature, err: ok ? null : p.kind === "extrude" ? "The engine cannot make this extrusion: check the distance (a size, or an expression over the parameters) and the regions." : "The engine cannot make this revolution: check the angle, the axis (the sketch must lie on one side of it) and the regions." });
+    const t = p.size.trim();
+    setExtrudePanel({ ...now, made: ok, built: ok && !isNaN(+t) ? +t : null, feature: f?.name ?? now.feature, err: ok ? null : p.kind === "extrude" ? "The engine cannot make this extrusion: check the distance (a size, or an expression over the parameters) and the regions." : "The engine cannot make this revolution: check the angle, the axis (the sketch must lie on one side of it) and the regions." });
   });
   return busy;
 };
@@ -54,8 +57,10 @@ export const openFeature = async (kind: FeatureKind) => {
   const sk = chosenSketch();
   if (!sk) return toast(kind === "extrude" ? "Draw a sketch first: New Sketch, then a closed shape." : "Draw a sketch first: New Sketch, then a closed shape beside an axis.");
   if (!sk.profiles) return toast(`${sk.name} has no closed region to ${kind}: close the shape.`);
-  const p: Panel = { kind, sketch: sk.id, name: sk.name, size: String(kind === "extrude" ? extrudeD() : revolveA()), dir: extrudeDir(), axis: revolveAxis(), regions: null, made: false, feature: "", before: (cad()?.bodies ?? []).map(bodyKey), mesh: meshOld(), err: null };
+  const p: Panel = { kind, sketch: sk.id, name: sk.name, size: String(kind === "extrude" ? extrudeD() : revolveA()), dir: extrudeDir(), axis: revolveAxis(), regions: null, made: false, built: null, feature: "", before: (cad()?.bodies ?? []).map(bodyKey), mesh: meshOld(), err: null };
   setExtrudePanel(p);
+  // 0.10.20: the sketch's card closes, so the view is clear for the preview and its arrow.
+  setSelFeature(null);
   await rebuild(p);
 };
 export const openExtrude = () => openFeature("extrude");
@@ -72,10 +77,13 @@ export const changePanel = (ch: Partial<Panel>, wait = 0) => {
   const go = () => {
     const t = q.size.trim(), n = parseFloat(t);
     if (!t || (!isNaN(+t) && !(n > 0))) return;
-    rebuild(extrudePanel() ?? q);
+    busy = rebuild(extrudePanel() ?? q);
   };
   if (wait) timer = window.setTimeout(go, wait); else go();
+  return busy;
 };
+/** The size shown while the arrow is dragged: the panel follows, the engine waits for the release. */
+export const showSize = (v: number) => { const p = extrudePanel(); if (p) setExtrudePanel({ ...p, size: String(v) }); };
 /** A region clicked in the view: added to the ones used, or taken out (never the last one). */
 export const toggleRegion = (i: number) => {
   const p = extrudePanel(); if (!p) return;

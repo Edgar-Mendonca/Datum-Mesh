@@ -11,7 +11,7 @@ set -e
 STEPS=${1:?steps file}; export OUT=${2:-shots}; mkdir -p "$OUT"
 TMPHOME=$(mktemp -d)                                # fresh options and recovery every time
 export DISPLAY=:99
-Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 & XV=$!
+Xvfb :99 -screen 0 ${SCREEN:-1440x900}x24 >/dev/null 2>&1 & XV=$!
 sleep 1
 HOME=$TMPHOME WEBKIT_DISABLE_COMPOSITING_MODE=1 ./target/debug/datum-mesh $ARGS >"$OUT/app.log" 2>&1 & APP=$!
 sleep ${WAIT:-12}                                # a fresh WebView profile takes a while to start

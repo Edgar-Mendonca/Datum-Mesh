@@ -11,7 +11,7 @@ import type { CadScene } from "./cad";
 import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld, exploded } from "./cad";
 import { Timeline, bodyMenu } from "./history";
 import { showMesh, geoMesh, meshSolids } from "./study";
-import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion, usedRegions } from "./extrude";
+import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion, usedRegions, showSize } from "./extrude";
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from "solid-js";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -22,7 +22,7 @@ import { Model, SpaceMember, Target, clean, isSolidA, solidDisp, invoke } from "
 import { solved, sketch, sketchPick, setSketchPick, model, sel, setSel, tool, setTool, act, spaceRes, stale, show, themeTick, opts, toast, setEdgeSel, modes, modeOn, modeSel, phase, solidRes, shownLoad } from "./store";
 import { palette, BANDS, curField, rangeOf } from "./parts";
 import { outline, edgePts, inside } from "./geom";
-import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember } from "./panels";
+import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember, popShown } from "./panels";
 import { fmt, unit } from "./units";
 import { scale, pan } from "./canvas";
 import { sketchFrame, placeOn } from "./sketchmode";
@@ -59,8 +59,9 @@ export const View3D = () => {
   const [qhide, setQhide] = createSignal(store("datum.qhide") === "1");
   let cutPlane: THREE.Plane | null = null;
   let qdrag: { dx: number; dy: number; w: number; h: number; hr: DOMRect } | null = null;
-  // Docked on the right (not moved), the bar keeps the properties card clear of it (0.10.18).
-  createEffect(() => document.documentElement.classList.toggle("qdock", isSolidA(model()?.analysis) && !activeSketch() && !qhide() && !qpos()));
+  // 0.10.20 (the user: the card did not open properly): docked on the right, the bar steps to the
+  // left of the properties card while the card is open, so the card keeps its full height.
+  createEffect(() => document.documentElement.classList.toggle("qdock", isSolidA(model()?.analysis) && !activeSketch() && !qhide() && !qpos() && popShown()));
   onCleanup(() => document.documentElement.classList.remove("qdock"));
   /** The view bar's style and cut, put on what is drawn (before each frame; cheap when nothing changes). */
   const viewLook = () => {
@@ -339,10 +340,18 @@ export const View3D = () => {
     // 0.10.19: Exploded draws each solid away from the middle of them all (the view only).
     const ex = exploded(), mid = (b: CadScene["bodies"][number]) => { const s3 = [0, 0, 0], n = b.pos.length / 3 || 1; for (let i = 0; i < b.pos.length; i += 3) for (let k = 0; k < 3; k++) s3[k] += b.pos[i + k]; return s3.map(v => v / n); };
     const mids = ex ? c.bodies.map(mid) : [], all = mids.length ? [0, 1, 2].map(k => mids.reduce((a, q) => a + q[k], 0) / mids.length) : [0, 0, 0];
+    // 0.10.20: while Extrude's arrow is dragged, a solid the extrusion made is stretched along the
+    // sketch's normal from the size it was made at (the engine makes it on release).
+    const xsk = xp ? c.sketches.find(q => q.id === xp.sketch) : null, ds = dragSize();
+    const stretch = xp && xsk && ds && xp.built && xp.kind === "extrude" ? ds / xp.built : 1;
+    const xn = xsk ? (() => { const a = xsk.x, b = xsk.y, n = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = Math.hypot(n[0], n[1], n[2]) || 1; return n.map(v => v / l); })() : [0, 0, 1];
+    const beforeNames = new Set((xp?.before ?? []).map(k => k.split("|")[0]));
+    const along = (x: number, y: number, z: number): [number, number, number] => { const d = (x - xsk!.origin[0]) * xn[0] + (y - xsk!.origin[1]) * xn[1] + (z - xsk!.origin[2]) * xn[2], k = (stretch - 1) * d; return [x + k * xn[0], y + k * xn[1], z + k * xn[2]]; };
     for (const b of bodies ? c.bodies.filter(b => isShown(`body:${b.name}`)) : []) {
       const pos = new Float32Array(b.pos.length), nrm = new Float32Array(b.nrm.length);
+      const grow = stretch !== 1 && !beforeNames.has(b.name);
       const bi = c.bodies.indexOf(b), sh = ex && bi >= 0 ? [0, 1, 2].map(k => (mids[bi][k] - all[k]) * ex) : null;
-      for (let i = 0; i < b.pos.length; i += 3) put(pos, i, b.pos[i], b.pos[i + 1], b.pos[i + 2]);
+      for (let i = 0; i < b.pos.length; i += 3) { const q = grow ? along(b.pos[i], b.pos[i + 1], b.pos[i + 2]) : [b.pos[i], b.pos[i + 1], b.pos[i + 2]]; put(pos, i, q[0], q[1], q[2]); }
       for (let i = 0; i < b.nrm.length; i += 3) { nrm[i] = b.nrm[i]; nrm[i + 1] = b.nrm[i + 2]; nrm[i + 2] = -b.nrm[i + 1]; }
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
@@ -359,7 +368,7 @@ export const View3D = () => {
       if (sh) o.position.set(sh[0] * 1e-3, sh[2] * 1e-3, -sh[1] * 1e-3);
       if (ghost) o.userData.ghost = true;
       const seg: number[] = [];
-      for (const e of b.edges) for (let i = 0; i + 5 < e.length; i += 3) seg.push(e[i], e[i + 1], e[i + 2], e[i + 3], e[i + 4], e[i + 5]);
+      for (const e of b.edges) for (let i = 0; i + 5 < e.length; i += 3) seg.push(...(grow ? [...along(e[i], e[i + 1], e[i + 2]), ...along(e[i + 3], e[i + 4], e[i + 5])] : [e[i], e[i + 1], e[i + 2], e[i + 3], e[i + 4], e[i + 5]]));
       lines(seg, ghost ? accentC : ink);
       world.children[world.children.length - 1].userData.cadEdges = b.name;
       if (sh) world.children[world.children.length - 1].position.set(sh[0] * 1e-3, sh[2] * 1e-3, -sh[1] * 1e-3);
@@ -1226,11 +1235,19 @@ export const View3D = () => {
       const a = px(h0.tip), b = px(h0.tip.clone().addScaledVector(h0.dir, 0.001)), sv = [b[0] - a[0], b[1] - a[1]], s2 = sv[0] ** 2 + sv[1] ** 2 || 1;
       const x0 = e.clientX, y0 = e.clientY;
       const nice = (v: number) => { const st = v >= 100 ? 1 : v >= 10 ? 0.5 : 0.1; return Math.max(st, Math.round(v / st) * st); };
+      // 0.10.20 (the user: not smooth): while dragging, the preview is stretched here, once a
+      // frame; the engine makes the extrusion once, when the arrow is let go.
+      let want = h0.size, queued = false;
       const move = (m: PointerEvent) => {
-        const mm = ((m.clientX - x0) * sv[0] + (m.clientY - y0) * sv[1]) / s2, v = +nice(h0.size + (h0.sym ? 2 : 1) * mm).toFixed(3);
-        setDragSize(v); changePanel({ size: String(v) }, 140);
+        const mm = ((m.clientX - x0) * sv[0] + (m.clientY - y0) * sv[1]) / s2;
+        want = +nice(h0.size + (h0.sym ? 2 : 1) * mm).toFixed(3);
+        if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; setDragSize(want); showSize(want); }); }
       };
-      const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); if (controls) controls.enabled = true; setDragSize(null); };
+      const up = () => {
+        window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); if (controls) controls.enabled = true;
+        if (want === h0.size) { setDragSize(null); return; }
+        setDragSize(want); changePanel({ size: String(want) })?.then(() => setDragSize(null));
+      };
       window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
     }, { capture: true });
     controls.enableDamping = false;

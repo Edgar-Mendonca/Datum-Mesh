@@ -488,18 +488,22 @@ tr.behind td { background: var(--err-bg); }
 .coldlg tr.on td { background: var(--sel); }
 .coldlg .inline { display: flex; gap: 6px; align-items: center; }
 
-/* Ribbon fitting: 1 = tighter, 2 = small buttons show icons only, 3 = big buttons too */
+/* Ribbon fitting (0.10.20, the user): 1 = tighter; 2 = smaller names (two lines at most);
+   then whole groups fold, from the right, into one named button that opens their tools. A name
+   is never hidden. */
 .ribbon[data-fit="1"] .grp { padding: 0 2px; }
-.ribbon .grp[data-fit] .stack .rb span { display: none; }
-/* 0.10.17 (the user): squeezed, big buttons keep a small name (two lines at most); only when even
-   that cannot fit (level 4) do the names go, and the key tools keep theirs even then. */
-.ribbon .grp[data-fit="3"] .rb.big span, .ribbon .grp[data-fit="3"] .splitbig .bot span { font-size: 10px; line-height: 11px; white-space: normal; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.ribbon .grp[data-fit="3"] .rb.big, .ribbon .grp[data-fit="3"] .splitbig .rb { min-width: 40px; max-width: 54px; }
-.ribbon .grp[data-fit="4"] .rb.big span, .ribbon .grp[data-fit="4"] .splitbig .bot span { font-size: 0; }
-.ribbon .grp[data-fit="4"] .rb.big, .ribbon .grp[data-fit="4"] .splitbig .rb { min-width: 40px; max-width: 48px; }
-/* 0.10.16 (the user): the sketch's key tools keep their names when the ribbon is squeezed. */
+.ribbon .grp[data-fit] .stack .rb span { font-size: 11px; }
+.ribbon .grp[data-fit] .rb.big span, .ribbon .grp[data-fit] .splitbig .bot span { font-size: 10.5px; line-height: 11px; white-space: normal; text-align: center; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ribbon .grp[data-fit] .rb.big, .ribbon .grp[data-fit] .splitbig .rb { min-width: 44px; max-width: 60px; }
 .ribbon .grp[data-fit] .rbw[data-keep] .rb.big span, .ribbon .grp[data-fit] .splitbig[data-keep] .bot span { font-size: inherit; line-height: inherit; }
 .ribbon .grp[data-fit] .rbw[data-keep] .rb.big, .ribbon .grp[data-fit] .splitbig[data-keep] .rb { max-width: none; }
+.ribbon .gcol { display: none; }
+.ribbon .grp[data-col] > .items { display: none; }
+.ribbon .grp[data-col] > .gcol { display: flex; flex: 1; order: -1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 52px; padding: 2px 6px; border: 1px solid transparent; border-radius: 4px; background: none; color: var(--text); font: inherit; font-size: 11.5px; cursor: pointer; }
+.ribbon .grp[data-col] > .gcol:hover, .ribbon .grp.gopen > .gcol { background: var(--pale); border-color: var(--line); }
+.ribbon .gcol .gico svg { width: 24px; height: 24px; }
+.ribbon .gcol .car { font-size: 9px; color: var(--text2); }
+.ribbon .grp[data-col].gopen > .items { display: flex; position: fixed; z-index: 60; flex-wrap: wrap; max-width: min(640px, 92vw); padding: 6px 8px; background: var(--panel); border: 1px solid var(--line); border-radius: 0 0 6px 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .16); }
 /* The dimension being placed follows the pointer; Measure's reading. */
 .sheet .dim.placing polyline, .dim.placing polyline { stroke: var(--accent, #2f6fd6); stroke-dasharray: 5 3; }
 .dim.placing .arw { fill: var(--accent, #2f6fd6); }
@@ -1634,7 +1638,10 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .skpanel .selsec { border-top: 1px solid var(--line); padding-top: 6px; }
 .skpanel .grow { flex: 1; }
 .skpanel > .btn { width: 100%; }
-.cadsheet .cadhint { right: 258px; flex-wrap: nowrap; white-space: nowrap; overflow: hidden; }
+/* 0.10.20 (the user): the hint wraps to a second line rather than being cut off. */
+.cadsheet .cadhint { right: 258px; flex-wrap: nowrap; overflow: hidden; }
+.cadsheet .cadhint > span { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.3; }
+.cadsheet .cadhint > b, .cadsheet .cadhint > .mono { white-space: nowrap; flex: none; }
 .cadsheet .cadhint > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 1; }
 .cadsheet .hpt, .cadsheet .dpt, .cadsheet .band, .cadsheet .guide, .cadsheet .cv, .cadsheet .spt, .cadsheet .origin, .cadsheet .gmin, .cadsheet .gmaj, .cadsheet .axx, .cadsheet .axy, .cadsheet .dim polyline, .cadsheet .dim .arw { pointer-events: none; }
 
@@ -1668,7 +1675,7 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .qgrip { display: flex; align-items: center; justify-content: space-between; height: 14px; padding: 0 2px 0 6px; font-size: 10px; letter-spacing: -2px; color: var(--text2); cursor: grab; user-select: none; }
 .qgrip button { border: 0; background: none; padding: 0 2px; font-size: 13px; line-height: 1; letter-spacing: 0; color: var(--text2); cursor: pointer; }
 .qtab { position: absolute; right: 12px; bottom: 44px; z-index: 3; padding: 3px 8px; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text2); cursor: pointer; }
-.qdock .ipop { max-height: calc(100% - 52px - 300px); }
+.qdock .qbar, .qdock .qtab { right: calc(max(var(--insp-w, 300px), 320px) + 26px); top: 44px; bottom: auto; }
 .cadsheet .openend { fill: none; stroke: #D64545; stroke-width: 2; pointer-events: none; }
 /* Print page header and footer: left, middle and right (classes built in print.tsx). */
 .phead .ps1 { font-weight: 600; font-size: 15px; }
