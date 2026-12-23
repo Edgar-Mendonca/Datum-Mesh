@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.23 — 2026-12-23
+
+Friction that holds (the first of the fixes the 0.10.22 audit left open; the user: "fix issues first and keep the series 0.10.x").
+
+- **Coulomb friction now holds where it should.** When faces first slid in the solve without friction, every node that had moved was set sliding, and none could hold again. So a block pressed down and nudged 0.1 µm sideways came out with friction μN (300 kN), where its own shear needs about 3.4 kN.
+- **How:** each round now decides, for every touching node, whether it holds or slides, from the start of the step. Sticking and sliding use the same tangential spring (the sticking one was a thousand times stiffer, so the two could not hand over).
+- **Checked (benchmark 36):**
+  - The nudged block holds, with nearly the same friction for μ = 0.3 and 0.9 (0.1 %: a few nodes at its free edges do slide sideways) and far under μN.
+  - The dragged block still slides at μN.
+  - The block pushed by a third of μN still holds exactly.
+- The roadmap: 0.10.24 shear in deep beams, 0.10.25 the 3D tube crush, 0.10.26 tetrahedron convergence, tiny strains and speed; then the new modules.
+
 ## 0.10.22 — 2026-12-23
 
 Audit and proof (the user's plan: an audit, verification and fixes before the new modules of 0.11.x).

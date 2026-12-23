@@ -2267,6 +2267,41 @@ fn contact() -> Vec<Check> {
         v.push(check(36, name, "Friction equals the push", "force", t, -c.force[0], 1e-4, src));
         v.push(check(36, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-4, "Statics"));
     }
+    // 0.10.23 (found by the 0.10.22 audit): the block pressed by 1 MPa and its top moved sideways by
+    // only 0.1 µm. Solved first without friction it slides freely; with friction on it must hold:
+    // the friction is what the blocks' own shear needs (a few kN, far under μN = 300 kN), the same
+    // whatever μ, and no node slides. It came out at μN, every node sliding.
+    {
+        let p = 1e6;
+        let mut out = vec![];
+        for mu in [0.3, 0.9] {
+            let lower = grid([3, 3, 2], 2, |q| [q[0], q[1], 0.5 * q[2]]).unwrap();
+            let upper = grid([3, 3, 2], 2, |q| [q[0], q[1], 0.5 + 0.5 * q[2]]).unwrap();
+            let nf = lower.faces.len();
+            let (ms, fa) = join(lower, upper);
+            let nall = ms.faces.len();
+            let mut d = solid(ms);
+            let m = d.m.volume.as_ref().unwrap().clone();
+            sup(&mut d, face_of(&m, 0, nf, &|q| q[2].abs() < 1e-9), SupportKind::Fixed);
+            sup(&mut d, face_of(&m, fa, nall, &|q| q[1].abs() < 1e-9), SupportKind::Symmetry);
+            let top = face_of(&m, fa, nall, &|q| (q[2] - 1.0).abs() < 1e-9);
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Face { face: top }, kind: LoadKind::Pressure { p } }));
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Face { face: top }, kind: LoadKind::Settlement { dx: 1e-7, dy: 0.0, dz: 0.0 } }));
+            let a = face_of(&m, fa, nall, &|q| (q[2] - 0.5).abs() < 1e-9);
+            let b = face_of(&m, 0, nf, &|q| (q[2] - 0.5).abs() < 1e-9);
+            add_id(&mut d, Item::Contact(Contact { id: 0, a: Target::Face { face: a }, b: Target::Face { face: b }, friction: mu }));
+            let r = crate::solids::tet::solve(&d.m).expect("block nudged");
+            out.push((r.contact[0].force, r.contact[0].sliding, r.warnings.iter().any(|w| w.contains("settle"))));
+        }
+        let name = "The block pressed by 1 MPa, its top moved 0.1 µm sideways (it holds), Coulomb friction, 10-node tetrahedra";
+        let src = "Coulomb friction: while it holds, the friction is what the blocks' shear needs, whatever μ (Wriggers §5.2: the stick test every round)";
+        // To 0.1 %: a few nodes at the free edges slide sideways, where the pressure spreads the
+        // block and holding it would take more than μ pn (more of them at the smaller μ).
+        let _ = out[0].1;
+        v.push(check(36, name, "Friction along x with μ = 0.9 over that with μ = 0.3", "ratio", 1.0, out[1].0[0] / out[0].0[0], 1e-3, src));
+        v.push(check(36, name, "Friction along x under a tenth of μN (1 when it is)", "ratio", 1.0, if out[0].0[0].abs() < 0.1 * 0.3 * p { 1.0 } else { 0.0 }, 1e-12, src));
+        v.push(check(36, name, "The rounds settle (1 when they do)", "ratio", 1.0, if out[0].2 || out[1].2 { 0.0 } else { 1.0 }, 1e-12, src));
+    }
     v
 }
 
@@ -3494,7 +3529,6 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Mesh convergence rate of 10-node tetrahedra", why: "Measured in 0.10.22 on the same cylinder (2, 4, 8 elements through the wall): the largest error falls from 7e-3 to 2.6e-4 of the bore's movement, at an order of 2.5 then 2.2, under the textbook 3 for this measure; why is not yet known. CalculiX agrees with Datum Mesh on these meshes (docs/verification/calculix.md)." },
         Gap { what: "Newton's rate on the frames, from their residuals", why: "Their tangent is checked directly (benchmark 41); their iterations reach the rounding floor too soon for the rate to show in the residuals." },
         Gap { what: "Shear deformation of beams", why: "Every beam is Euler–Bernoulli: shear deflection is left out, so a deep beam (span under about 5 times its depth) comes out too stiff, by 10 to 30 % at a span of 3 depths. Planned: Timoshenko beams." },
-        Gap { what: "Coulomb friction that holds after the faces first slid without friction", why: "Found in the 0.10.22 audit, not fixed yet: when the solve without friction lets the faces slide, every node then slides at μN and none can hold again, so a contact that should hold reports μN. A contact that slides (benchmark 36) and one held only by friction from the start are right." },
         Gap { what: "Large-deformation steps under very small loads", why: "Found in 0.10.22: at strains near 1e-9 the large-deformation solve of parts can stop early (the rounding of its strain measure); at working loads it agrees with the linear solve." },
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
     ]

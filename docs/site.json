@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Friction that holds: a contact that should stick no longer slides at μN after the faces first moved without friction",
     "Proved against an open solver: the same meshes solved by CalculiX agree to within 1e-7 to 1e-4; an audit of the solvers against their methods found and fixed nine faults, each now with a test, and says what it left open",
     "Results tools: colour bands you set (6 to 24, smooth, a fixed range with grey outside), display groups saved with the model, export as CSV or VTU written by the engine, graphs along a path or at a point through the solve with a readout under the pointer, and a report builder",
     "Readable at any size: ribbon groups that do not fit fold into one named button instead of losing their names, and Extrude's arrow drags smoothly",
@@ -74,11 +75,20 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.x",
-      "title": "New modules",
+      "v": "0.10.24–0.10.26",
+      "title": "The audit's open items",
       "when": "Next",
       "items": [
-        "First: the faults the 0.10.22 audit left open (friction that holds after sliding, the tube crush settling, shear in deep beams)",
+        "Shear in deep beams (Timoshenko)",
+        "The 3D tube crush settling",
+        "Tetrahedron convergence, tiny strains and speed"
+      ]
+    },
+    {
+      "v": "0.11.x",
+      "title": "New modules",
+      "when": "After",
+      "items": [
         "Materials: Johnson–Cook, kinematic hardening, more rubber models; setup on named faces; more analyses",
         "Swept hexahedra, refinement by itself, a job queue and Python",
         "A shared field solver, then heat and stress solved together",

@@ -3,9 +3,11 @@
 //! `a` is projected onto the nearest facet of face `b`; its gap, measured along that facet's
 //! outward normal, may close but not go below zero: where it would, a stiff spring pushes it out
 //! (and the facet's nodes back, shared by the facet's shape functions). Friction is Coulomb's,
-//! regularised by a stiff tangential spring while the node sticks; once the spring's force would
-//! pass the friction coefficient times the normal force, the node slides and the friction force
-//! is that limit, against the sliding. Which nodes touch, stick or slide is found by repeating
+//! regularised by a tangential spring (a node holding may slip a little, up to μ pn over the
+//! spring's stiffness, a thousandth of the pressing spring's); once the spring's force would pass the friction coefficient
+//! times the normal force, the node slides and the friction force is that limit, against the
+//! sliding. Each round decides holding or sliding afresh from the step's start (0.10.23), so a node
+//! that slid in one round can hold in the next. Which nodes touch, stick or slide is found by repeating
 //! the solve until it stops changing (an active set). Small movements: the gaps and normals are
 //! the unloaded ones, so the load is put on in one go.
 
@@ -243,8 +245,10 @@ pub(crate) fn solve(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], presc:
             spring(&mut s2, s, s.n, ei);
             push(&mut s2.f, s, s.n.map(|v| -ei * s.g0 * v));
             if mu_of(s) > 0.0 {
-                // Sticking, the stiff spring; sliding, a soft one set to pull μ pn (see below).
-                let k = wn[i] * if state[i] == State::Slide { ks } else { eps };
+                // One tangential spring, sticking or sliding (0.10.23: the sticking one was a
+                // thousand times stiffer than the sliding one, so a node that slid could never be
+                // found to hold again); sliding, its rest point is set so it pulls μ pn.
+                let k = wn[i] * ks;
                 for t in s.t {
                     spring(&mut s2, s, t, k);
                 }
@@ -290,12 +294,18 @@ pub(crate) fn solve(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], presc:
             fn_[i] = pn;
             let mut f = s.n.map(|v| pn * v);
             if mu_of(s) > 0.0 {
-                let el = sub(stv, sp[i]);
-                let trial = el.map(|v| -ei * v);
+                // The return mapping (Wriggers §5.2), every touching node every round, from the
+                // step's start (no slip yet: the whole load goes on in one step): the tangential
+                // spring's pull from where the node first touched. Within μ pn it holds there;
+                // else it slides along its slip, the rest point set so the pull is μ pn.
+                let kt = ks * wn[i];
+                let el = stv;
+                let trial = el.map(|v| -kt * v);
                 let tn = dot(trial, trial).sqrt();
                 let lim = s.mu * pn.max(0.0);
-                if state[i] == State::Stick && tn <= lim * (1.0 + 1e-9) {
+                if tn <= lim * (1.0 + 1e-9) {
                     next[i] = State::Stick;
+                    nsp[i] = [0.0; 3];
                     for c in 0..3 {
                         f[c] += trial[c];
                     }
@@ -303,11 +313,8 @@ pub(crate) fn solve(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], presc:
                     // Slides: the rest point moves so the spring pulls exactly μ pn, against the
                     // way it slides.
                     next[i] = State::Slide;
-                    // The load goes on at once, so it slides along its whole slide (the way it has
-                    // moved along the face), or along this round's pull if it has not moved.
-                    let w = if dot(stv, stv).sqrt() > 1e-12 * scale { stv } else { el };
-                    let d = w.map(|v| v / dot(w, w).sqrt().max(1e-300));
-                    nsp[i] = std::array::from_fn(|c| stv[c] - lim / (ks * wn[i]) * d[c]);
+                    let d = el.map(|v| v / dot(el, el).sqrt().max(1e-300));
+                    nsp[i] = std::array::from_fn(|c| stv[c] - lim / kt * d[c]);
                     for c in 0..3 {
                         f[c] -= lim * d[c];
                     }
@@ -327,8 +334,11 @@ pub(crate) fn solve(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], presc:
         sp = nsp;
         last = Some((u, st, fnode, fn_, fs));
         if phase == 0 && !changed && it > 0 {
-            // Pressing settled without friction: friction on, each touching node sliding at μ pn
-            // along its slide (sticking if it has not moved).
+            // Pressing settled without friction: friction on. Each touching node is tried with its
+            // spring at rest where it first touched: it holds if the pull from there is within
+            // μ pn, else it slides on from where it slid to, at μ pn (0.10.23: every node that had
+            // moved at all was set sliding, and with the stiff sticking spring none came back, so a
+            // contact that holds came out at μ pn).
             let (u0, _, _, fn0, _) = last.as_ref().ok_or("Contact could not be solved.")?;
             for (i, s) in sl.iter().enumerate() {
                 if state[i] == State::Open || s.mu <= 0.0 {
@@ -336,12 +346,13 @@ pub(crate) fn solve(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], presc:
                 }
                 let stv = tang(s, u0);
                 let l = dot(stv, stv).sqrt();
-                if l > 1e-12 * scale && fn0[i] > 0.0 {
+                let (kt, lim) = (ks * wn[i], s.mu * fn0[i].max(0.0));
+                if kt * l > lim {
                     state[i] = State::Slide;
-                    sp[i] = std::array::from_fn(|c| stv[c] - s.mu * fn0[i] / (ks * wn[i]) * stv[c] / l);
+                    sp[i] = std::array::from_fn(|c| stv[c] - lim / kt * stv[c] / l);
                 } else {
                     state[i] = State::Stick;
-                    sp[i] = stv;
+                    sp[i] = [0.0; 3];
                 }
             }
             phase = 1;
