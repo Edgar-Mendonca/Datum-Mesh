@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Yielding solids with large movements check every Newton step: the 3D tube crush follows its fold to 97 % of the crush (it stopped at 46 %)",
     "Shear deformation in beams (Timoshenko), for deep beams, checked against beam theory to 1e-9",
     "Friction that holds: a contact that should stick no longer slides at μN after the faces first moved without friction",
     "Proved against an open solver: the same meshes solved by CalculiX agree to within 1e-7 to 1e-4; an audit of the solvers against their methods found and fixed nine faults, each now with a test, and says what it left open",
@@ -76,11 +77,10 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.25–0.10.26",
-      "title": "The audit's open items",
+      "v": "0.10.26",
+      "title": "The audit's last open item",
       "when": "Next",
       "items": [
-        "The 3D tube crush settling",
         "Tetrahedron convergence, tiny strains and speed"
       ]
     },

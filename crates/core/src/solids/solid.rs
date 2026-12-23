@@ -2201,14 +2201,35 @@ pub(super) fn plastic_large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool],
                     Err(_) => break,
                 },
             };
+            // The step: the whole Newton step if it lowers the out-of-balance, else halved until it
+            // does (a backtracking line search, Armijo's test), at most to a sixteenth, keeping the
+            // best (0.10.25, the audit: any step that turned no element inside out was taken, and
+            // the section swung between elastic and plastic from one iteration to the next). A step
+            // that turns an element inside out is halved down to a thousandth, as before.
             let mut s = 1.0;
+            let mut best_step: Option<(f64, Vec<f64>)> = None;
             loop {
                 let trial: Vec<f64> = (0..n).map(|i| if held[i] { ut[i] } else { ut[i] + s * du[i] }).collect();
-                if eval(&trial, &hist, false).is_some() || s < 1e-3 {
-                    ut = trial;
-                    break;
+                match eval(&trial, &hist, false) {
+                    Some((ft, _, _)) => {
+                        let rt = (0..n).filter(|&i| !held[i]).map(|i| (target * sys.f[i] - ft[i]).powi(2)).sum::<f64>().sqrt();
+                        if best_step.as_ref().is_none_or(|b| rt < b.0) {
+                            best_step = Some((rt, trial));
+                        }
+                        if rt <= (1.0 - 1e-4 * s) * rn || s < 1.0 / 16.0 {
+                            break;
+                        }
+                    }
+                    None if s < 1e-3 => {
+                        best_step.get_or_insert((f64::INFINITY, trial));
+                        break;
+                    }
+                    None => {}
                 }
                 s /= 2.0;
+            }
+            if let Some((_, t)) = best_step {
+                ut = t;
             }
         }
         match done {

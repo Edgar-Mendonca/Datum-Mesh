@@ -6,7 +6,7 @@
 | | |
 | --- | --- |
 | **Product** | Datum Mesh: one open-source platform for structural and finite-element analysis (frames, plates, solids, heat, vibration; linear and nonlinear, static and dynamic), our own solver that proves its answers. Vision: `docs/VISION.md` |
-| **Current version** | 0.10.24 (2026-12-23) |
+| **Current version** | 0.10.25 (2026-12-23) |
 | **Repo** | `Edgar-Mendonca/Datum-Mesh` · branch `claude/upbeat-maxwell-xxve2b` (the first branch pushed, so the default branch) |
 | **Stack** | Rust engine (`crates/core`, own solver), Tauri 2, SolidJS + strict TypeScript; no Python, no external solvers in 0.1 |
 | **Identifier** | `com.edgarmendonca.datummesh` · files `.dmesh` (JSON, `format` 1) · installer `DatumMesh-x.y.z-setup.exe` + `SHA256SUMS.txt` |
@@ -434,7 +434,8 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 | 0.10.22 | Audit and proof: the solvers read against their methods (9 faults fixed with tests, 4 left open and listed), side by side with CalculiX (`ccx.rs`, docs/verification/calculix.md), tension-only 3D and plates joined to beams verified, the record from the release build. Not done: speed work, the tube crush settling | ✅ |
 | 0.10.23 | Friction that holds after the faces first slid (one tangential spring; return mapping from the step's start each round) | ✅ |
 | 0.10.24 | Shear deformation in beams (Timoshenko), a model setting, off by default; benchmark 46 | ✅ |
-| 0.10.25–0.10.26 | The audit's open items (the user, 2026-12-23: "fix issues first and keep the series 0.10.x"): the 3D tube crush; tetrahedron convergence, tiny strains, speed | 🔜 |
+| 0.10.25 | The 3D tube crush: a residual-checked line search in `plastic_large3` (97 % of the crush, was 46 %) | ✅ |
+| 0.10.26 | Tetrahedron convergence, tiny strains, speed | 🔜 |
 | 0.11.x | Every new module (the user, 2026-12-22): materials (Johnson–Cook, kinematic hardening, more rubber models), setup on named faces, more analyses; swept hexahedra, refinement by itself, job queue, Python; a shared field solver, then heat and stress together; current flow, electrostatics and Joule heating; acoustics; piezoelectrics. Each with its benchmarks. The releases after are fixes and checks | ⬜ |
 | 0.10.x–0.15 | Phase B, in `docs/PLAN-1.0.md`: view controls and results tree; materials; setup (load curves, tie, coupling, connectors); nonlinear buckling, transient heat, crash; mesh (hexahedra, refinement); solve (job queue, scripting) | ⬜ |
 | 1.0 | Design checks to a standard that is free to use (no licensed standards); several models per file; every item of the plan working | ⬜ |
@@ -679,6 +680,8 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 - **0.10.23 (2026-12-23, the user: "Fix issues first and keep series of version 0.10.xxx").** Plan: 0.10.23 friction, 0.10.24 Timoshenko beams, 0.10.25 the 3D tube crush, 0.10.26 tetrahedra, tiny strains, speed. Friction fixed in `contact.rs` after three tries (see the decision); benchmark 36 gains the 0.1 µm nudge (3.4 kN, μ-independent to 0.1 %, settles) and keeps the drag (μN) and the push (exact).
 
 - **0.10.24 (2026-12-23).** Timoshenko beams (see the decision). 0.10.23's first CI failed the startup size check by a few bytes (CI measures a little more than this machine): a part's Results page moved to `resultspage.tsx` (lazy), startup 472 kB; 0.10.23 released after a green CI. Benchmark 46 (deep cantilever 2D and 3D, held beam uniform and triangular).
+
+- **0.10.25 (2026-12-23).** `solid.rs` `plastic_large3`: Armijo backtracking on the free out-of-balance (whole step, halved to 1/16, best kept; inverted trials halved to 1/1000 as before). Tube crush (`cad` test `tube_crush_collapses`, release): 29 increments, 17 halvings, 306 s, to 97.0 % (was 30, 22, 241 s, 46.3 %); peak 57.33 kN against σy A 57.30. The first-try predictor of 0.10.22 stays out. Gap added: large-strain 3D plasticity (Green strain, small-strain return, no B/F-bar).
 
 ## 5. Known limits (0.10.1)
 - Everything dimmed in the window is planned, not built: its dialog shows what it will ask, and nothing in it runs.

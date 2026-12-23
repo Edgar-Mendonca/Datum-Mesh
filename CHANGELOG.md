@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.25 — 2026-12-23
+
+The 3D tube crush goes on (the third of the 0.10.22 audit's open items).
+
+- **The large-deformation step of yielding solids now checks each Newton step.** It takes the whole step if that lowers the out-of-balance, else halves it until it does (a backtracking line search). Before, any step that turned no element inside out was taken, so the section swung between elastic and plastic from one iteration to the next.
+- **The modelled tube** (radius 20 mm, wall 2 mm, 60 mm long, crushed 15 mm):
+  - It now follows the fold to 97 % of the crush, where it stopped at 46 %.
+  - Its first increment is halved 3 times instead of 6.
+  - Its peak force, 57.33 kN, matches the squash load σy A = 57.30 kN.
+  - It now takes 306 s instead of 241 s (release build), because it goes twice as far.
+- Still to do, and now listed in Help › Verification:
+  - The 3D yielding step measures strain with Green's tensor and a small-strain return, so it is approximate at large strain.
+  - Its tetrahedra have no treatment for flow that keeps volume.
+
 ## 0.10.24 — 2026-12-23
 
 Shear in deep beams (the second of the 0.10.22 audit's open items).
