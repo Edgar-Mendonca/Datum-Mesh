@@ -20,7 +20,7 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { Model, SpaceMember, Target, clean, isSolidA, solidDisp, invoke } from "./api";
 import { solved, sketch, sketchPick, setSketchPick, model, sel, setSel, tool, setTool, act, spaceRes, stale, show, themeTick, opts, toast, setEdgeSel, modes, modeOn, modeSel, phase, solidRes, shownLoad } from "./store";
-import { palette, BANDS, curField, rangeOf } from "./parts";
+import { palette, nb, curField, rangeOf, outsideGrey, GREY, solidMask, shownVals } from "./parts";
 import { outline, edgePts, inside } from "./geom";
 import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember, popShown } from "./panels";
 import { fmt, unit } from "./units";
@@ -32,6 +32,18 @@ import { toD } from "./axes";
 import { C } from "./cmds";
 import { P3, at3, span3, dlen, deform3, vals, q3, range3, cut, pq, plateRange } from "./space3";
 import { plate3 } from "./plane3";
+
+/** The colour bands as a texture (0.10.21): each point carries its value as a texture coordinate, so a
+ * band's edge falls exactly where the value crosses it, not blurred between corners. Texels 0 and n+1
+ * are grey, for values outside a range the person fixed. Smooth bands are read with linear filtering. */
+const bandMap = (cs: string[], grey: boolean, rg: [number, number]) => {
+  const n = cs.length, px = new Uint8Array((n + 2) * 4), o = { r: 0, g: 0, b: 0 };
+  [GREY, ...cs, GREY].forEach((c, i) => { new THREE.Color(c).getRGB(o, THREE.SRGBColorSpace); px.set([o.r * 255, o.g * 255, o.b * 255, 255].map(Math.round), 4 * i); });
+  const tex = new THREE.DataTexture(px, n + 2, 1, THREE.RGBAFormat);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.magFilter = tex.minFilter = opts().smooth ? THREE.LinearFilter : THREE.NearestFilter; tex.needsUpdate = true;
+  const span = rg[1] - rg[0] || 1, e = 1e-4;
+  return { tex, u: (v: number) => { const t = (v - rg[0]) / span; if (grey && t < -e) return 0.5 / (n + 2); if (grey && t > 1 + e) return (n + 1.5) / (n + 2); return (1 + Math.max(e, Math.min(1 - e, t)) * n) / (n + 2); } };
+};
 import { modeAmp } from "./modes";
 
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || "#888";
@@ -504,20 +516,19 @@ export const View3D = () => {
       // A mode is shown: it is drawn, swinging, by the mode effect below.
     } else if (r && r.surface.nodes.length) {
       const fd = curField(), fld = r.fields.find(f => f.key === fd.key) ?? r.fields[0];
-      const cs = palette(opts().contours, fd.reverse).map(c => new THREE.Color(c)), rg = rangeOf(fd, fld.v) ?? [fld.min, fld.max];
+      const mask = solidMask(r.surface), rg = rangeOf(fd, shownVals(fld.v, r.surface.tris, mask)) ?? [fld.min, fld.max], bm = bandMap(palette(opts().contours, fd.reverse), outsideGrey(fd), rg);
       const disp = solidDisp(r), dmax = Math.max(0, ...solidDisp(solved(r)).map(d => Math.hypot(d[0], d[1], d[2])));
       solidF = show().deformed && r.kind === "solid" && r.large ? show().scale : show().deformed && dmax > 1e-12 * size ? (() => { const f = 0.08 * size / dmax, p = 10 ** Math.floor(Math.log10(f)), k = f / p; return (k >= 5 ? 5 : k >= 2 ? 2 : 1) * p * show().scale; })() : 0;
-      const pos = new Float32Array(r.surface.nodes.length * 3), col = new Float32Array(r.surface.nodes.length * 3);
+      const pos = new Float32Array(r.surface.nodes.length * 3), uv = new Float32Array(r.surface.nodes.length * 2);
       r.surface.nodes.forEach((p, i) => {
         const d = disp[i];
         for (let k = 0; k < 3; k++) pos[3 * i + k] = p[k] + d[k] * solidF;
-        const c = cs[Math.max(0, Math.min(BANDS - 1, Math.floor((fld.v[i] - rg[0]) / ((rg[1] - rg[0]) || 1) * BANDS)))];
-        col[3 * i] = c.r; col[3 * i + 1] = c.g; col[3 * i + 2] = c.b;
+        uv[2 * i] = bm.u(fld.v[i]); uv[2 * i + 1] = 0.5;
       });
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
-      g.setIndex(r.surface.tris.flat());
+      g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+      g.setIndex(mask ? r.surface.tris.filter((_, k) => mask[k]).flat() : r.surface.tris.flat());
       g.computeVertexNormals();
       // The cutting plane (0.3.2): the part beyond it hidden, the inside drawn on the plane.
       const ct = cut(), vol = r.volume, ax = { x: 0, y: 1, z: 2, off: -1 }[ct.axis];
@@ -530,8 +541,7 @@ export const View3D = () => {
         clip = [new THREE.Plane(nrm, c)];
         renderer.localClippingEnabled = true;
         const vs = vol.v[fi] ?? [], cp: number[] = [], cc: number[] = [];
-        const colour = (v: number) => cs[Math.max(0, Math.min(BANDS - 1, Math.floor((v - rg[0]) / ((rg[1] - rg[0]) || 1) * BANDS)))];
-        const put = (i: number, j: number) => { const a = q[i][ax] - c, b = q[j][ax] - c, s2 = a / (a - b); for (let k = 0; k < 3; k++) cp.push(q[i][k] + (q[j][k] - q[i][k]) * s2); const col = colour(vs[i] + (vs[j] - vs[i]) * s2); cc.push(col.r, col.g, col.b); };
+        const put = (i: number, j: number) => { const a = q[i][ax] - c, b = q[j][ax] - c, s2 = a / (a - b); for (let k = 0; k < 3; k++) cp.push(q[i][k] + (q[j][k] - q[i][k]) * s2); cc.push(bm.u(vs[i] + (vs[j] - vs[i]) * s2), 0.5); };
         for (const tt of vol.tets) {
           const up = tt.filter(i => q[i][ax] > c), dn = tt.filter(i => q[i][ax] <= c);
           if (up.length === 0 || dn.length === 0) continue;
@@ -541,11 +551,11 @@ export const View3D = () => {
         if (cp.length) {
           const cg = new THREE.BufferGeometry();
           cg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(cp), 3));
-          cg.setAttribute("color", new THREE.BufferAttribute(new Float32Array(cc), 3));
-          world.add(new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide })));
+          cg.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(cc), 2));
+          world.add(new THREE.Mesh(cg, new THREE.MeshBasicMaterial({ map: bm.tex, side: THREE.DoubleSide })));
         }
       }
-      const surf = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide, clippingPlanes: clip }));
+      const surf = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: bm.tex, side: THREE.DoubleSide, clippingPlanes: clip }));
       surf.userData.pick = true;
       world.add(surf);
       if (show().mesh) world.add(new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: new THREE.Color(ink), transparent: true, opacity: 0.18, clippingPlanes: clip })));
@@ -736,7 +746,7 @@ export const View3D = () => {
     // The deflected shape, coloured by the chosen result.
     if (showRes && r && !mode3()) {
       const pts: number[] = [], cs: number[] = [];
-      const colourOf = (v: number) => { if (!rg || q === "none") return new THREE.Color(ink); const t = (v - rg[0]) / (rg[1] - rg[0]); return cols[Math.max(0, Math.min(BANDS - 1, Math.floor(t * BANDS)))]; };
+      const colourOf = (v: number) => { if (!rg || q === "none") return new THREE.Color(ink); const t = (v - rg[0]) / (rg[1] - rg[0]); return cols[Math.max(0, Math.min(nb() - 1, Math.floor(t * nb())))]; };
       for (const mr of r.members) {
         const b = m.members.find(x => x.id === mr.id); if (!b) continue;
         const a = P.get(b.a)!, v = vals(mr, q), ex = mr.axes[0];
@@ -758,7 +768,7 @@ export const View3D = () => {
       pr.nodes.forEach((p, i) => {
         const d = show().deformed ? pr.disp[i] : [0, 0, 0];
         for (let k = 0; k < 3; k++) pos[3 * i + k] = p[k] + d[k] * f;
-        const c = cols[Math.max(0, Math.min(BANDS - 1, Math.floor((fl.v[i] - prg[0]) / ((prg[1] - prg[0]) || 1) * BANDS)))];
+        const c = cols[Math.max(0, Math.min(nb() - 1, Math.floor((fl.v[i] - prg[0]) / ((prg[1] - prg[0]) || 1) * nb())))];
         col[3 * i] = c.r; col[3 * i + 1] = c.g; col[3 * i + 2] = c.b;
       });
       const g = new THREE.BufferGeometry();
@@ -1279,7 +1289,7 @@ export const View3D = () => {
       ms.s.nodes.forEach((p, i) => {
         const d = ms.d[i], a = Math.hypot(d[0], d[1], d[2]);
         for (let c = 0; c < 3; c++) pos[3 * i + c] = p[c] + d[c] * k;
-        const cc = cs[Math.max(0, Math.min(BANDS - 1, Math.floor(a * BANDS)))];
+        const cc = cs[Math.max(0, Math.min(nb() - 1, Math.floor(a * nb())))];
         col[3 * i] = cc.r; col[3 * i + 1] = cc.g; col[3 * i + 2] = cc.b;
       });
       const g = new THREE.BufferGeometry();
@@ -1299,7 +1309,7 @@ export const View3D = () => {
       pn.forEach((p, i) => {
         const d = pdisp[i], a = Math.hypot(d[0], d[1], d[2]);
         for (let c = 0; c < 3; c++) pos[3 * i + c] = p[c] + d[c] * k;
-        const cc = cs[Math.max(0, Math.min(BANDS - 1, Math.floor(a * BANDS)))];
+        const cc = cs[Math.max(0, Math.min(nb() - 1, Math.floor(a * nb())))];
         col[3 * i] = cc.r; col[3 * i + 1] = cc.g; col[3 * i + 2] = cc.b;
       });
       const g = new THREE.BufferGeometry();

@@ -1746,14 +1746,31 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
     });
     let mut tris = vec![];
     let mut tface = vec![];
+    // Each triangle's piece (0.10.21): its solid when the mesh knows them, else its material.
+    let by_body = !ms.bodies.is_empty() && ms.el_body.len() == ms.tets.len();
+    let mut pieces: Vec<String> = if by_body { ms.bodies.clone() } else { vec![] };
+    let mut piece = vec![];
     let mut owner: HashMap<(u32, u32), Vec<(usize, [u32; 3])>> = HashMap::new();
     for (fi, fs) in ms.faces.iter().enumerate() {
         for &(e, k) in &fs.facets {
             let f = ms.facet(e as usize, k as usize);
+            let pc = if by_body {
+                ms.el_body[e as usize]
+            } else {
+                let name = format!("#{}", mat_of(ms, e as usize));
+                match pieces.iter().position(|x| *x == name) {
+                    Some(i) => i as u32,
+                    None => {
+                        pieces.push(name);
+                        (pieces.len() - 1) as u32
+                    }
+                }
+            };
             let parts: Vec<[u32; 3]> = if f.len() == 6 { vec![[f[0], f[3], f[5]], [f[3], f[1], f[4]], [f[5], f[4], f[2]], [f[3], f[4], f[5]]] } else { vec![[f[0], f[1], f[2]]] };
             for p in parts {
                 tris.push(p.map(|q| idx(q as usize, &mut ids)));
                 tface.push(fi as u32);
+                piece.push(pc);
             }
             for (a, b, mid) in [(0, 1, 3), (1, 2, 4), (2, 0, 5)] {
                 let key = (f[a].min(f[b]), f[a].max(f[b]));
@@ -1778,7 +1795,10 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
         }
     }
     let nodes = ids.iter().map(|&n| ms.nodes[n]).collect();
-    (Surface { nodes, tris, lines }, ids, tface)
+    if pieces.len() < 2 {
+        (pieces, piece) = (vec![], vec![]);
+    }
+    (Surface { nodes, tris, lines, piece, pieces }, ids, tface)
 }
 
 /// What the window needs of an imported mesh to draw it and pick its faces (the whole mesh stays
@@ -1886,6 +1906,27 @@ fn quality(ms: &TetMesh) -> Quality {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_drawn_triangle_knows_its_solid() {
+        // Two bars end to end (display groups, 0.10.21): every surface triangle names the solid of
+        // its element, and the end faces at x = 0 and x = 1 belong to Bar1 and Bar2.
+        let mut ms = grid([4, 1, 1], 2, |q| q).unwrap();
+        ms.bodies = vec!["Bar1".into(), "Bar2".into()];
+        ms.el_body = ms.tets.iter().map(|el| u32::from(el.iter().take(4).map(|&n| ms.nodes[n as usize][0]).sum::<f64>() / 4.0 > 0.5)).collect();
+        let (s, _) = surface(&ms);
+        assert_eq!(s.pieces, ["Bar1", "Bar2"]);
+        assert_eq!(s.piece.len(), s.tris.len());
+        for (t, &p) in s.tris.iter().zip(&s.piece) {
+            let x = t.iter().map(|&n| s.nodes[n as usize][0]).sum::<f64>() / 3.0;
+            assert_eq!(p, u32::from(x > 0.5), "triangle at x = {x}");
+        }
+        // One solid: nothing to group.
+        ms.bodies.clear();
+        ms.el_body.clear();
+        let (s, _) = surface(&ms);
+        assert!(s.pieces.is_empty() && s.piece.is_empty());
+    }
 
     #[test]
     fn the_fourteen_point_rule_is_exact_to_degree_five() {

@@ -1315,6 +1315,8 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .legend.rleg small, .legend.rleg .muted { color: #A9B8C5; }
 .legend.rleg span { color: #E8EEF3; }
 .legend.rleg select, .legend.rleg .fpick { width: 100%; min-width: 0; background: #1E2C3A; color: #F1F5F8; border: 1px solid #3A4B5C; font: 600 12px var(--sans); }
+/* 0.10.21: drawn by the window, so every web view shows the dark box with its light text (one drew a white box). */
+.legend.rleg select { -webkit-appearance: none; appearance: none; padding-right: 24px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%23A9B8C5'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 8px center; }
 .legend.rleg .seg { background: #1E2C3A; border-color: #3A4B5C; }
 .legend.rleg .seg button { color: #CBD6DF; }
 .legend.rleg .seg button.on { background: #0F6E8C; color: #fff; }
@@ -1327,7 +1329,10 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 /* The bands, highest at the top, each value at its lower edge. */
 .legend.rleg .cbar { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; margin: 4px 0 8px; height: auto; overflow: visible; background: none; border-radius: 0; min-width: 0; }
 .legend.rleg .cbar .cb { display: flex; flex-direction: column-reverse; padding: 0 0 0 0; }
-.legend.rleg .cbar .cb i { width: 18px; height: 13px; }
+.legend.rleg .cbar .cb i { width: 18px; height: var(--bh, 13px); }
+.cbar .gkey { display: inline-flex; align-items: center; gap: 4px; margin-left: 8px; }
+.cbar .gkey i { width: 10px; height: 10px; display: inline-block; }
+.cbar em .lnk { margin-left: 8px; font: 500 11px var(--sans); }
 .legend.rleg .cbar .cb small, .legend.rleg .cbar .cb b small { top: auto; bottom: -6px; left: 24px; transform: none; color: #E8EEF3; font: 10.5px var(--mono); }
 .legend.rleg .cbar .cb b { height: 0; width: 18px; display: block; }
 .legend.rleg .cbar .cb b small { bottom: -6px; }
@@ -1682,3 +1687,48 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .ps0 { text-align: left; } .ps1 { text-align: center; } .ps2 { text-align: right; }
 .ps0, .ps1, .ps2 { display: flex; gap: 8px; align-items: center; overflow: hidden; }
 .ps1 { justify-content: center; } .ps2 { justify-content: flex-end; }
+/* Colour Bands (0.10.21). */
+.bandn { display: inline-flex; align-items: center; gap: 10px; }
+.bandn input { width: 160px; }
+.bandprev { display: flex; height: 14px; margin: 10px 0 0; border: 1px solid var(--line); }
+.bandprev i { flex: 1; }
+/* The results tree's extremes (0.10.21). */
+.rwhere { display: flex; flex-direction: column; gap: 1px; margin: 0 0 4px 30px; color: var(--muted); font-family: var(--mono); font-size: 10.5px; }
+.legend .shownline { display: flex; align-items: center; gap: 6px; font-size: 11.5px; margin: 2px 0 4px; }
+.legend .shownline .lnk { margin-left: auto; }
+/* Display Groups (0.10.21). */
+.gpieces { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.gpieces .gbtns { display: inline-flex; gap: 10px; margin-left: 6px; }
+.gbox, .gsave { display: inline-flex; gap: 6px; align-items: center; }
+.gsave button { white-space: nowrap; }
+.gbox input { width: 90px; }
+.glist { display: flex; flex-direction: column; gap: 2px; }
+.glist .grow2 { display: flex; align-items: center; gap: 10px; }
+.glist .grow2 .x { margin-left: auto; }
+/* Graphs (0.10.21). */
+.chart { margin: 4px 0 6px; }
+svg.curve .grid { stroke: var(--line); stroke-width: 1; }
+svg.curve .hover line { stroke: var(--muted); stroke-dasharray: 3 3; }
+svg.curve .hover circle { fill: var(--amber, #c48a16); }
+.chart .readout { margin: 0 0 4px; text-align: center; color: var(--muted); min-height: 1.4em; }
+.gtools { display: inline-flex; gap: 8px; margin: 2px 0 6px; }
+/* Report builder (0.10.21). */
+.rbuild { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.rbrow { display: flex; align-items: center; justify-content: space-between; }
+.rbmv { display: inline-flex; gap: 2px; }
+.rbmv .x { width: 22px; height: 20px; font-size: 12px; }
+.rbmv .x:disabled { opacity: .3; }
+.rbfields { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: center; margin: 4px 0; }
+.rbnotes { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; }
+.rbnotes textarea { width: 100%; resize: vertical; }
+.rbnote { white-space: pre-wrap; }
+img.rbview { max-width: 100%; height: auto; border: 1px solid #d5dde3; }
+.rbgaps { margin: 4px 0 0 18px; padding: 0; }
+.rbdet { margin: 0 0 12px; }
+.rbdet .rbuild { max-width: 460px; }
+.gpiece { display: inline-flex; align-items: center; gap: 4px; }
+.gpiece .lnk { font-size: 11px; }
+.legend.rleg .shownline { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 4px 8px; color: #E8EEF3; font: 11.5px var(--sans); }
+.legend.rleg .shownline > svg { width: 14px; height: 14px; flex: none; }
+.legend.rleg .shownline span { flex: 1 1 160px; }
+.legend.rleg .shownline .lnk { color: #9CD3E6; margin-left: 0; }

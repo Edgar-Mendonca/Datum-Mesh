@@ -229,9 +229,13 @@ pub fn mesh(m: &Model) -> Result<Assembled, String> {
         let off = all.nodes.len() as u32;
         part_nodes.push(all.nodes.len()..all.nodes.len() + pm.nodes.len());
         all.nodes.extend(pm.nodes);
+        // 0.10.21: each element's part by name, so the results can be shown part by part.
+        all.bodies.push(p.name.clone());
+        let bi = (all.bodies.len() - 1) as u32;
         for el in pm.tets {
             all.tets.push(el.into_iter().map(|q| q + off).collect());
             all.mats.push(p.material);
+            all.el_body.push(bi);
         }
         for (mut name, t, tris) in pm.named {
             while target_of.contains_key(&name) {
@@ -460,6 +464,20 @@ mod tests {
                 })
                 .sum();
             assert!((vol - 0.5).abs() < 1e-12, "{ids:?} {vol}");
+        }
+    }
+
+    #[test]
+    fn each_part_is_its_own_piece_of_the_drawn_surface() {
+        // 0.10.21 (display groups): two blocks side by side, of one material: the drawn surface
+        // still tells them apart, by the parts' names.
+        let d = parts(&[(Geom::rect(0.0, 0.0, 0.2, 0.1), 0.1, 0.0, [0.0; 3], [0.0; 3]), (Geom::rect(0.0, 0.0, 0.2, 0.1), 0.1, 0.0, [0.5, 0.0, 0.0], [0.0; 3])]);
+        let a = mesh(&d.m).unwrap();
+        let (s, _) = crate::solids::tet::surface(&a.mesh);
+        assert_eq!(s.pieces, ["P1", "P2"]);
+        for (t, &p) in s.tris.iter().zip(&s.piece) {
+            let x = t.iter().map(|&n| s.nodes[n as usize][0]).sum::<f64>() / 3.0;
+            assert_eq!(p, u32::from(x > 0.35));
         }
     }
 

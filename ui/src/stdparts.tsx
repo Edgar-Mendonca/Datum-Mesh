@@ -29,7 +29,7 @@ const KINDS: [Kind, string, string, string][] = [
   ["pin", "Dowel pins", "pinpart", "A plain cylinder"],
 ];
 /** Still to come in the library, with the release that brings them. */
-const PLANNED: [string, string, string][] = [["Socket head screws", "bolt", "0.13"], ["Ball bearings", "bearing", "0.13"], ["Shaft keys", "rect", "0.13"], ["Springs and rubber mounts", "spring", "0.13"]];
+const PLANNED: [string, string, string][] = [["Socket head screws", "bolt", "0.11"], ["Ball bearings", "bearing", "0.11"], ["Shaft keys", "rect", "0.11"], ["Springs and rubber mounts", "spring", "0.11"]];
 
 const [kind, setKind] = createSignal<Kind>("bolt");
 const [size, setSize] = createSignal("M12");

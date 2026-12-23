@@ -27,8 +27,11 @@ struct Options {
     snap: bool,
     grid: bool,
     rulers: bool,
-    /// Contour colours: "rainbow" (blue to red) or "viridis" (colour-blind safe).
+    /// Contour colours: "rainbow" (blue to red), "viridis" (colour-blind safe) or "coolwarm".
     contours: String,
+    /// How many colour bands (6 to 24, 0.10.21), and whether they are drawn smooth.
+    bands: u32,
+    smooth: bool,
     paper: String,
     landscape: bool,
     company: String,
@@ -36,13 +39,15 @@ struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { autosave: 5, beta: false, theme: "auto".into(), open_last: false, units: "SI".into(), snap: true, grid: true, rulers: true, contours: "rainbow".into(), paper: "A4".into(), landscape: true, company: String::new() }
+        Self { autosave: 5, beta: false, theme: "auto".into(), open_last: false, units: "SI".into(), snap: true, grid: true, rulers: true, contours: "rainbow".into(), bands: 12, smooth: false, paper: "A4".into(), landscape: true, company: String::new() }
     }
 }
 
 struct App {
     doc: Doc,
     opts: Options,
+    /// The last results solved, with the model they were solved for (0.10.21: for export).
+    last: Option<Box<(Model, datum_core::Results)>>,
 }
 
 struct St(Mutex<App>);
@@ -502,7 +507,23 @@ fn stop_solve() -> bool {
 #[tauri::command]
 async fn solve(app: AppHandle, st: State<'_, St>, which: Option<datum_core::cases::Which>) -> R<serde_json::Value> {
     let m = st.lock().doc.m.clone();
-    watched(app, move || datum_core::solve_for(&m, which).map(|r| small(&r))).await?
+    let (m2, r) = watched(app, move || datum_core::solve_for(&m, which).map(|r| (m, r))).await??;
+    let v = small(&r);
+    st.lock().last = Some(Box::new((m2, r)));
+    Ok(v)
+}
+
+/// Results › Export (0.10.21): the last results solved, written by the engine as CSV or as a VTU
+/// file, saved where the person picks.
+#[tauri::command]
+async fn export_results(app: AppHandle, st: State<'_, St>, format: datum_core::export::Format) -> R<Option<String>> {
+    let (text, name) = {
+        let a = st.lock();
+        let Some(l) = a.last.as_ref() else { return Err("Solve first: there are no results to export yet.".into()) };
+        let ext = if format == datum_core::export::Format::Csv { "csv" } else { "vtu" };
+        (datum_core::export::write(&l.0, &l.1, format), format!("{} results.{ext}", if l.0.name.trim().is_empty() { "Model" } else { l.0.name.trim() }))
+    };
+    save_as(&app, &name, text.as_bytes())
 }
 
 /// Combinations by rule (0.10.3): what the rule would make from the model's cases, before it is
@@ -688,13 +709,18 @@ async fn save(app: AppHandle, st: State<'_, St>, cad: State<'_, CadSt>, as_new: 
 /// Saves a picture or a file the window made (SVG text, PNG data URL, CSV text).
 #[tauri::command]
 async fn save_file(app: AppHandle, name: String, data: String) -> R<Option<String>> {
-    let ext = name.rsplit('.').next().unwrap_or("txt").to_string();
-    let Some(path) = app.dialog().file().add_filter(ext.to_uppercase(), &[&ext]).set_file_name(&name).blocking_save_file().and_then(|f| f.into_path().ok()) else { return Ok(None) };
     let bytes = match data.strip_prefix("data:").and_then(|d| d.split_once(";base64,")) {
         Some((_, b64)) => base64_decode(b64)?,
         None => data.into_bytes(),
     };
-    write_safely(&path, &bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
+    save_as(&app, &name, &bytes)
+}
+
+/// Ask where to save a file named `name` (its extension the filter), and write it there safely.
+fn save_as(app: &AppHandle, name: &str, bytes: &[u8]) -> R<Option<String>> {
+    let ext = name.rsplit('.').next().unwrap_or("txt").to_string();
+    let Some(path) = app.dialog().file().add_filter(ext.to_uppercase(), &[&ext]).set_file_name(name).blocking_save_file().and_then(|f| f.into_path().ok()) else { return Ok(None) };
+    write_safely(&path, bytes).map_err(|e| format!("Could not save {}: {e}", path.display()))?;
     Ok(Some(path.display().to_string()))
 }
 
@@ -932,7 +958,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let opts: Options = options_file(app.handle()).and_then(|f| std::fs::read_to_string(f).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
-            let a = App { doc: Doc::new(Model::new(Analysis::Frame)), opts };
+            let a = App { doc: Doc::new(Model::new(Analysis::Frame)), opts, last: None };
             let m = fresh(&a, Model::new(Analysis::Frame));
             app.manage(St(Mutex::new(App { doc: Doc::new(m), ..a })));
             app.manage(CadSt(Mutex::new(datum_cad::Cad::new())));
@@ -951,7 +977,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             stop_solve,
             cad_run, cad_scene, cad_outline_open, cad_outline_apply, cad_frame2d_apply, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
-            options, set_options, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update
+            options, set_options, export_results, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update
         ])
         .run(tauri::generate_context!())
         .expect("Datum Mesh failed to start");

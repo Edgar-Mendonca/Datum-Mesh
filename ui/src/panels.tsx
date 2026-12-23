@@ -4,6 +4,8 @@ import { cad, cadRun, meshOld, setMeshOld } from "./cad";
 import { geoMesh, faceLabel } from "./study";
 import { selFeature, setSelFeature, editFeature, featureMenu, bodyMenu, kindIcon, rolledBack } from "./history";
 const DMInsp = lazy(() => import("./design").then(k => ({ default: k.DMInsp })));
+// The results tree (0.10.21: loaded when results are first shown, to keep startup small).
+const ResultsInsp = lazy(() => import("./resinsp").then(k => ({ default: k.ResultsInsp })));
 import { For, Show, JSX, createMemo, createSignal, createEffect, createRoot, lazy, Suspense } from "solid-js";
 import { Model, Node, Member, Shape, Support, Load, Contact, SupportKind, LoadKind, Target, Geom, Part, num, parseNum, isFrame, isSolidA } from "./api";
 import { toast, setBackstage, tab, setTab, model, sel, setSel, edgeSel, setEdgeSel, act, setTool, results, stale, setView, meshed, partRes, solidRes, caseOf, openMenu, setActivePart, isShown, toggleShown } from "./store";
@@ -15,7 +17,6 @@ import { zUp, toD, fromD, AX, engineAxis, V3 } from "./axes";
 import { edgeCount, edgePts, outline, area } from "./geom";
 import { C } from "./cmds";
 import { PlannedRows } from "./planned";
-import { ResultsInsp } from "./resinsp";
 /** The properties card (0.9.1, the user): it pops up over the view when something is picked, or
  *  when opened (the model's settings from the tree's name, the results from step 6), and closes
  *  with ×, leaving the whole workspace to the model. */
@@ -250,7 +251,7 @@ export const Tree = () => {
   return (
     <aside class="tree">
       <div class="ttabs" role="tablist"><button role="tab" classList={{ on: treeTab() === "model" }} onClick={() => setTreeTab("model")}>Model</button><button role="tab" classList={{ on: treeTab() === "results" }} onClick={() => setTreeTab("results")}>Results</button><Help k="tree" /></div>
-      <Show when={treeTab() === "results"}><div class="tbody tres"><Show when={m() && results()} fallback={<p class="muted small tempty">Nothing solved yet. Solve (F5), and the results are here: each result's range (click one to show it), the balance check, the tables, graphs and report.</p>}><ResultsInsp m={m()!} /></Show></div></Show>
+      <Show when={treeTab() === "results"}><div class="tbody tres"><Show when={m() && results()} fallback={<p class="muted small tempty">Nothing solved yet. Solve (F5), and the results are here: each result's range (click one to show it), the balance check, the tables, graphs and report.</p>}><Suspense><ResultsInsp m={m()!} /></Suspense></Show></div></Show>
       <Show when={treeTab() === "model"}><label class="tfilter"><svg class="ic"><use href="#i-search" /></svg><input type="search" placeholder="Filter the tree" value={treeFilter()} onInput={e => setTreeFilter(e.currentTarget.value)} /></label></Show>
       <div class="tbody" ref={el => createEffect(() => { treeFilter(); model(); setTimeout(() => applyFilter(el, treeFilter()), 0); })} style={{ display: treeTab() === "results" ? "none" : undefined }}>
         <Show when={m()}>{mm => <>
@@ -711,7 +712,7 @@ export const Inspector = () => {
           <Show when={!sel().length && !edgeSel() && cad()?.features.some(x => x.id === selFeature())}><FeatureInsp id={selFeature()!} /></Show>
           <Show when={!sel().length && !edgeSel() && !cad()?.features.some(x => x.id === selFeature())}>
             <Show when={resultsShown()} fallback={<ModelInsp m={mm()} />}>
-              <ResultsInsp m={mm()} />
+              <Suspense><ResultsInsp m={mm()} /></Suspense>
               <details class="isub"><summary>Model settings</summary><ModelInsp m={mm()} /></details>
             </Show>
           </Show>

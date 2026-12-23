@@ -916,6 +916,17 @@ impl Default for MeshSettings {
     }
 }
 
+/// A display group (0.10.21): its name, the pieces it shows (solids by name, materials as `#id`;
+/// empty: every piece), and a box the drawing is limited to (its two opposite corners, in m).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DisplayGroup {
+    pub name: String,
+    #[serde(default)]
+    pub show: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub within: Option<[[f64; 3]; 2]>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Model {
@@ -978,6 +989,10 @@ pub struct Model {
     /// Design members (0.10.4): chains of members checked as one beam or column.
     #[serde(default)]
     pub design_members: Vec<DesignMember>,
+    /// Display groups (0.10.21): named sets of the pieces shown in the results. Only how the
+    /// results are looked at: they change nothing that is solved.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub display_groups: Vec<DisplayGroup>,
     /// The next free id (ids are unique across every kind of item).
     pub next: u32,
 }
@@ -1014,6 +1029,7 @@ impl Default for Model {
             contacts: vec![],
             body_mats: vec![],
             design_members: vec![],
+            display_groups: vec![],
             next: 1,
         }
     }

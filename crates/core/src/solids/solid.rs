@@ -30,6 +30,13 @@ pub struct Surface {
     pub nodes: Vec<[f64; 3]>,
     pub tris: Vec<[u32; 3]>,
     pub lines: Vec<[u32; 2]>,
+    /// 0.10.21, for display groups: each drawn triangle's piece (an index into `pieces`), and the
+    /// pieces' names: the solids it was meshed from (`Body1`), else its materials (`#id`). Empty
+    /// for a solid of one piece.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub piece: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pieces: Vec<String>,
 }
 
 /// The whole solid for the cutting plane (0.3.2): every node, its displacement and its value of
@@ -955,7 +962,7 @@ fn surface(sw: &Swept) -> (Surface, Vec<usize>) {
         }
     }
     let nodes = ids.iter().map(|&n| sw.at(n)).collect();
-    (Surface { nodes, tris, lines }, ids)
+    (Surface { nodes, tris, lines, ..Default::default() }, ids)
 }
 
 /// A field over the surface nodes, with its extremes over every node of the solid.

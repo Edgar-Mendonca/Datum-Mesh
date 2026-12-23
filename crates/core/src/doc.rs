@@ -128,6 +128,9 @@ pub enum Op {
     },
     SetSettings { s: Settings },
     SetMeta { name: String, notes: String },
+    /// Display groups (0.10.21): replace the model's named groups (names trimmed, empty names and
+    /// repeats dropped).
+    SetDisplayGroups { groups: Vec<crate::model::DisplayGroup> },
     /// Parts (0.6.3): move, turn or mirror parts (`copies` 0), or make `copies` copies of them
     /// with their sketches, copy k placed by the change applied k times (a mirror makes one).
     PlaceParts {
@@ -1136,6 +1139,14 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 m.rigid_floors = r;
             }
         }
+        Op::SetDisplayGroups { groups } => {
+            let mut seen = std::collections::HashSet::new();
+            m.display_groups = groups
+                .into_iter()
+                .map(|g| crate::model::DisplayGroup { name: g.name.trim().to_string(), ..g })
+                .filter(|g| !g.name.is_empty() && g.within.is_none_or(|b| b.iter().flatten().all(|v| v.is_finite())) && seen.insert(g.name.clone()))
+                .collect();
+        }
         Op::SetMeta { name, notes } => {
             let name = name.trim();
             if name.is_empty() {
@@ -1869,6 +1880,22 @@ mod tests {
         assert!(d.m.members.is_empty() && d.m.loads.is_empty());
         assert!(d.undo());
         assert_eq!(d.m.members.len(), 2);
+    }
+
+    #[test]
+    fn display_groups_are_kept_in_the_file_and_undone() {
+        // 0.10.21: names trimmed, empty and repeated names dropped, a box with a non-number dropped;
+        // the groups go through the file and back, and undo takes them away.
+        use crate::model::DisplayGroup;
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        let g = |n: &str, w: Option<[[f64; 3]; 2]>| DisplayGroup { name: n.into(), show: vec!["Body1".into()], within: w };
+        d.apply(Op::SetDisplayGroups { groups: vec![g(" Bracket ", None), g("", None), g("Bracket", None), g("Boxed", Some([[0.0; 3], [1.0, 1.0, f64::NAN]])), g("Lower half", Some([[0.0; 3], [1.0, 0.5, 1.0]]))] }).unwrap();
+        assert_eq!(d.m.display_groups.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Bracket", "Lower half"]);
+        let back: Model = serde_json::from_str(&serde_json::to_string(&d.m).unwrap()).unwrap();
+        assert_eq!(back.display_groups, d.m.display_groups);
+        d.undo();
+        assert!(d.m.display_groups.is_empty());
+        assert!(!serde_json::to_string(&d.m).unwrap().contains("display_groups"), "a model without groups saves as before");
     }
 
     #[test]

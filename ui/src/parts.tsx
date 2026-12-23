@@ -4,8 +4,8 @@
 // deformed shape, mesh lines, min/max markers, a probe that reads any point, the legend, the
 // results tables and the mesh statistics. The engine computes every value; this only draws them.
 import { legendFolded, setLegendFolded } from "./store";
-import { For, Show, createMemo, createEffect } from "solid-js";
-import { Pt, Mesh, PartResults, PlaneResults, HeatResults, Field, Model, num, clean } from "./api";
+import { For, Show, createMemo, createEffect, createSignal, createRoot, on } from "solid-js";
+import { Pt, P3, Mesh, PartResults, PlaneResults, HeatResults, Field, Model, num, clean } from "./api";
 import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, meshStale, view, setView, themeTick, setSel, modes, modeSel, modeOn, phase, modesStale, solvedFor } from "./store";
 import { modeAmp } from "./modes";
 import { toS, scale, pan } from "./canvas";
@@ -65,31 +65,73 @@ const isElem = (d: FieldDef) => show().elem && !d.nodal;
 
 // ---------- colours ----------
 const VIR = ["#440154", "#482475", "#414487", "#355f8d", "#2a788e", "#21918c", "#22a884", "#44bf70", "#7ad151", "#bddf26", "#fde725"];
+const CW = ["#3b4cc0", "#6f92f3", "#aac7fd", "#dddcdc", "#f7b89c", "#e7745b", "#b40426"];
 const hex = (h: string) => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
-export const BANDS = 12;
+/** How many bands the colours have (0.10.21: 6 to 24, set in Colour Bands); smooth draws 48 fine ones. */
+export const nb = () => opts().smooth ? 48 : Math.max(6, Math.min(24, opts().bands || 12));
+/** A range the person fixed for a result (0.10.21, for this session); a null end follows the result. Values outside it are grey. */
+export const [fixRange, setFixRange] = createSignal<Record<string, [number | null, number | null]>>({});
+const fixedOf = (k: string) => { const f = fixRange()[k]; return f && (f[0] != null || f[1] != null) ? f : null; };
 /** The band colours, lowest first. */
-export const palette = (kind: string, reverse = false): string[] => {
-  const out = Array.from({ length: BANDS }, (_, i) => {
-    const t = (i + 0.5) / BANDS;
-    if (kind === "viridis") {
-      const x = t * (VIR.length - 1), k = Math.min(VIR.length - 2, Math.floor(x)), f = x - k, a = hex(VIR[k]), b = hex(VIR[k + 1]);
+export const palette = (kind: string, reverse = false, n = nb()): string[] => {
+  const out = Array.from({ length: n }, (_, i) => {
+    const t = (i + 0.5) / n, st = kind === "viridis" ? VIR : kind === "coolwarm" ? CW : null;
+    if (st) {
+      const x = t * (st.length - 1), k = Math.min(st.length - 2, Math.floor(x)), f = x - k, a = hex(st[k]), b = hex(st[k + 1]);
       return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * f)).join(",")})`;
     }
     return `hsl(${Math.round(240 - 240 * t)}, 82%, ${t > 0.35 && t < 0.65 ? 42 : 48}%)`;
   });
   return reverse ? out.reverse() : out;
 };
+export const GREY = "#9aa3ad";
 
 /** The values the colours span. Safety factors span the smallest to 10 (over 10 is all safe). */
-export const rangeOf = (d: FieldDef, v: number[]): [number, number] | null => {
+export const rangeOf = (d: FieldDef, v: number[], free = false): [number, number] | null => {
   // While a result plays (0.6.4) its range stays that of the whole result, so colours grow.
-  const fixed = (v as unknown as { range?: [number, number] }).range; if (fixed) return fixed;
-  let lo = Infinity, hi = -Infinity;
-  for (const x of v) { if (d.key === "sf" && !(x > 0)) continue; if (x < lo) lo = x; if (x > hi) hi = x; }
-  if (!(lo <= hi)) return null;
-  if (d.key === "sf" && lo < 10) hi = Math.min(hi, 10);
-  return [lo, hi];
+  let r = (v as unknown as { range?: [number, number] }).range ?? null;
+  if (!r) {
+    let lo = Infinity, hi = -Infinity;
+    for (const x of v) { if (d.key === "sf" && !(x > 0)) continue; if (x < lo) lo = x; if (x > hi) hi = x; }
+    if (!(lo <= hi)) return null;
+    if (d.key === "sf" && lo < 10) hi = Math.min(hi, 10);
+    r = [lo, hi];
+  }
+  const f = free ? null : fixedOf(d.key); if (!f) return r;
+  const lo = f[0] ?? r[0], hi = f[1] ?? r[1];
+  return lo < hi ? [lo, hi] : r;
 };
+/** Whether values outside the range are grey: the range was fixed by the person. */
+export const outsideGrey = (d: FieldDef) => !!fixedOf(d.key);
+
+// ---------- display groups (0.10.21) ----------
+/** What of a solved model is drawn: the pieces shown (null: all) and a box (null: no limit), and the
+ * saved group it came from. Drawn ranges are taken over what is shown. */
+export type Shown = { show: string[] | null; within: [P3, P3] | null; name: string | null };
+export const [shownSet, setShownSet] = createSignal<Shown>({ show: null, within: null, name: null });
+export const allShown = () => !shownSet().show && !shownSet().within;
+// A new model, or no results, shows everything again.
+createRoot(() => createEffect(on(() => model()?.name, () => setShownSet({ show: null, within: null, name: null }), { defer: true })));
+/** Which drawn triangles show: `piece(k)` names triangle k's piece, `at(k)` its middle (engine axes). */
+export const keepMask = (n: number, piece: (k: number) => string, at: (k: number) => number[]): Uint8Array | null => {
+  const s = shownSet(); if (!s.show && !s.within) return null;
+  const on = s.show ? new Set(s.show) : null, w = s.within, out = new Uint8Array(n);
+  for (let k = 0; k < n; k++) {
+    if (on && !on.has(piece(k))) continue;
+    if (w) { const c = at(k); if (c.some((v, i) => v < Math.min(w[0][i], w[1][i]) - 1e-12 || v > Math.max(w[0][i], w[1][i]) + 1e-12)) continue; }
+    out[k] = 1;
+  }
+  return out;
+};
+/** The values on what is shown: those of the nodes of the kept triangles (a playing result keeps its range). */
+export const shownVals = (v: number[], tris: ArrayLike<number>[], mask: Uint8Array | null): number[] => {
+  if (!mask || (v as unknown as { range?: unknown }).range) return v;
+  const used = new Uint8Array(v.length); tris.forEach((t, k) => { if (mask[k]) for (let i = 0; i < 3; i++) used[t[i]] = 1; });
+  return v.filter((_, i) => used[i]);
+};
+/** The display mask of a solved solid's surface. */
+export const solidMask = (s: { nodes: P3[]; tris: [number, number, number][]; piece?: number[]; pieces?: string[] }) =>
+  keepMask(s.tris.length, k => s.pieces?.[s.piece?.[k] ?? 0] ?? "", k => [0, 1, 2].map(c => (s.nodes[s.tris[k][0]][c] + s.nodes[s.tris[k][1]][c] + s.nodes[s.tris[k][2]][c]) / 3));
 
 // ---------- pictures ----------
 /** Part of a polygon (flat x, y list with a value per point) on one side of a level. */
@@ -167,34 +209,37 @@ export const buildPicture = (r: PartResults, d: FieldDef, elem: boolean, factor:
   const disp = r.kind === "plane" ? r.disp : null;
   for (let i = 0; i < nn; i++) { pos[2 * i] = ms.nodes[i][0] + (disp ? disp[i][0] * factor : 0); pos[2 * i + 1] = ms.nodes[i][1] + (disp ? disp[i][1] * factor : 0); }
   const tris = r.draw, f = fieldOf(r, d.key, elem)!, perEl = elem && f !== r.fields.find(x => x.key === d.key);
-  const range = rangeOf(d, f.v), bands = Array.from({ length: BANDS }, () => new Path2D());
+  const per0 = ms.order === 2 ? 4 : 1, mask = keepMask(tris.length, k => `#${ms.mat[Math.floor(k / per0)]}`, k => [0, 1].map(c => (pos[2 * tris[k][0] + c] + pos[2 * tris[k][1] + c] + pos[2 * tris[k][2] + c]) / 3).concat(0));
+  // Bands -1 and n (0.10.21) hold what lies outside a range the person fixed: grey.
+  const N = colours.length, grey = outsideGrey(d), range = rangeOf(d, perEl ? (mask ? f.v.filter((_, e) => mask[e * per0]) : f.v) : shownVals(f.v, tris, mask)), bands = Array.from({ length: N + 2 }, () => new Path2D());
   let unknown: Path2D | null = null;
   const per = ms.order === 2 ? 4 : 1;
   if (range) {
-    const [lo, hi] = range, span = hi - lo, lv = (k: number) => lo + span * k / BANDS;
-    const band = (v: number) => (span > 0 ? Math.max(0, Math.min(BANDS - 1, Math.floor((v - lo) / span * BANDS))) : BANDS >> 1);
+    const [lo, hi] = range, span = hi - lo, lv = (k: number) => lo + span * k / N;
+    const band = (v: number) => (span > 0 ? Math.max(grey ? -1 : 0, Math.min(grey ? N : N - 1, v < lo ? -1 : v > hi ? N : Math.min(N - 1, Math.floor((v - lo) / span * N)))) : N >> 1);
     tris.forEach((t, k) => {
+      if (mask && !mask[k]) return;
       const P = [pos[2 * t[0]], pos[2 * t[0] + 1], pos[2 * t[1]], pos[2 * t[1] + 1], pos[2 * t[2]], pos[2 * t[2] + 1]];
       if (perEl) {
         const v = f.v[Math.floor(k / per)];
         if (d.key === "sf" && !(v > 0)) { (unknown ??= new Path2D()); poly(unknown, P); return; }
-        poly(bands[band(v)], P); return;
+        poly(bands[band(v) + 1], P); return;
       }
       const raw = t.map(i => f.v[i]);
       if (d.key === "sf" && raw.some(v => !(v > 0))) { (unknown ??= new Path2D()); poly(unknown, P); return; }
-      const V = raw.map(v => Math.max(lo, Math.min(hi, v)));
+      const V = grey ? raw : raw.map(v => Math.max(lo, Math.min(hi, v)));
       const b0 = band(Math.min(...V)), b1 = band(Math.max(...V));
-      if (b0 === b1 || span <= 0) { poly(bands[b0], P); return; }
+      if (b0 === b1 || span <= 0) { poly(bands[b0 + 1], P); return; }
       for (let b = b0; b <= b1; b++) {
         let [p, v] = [P, V];
         if (b > b0) [p, v] = clip(p, v, lv(b), true);
         if (b < b1) [p, v] = clip(p, v, lv(b + 1), false);
-        poly(bands[b], p);
+        poly(bands[b + 1], p);
       }
     });
   }
   const { lines, outline } = meshPaths(ms, pos);
-  return { pos, bands, colours, unknown, lines, outline, range, grid: gridOf(pos, tris) };
+  return { pos, bands, colours: [GREY, ...colours, GREY], unknown, lines, outline, range, grid: gridOf(pos, tris) };
 };
 
 /** The mesh coloured by element quality (smallest angle): fine over 30°, fair 20–30°, poor under 20°. */
@@ -223,7 +268,7 @@ export const paint = (ctx: CanvasRenderingContext2D, pic: Picture, s: number, px
   ctx.lineJoin = "round";
   // Each band is filled and stroked thinly in its own colour, so no hairline seams show between triangles.
   pic.bands.forEach((b, k) => { ctx.fillStyle = pic.colours[k]; ctx.strokeStyle = pic.colours[k]; ctx.lineWidth = 0.7 / s; ctx.fill(b); ctx.stroke(b); });
-  if (pic.unknown) { ctx.fillStyle = "#9aa3ad"; ctx.fill(pic.unknown); }
+  if (pic.unknown) { ctx.fillStyle = GREY; ctx.fill(pic.unknown); }
   if (lines) { ctx.strokeStyle = "rgba(15,20,30,0.38)"; ctx.lineWidth = 0.6 / s; ctx.stroke(pic.lines); }
   ctx.strokeStyle = "#1B2733"; ctx.lineWidth = 1.2 / s; ctx.stroke(pic.outline);
 };
@@ -239,7 +284,7 @@ const meshPicture = createMemo(() => { const ms = meshed() ?? partRes()?.mesh; r
 const showResults = () => !!partRes() && view() !== "mesh" && !modeOn();
 /** A part's mode drawn at a step of its swing (16 steps, built when first needed). */
 const modeCache = new Map<string, Picture>();
-createEffect(() => { modes(); opts().contours; show().scale; modeCache.clear(); });
+createEffect(() => { modes(); opts().contours; opts().bands; opts().smooth; show().scale; modeCache.clear(); });
 const modePic = () => {
   const r = modes(); if (!r || r.kind !== "plane" || !modeOn() || view() === "mesh") return null;
   const k = modeSel(), step = Math.round(phase() * 8), key = `${k}:${step}`;
@@ -331,17 +376,19 @@ export const PartProbe = () => (
 );
 
 // ---------- the legend ----------
-export const ColourBar = (p: { d: FieldDef; range: [number, number] | null; colours: string[] }) => (
+export const ColourBar = (p: { d: FieldDef; range: [number, number] | null; colours: string[]; edit?: boolean }) => (
   <Show when={p.range} fallback={<span class="muted">{p.d.key === "sf" ? "No yield strengths to compare with: set them in Home › Materials." : "No values."}</span>}>{rg => {
-    const tick = (k: number) => rg()[0] + (rg()[1] - rg()[0]) * k / BANDS;
+    const n = p.colours.length, tick = (k: number) => rg()[0] + (rg()[1] - rg()[0]) * k / n;
     // Enough digits to tell the bands apart (0.5.6: a range of 114.1 to 114.5 °C read 114 everywhere).
     const shown = (v: number) => +fmt(p.d.q, v, 9).split(" ")[0].replace("−", "-");
-    const lo = shown(tick(0)), hi = shown(tick(BANDS)), step = Math.abs(hi - lo) / BANDS, mag = Math.max(Math.abs(lo), Math.abs(hi));
+    const lo = shown(tick(0)), hi = shown(tick(n)), step = Math.abs(hi - lo) / n, mag = Math.max(Math.abs(lo), Math.abs(hi));
     const sig = step > 0 && mag > 0 ? Math.min(7, Math.max(3, Math.ceil(Math.log10(mag / step)) + 1)) : 3;
     const label = (k: number) => num(clean(shown(tick(k)), 1), sig);
-    return <span class="cbar">
-      <span class="cb">{p.colours.map((c, k) => <i style={{ background: c }}><Show when={k % 2 === 0}><small>{label(k)}</small></Show></i>)}<b><small>{label(BANDS)}{p.d.key === "sf" && rg()[1] >= 10 ? "+" : ""}</small></b></span>
-      <em>{unit(p.d.q)}</em>
+    // Every edge named up to 12 bands, then every second or more (0.10.21); each band says its own edges on hover.
+    const every = Math.ceil(n / 12), h = `${Math.max(3, Math.min(13, 160 / n))}px`;
+    return <span class="cbar" classList={{ smooth: !!opts().smooth }}>
+      <span class="cb">{p.colours.map((c, k) => <i style={{ background: c, "--bh": h }} title={`${label(k)} to ${label(k + 1)} ${unit(p.d.q)}`}><Show when={k % every === 0}><small>{label(k)}</small></Show></i>)}<b><small>{label(n)}{p.d.key === "sf" && rg()[1] >= 10 ? "+" : ""}</small></b></span>
+      <em>{unit(p.d.q)}<Show when={outsideGrey(p.d)}><span class="gkey"><i style={{ background: GREY }} />outside</span></Show><Show when={p.edit}><button class="lnk" onClick={() => import("./bands").then(k => k.bandsDialog())} title="How many colour bands, smooth or banded, the colour scale and a fixed range">Bands…</button></Show></em>
     </span>;
   }}</Show>
 );
@@ -358,8 +405,9 @@ export const PartLegend = () => {
           <select class="fpick" value={d().key} onChange={e => setShow({ ...show(), field: e.currentTarget.value })} title="The result to colour the part by">
             <For each={fieldsFor(r()!.kind === "heat" ? "heat" : model()!.analysis)}>{f => <option value={f.key} selected={f.key === d().key}>{f.name}</option>}</For>
           </select>
-          <ColourBar d={d()} range={picture()?.range ?? null} colours={palette(opts().contours, d().reverse)} />
+          <ColourBar d={d()} range={picture()?.range ?? null} colours={palette(opts().contours, d().reverse)} edit />
         </div>
+        <Show when={!allShown()}><div class="shownline"><Icon n="view" /><span>Showing {shownSet().name ?? "part of the model"}: the colours span what is shown</span><button class="lnk" onClick={() => setShownSet({ show: null, within: null, name: null })}>Show all</button></div></Show>
         <div class="lrow small">
           <span class="seg"><button classList={{ on: !show().elem }} onClick={() => setShow({ ...show(), elem: false })} title="Values averaged where elements meet">Smoothed</button><button classList={{ on: show().elem }} disabled={!!d().nodal} onClick={() => setShow({ ...show(), elem: true })} title="Each element's own value: where these differ much from the smoothed picture, the mesh is too coarse">Per element</button></span>
           <label class="chk"><input type="checkbox" checked={show().mesh} onChange={e => setShow({ ...show(), mesh: e.currentTarget.checked })} />Mesh lines</label>

@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.10.21 — 2026-12-23
+
+Results tools (the user's plan: 0.10.21 the results tools, 0.10.22 an audit, then the new modules in 0.11.x).
+
+- **Colour Bands** (Results › Colour Bands, or Bands… in the legend): 6 to 24 bands or smooth colours; blue to red, viridis, or cool to warm for values either side of zero; a fixed lowest and highest value for a result, with what lies outside drawn grey. Hover a band in the legend for its exact edges. In 3D the bands now meet exactly where the value crosses their edge (a colour texture read by value), instead of blurring between corners.
+- **The results tree** says where the result shown is largest and smallest; lists the increments or times solved (click one to go to it), the modes, the load cases (click one to solve it) and the saved display groups; right-click a result for its colours, a graph, display groups and export.
+- **Display Groups** (Results › Display Groups): show some solids (or materials) only, or what lies inside a box; the colours and the legend then span what is shown. Named groups are saved in the model file and undone like any change; they leave the results up to date.
+- **Export** (Results › Export): the results as CSV (every node, or every station of every member) or as a VTU file (the mesh with its values, for free open viewers), written by the engine in SI units; a PNG of the view with the result's colour bar under it.
+- **Graphs** with a readout under the pointer, **Copy as CSV** and **Send to Datum Plot**: a result **along a path** of several points through a part or a solid (2D now too); a result **at a point** through every increment or time; the natural frequencies by mode; the movement and energies of an impact.
+- **Report Builder** (Results › Report Builder): tick the report's sections, put them in order, choose the result pictures, add your notes and the view as shown, then print or save as PDF. A new section, "What was checked, and what was not", lists what the benchmarks do not yet cover.
+- The command line and the MCP server have `export` too (solve, then write CSV or VTU).
+- The legend's result picker reads the same in every web view (one drew a white box with light text). The parts of a 3D assembly are named in its results, so they can be shown one by one.
+- The roadmap: every new module (materials, analyses, meshing, jobs and Python, heat and stress together, current flow and Joule heating, acoustics, piezoelectrics) is now in 0.11.x; 0.10.22 is the audit.
+- Security: serde_json 1.0.157 (RUSTSEC-2026-0649, -0650, -0659; the nightly checks had failed since 11 December).
+- The whole window's size budget is 1.9 MB (was 1.8): every new tool loads only when first used; startup stays under 480 kB.
+
 ## 0.10.20 — 2026-12-01
 
 Readable at any size (the user's review).

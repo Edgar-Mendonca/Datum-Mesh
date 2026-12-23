@@ -30,6 +30,7 @@ pub fn catalogue() -> Vec<Command> {
         Command { name: "redo", what: "Redo the edit undone last.", params: none },
         Command { name: "check", what: "The model check of a frame: loose nodes, nodes nearly meeting, overlapping members, pieces nothing holds, short members, design members broken; worst first.", params: || json!({ "type": "object", "properties": { "near": { "type": "number", "description": "nodes closer than this (m) are reported; default 0.005" } } }) },
         Command { name: "solve", what: "Solve the open model (its steps, or one linear static step) under all its loads, a load case or a combination. Returns a summary: the balance of loads and reactions, the extremes, warnings; with full: true every result.", params: || json!({ "type": "object", "properties": { "case": { "type": "integer" }, "combo": { "type": "integer" }, "full": { "type": "boolean" } } }) },
+        Command { name: "export", what: "Solve the open model and write its results to a file (0.10.21): CSV, every node (or every station of every member) with its place, movement and values; or VTU, the mesh with its values for free open viewers. SI units.", params: || json!({ "type": "object", "properties": { "path": { "type": "string", "description": "The file to write" }, "format": { "type": "string", "enum": ["csv", "vtu"], "description": "csv or vtu (default: from the path's extension)" } }, "required": ["path"] }) },
         Command { name: "mech_checks", what: "Mechanics checks of every design member (stress against yield, Euler buckling, deflection from the chord) and the storey drift, each with its status and working; not a design code.", params: none },
         Command { name: "member_values", what: "Axial force, shear, moment and deflection at a distance (m) along a design member, both sides of a jump.", params: || json!({ "type": "object", "properties": { "id": { "type": "integer" }, "at": { "type": "number" }, "case": { "type": "integer" }, "combo": { "type": "integer" } }, "required": ["id", "at"] }) },
         Command { name: "section_table", what: "Every property of a section shape (area, second moments, elastic and plastic moduli, radii of gyration, torsion constant), e.g. {\"shape\": {\"kind\": \"rect\", \"b\": 0.1, \"h\": 0.2}}.", params: || json!({ "type": "object", "properties": { "shape": { "type": "object" } }, "required": ["shape"] }) },
@@ -144,6 +145,18 @@ impl Session {
                 let r = to(datum_core::solve_for(&self.doc.m, which(p))?)?;
                 Ok(if p.get("full").and_then(Value::as_bool).unwrap_or(false) { r } else { summary(&r) })
             }
+            "export" => {
+                let path = p.get("path").and_then(Value::as_str).ok_or("Give a path to write to.")?.to_string();
+                let f = match p.get("format").and_then(Value::as_str).unwrap_or(if path.to_lowercase().ends_with(".vtu") { "vtu" } else { "csv" }) {
+                    "csv" => datum_core::export::Format::Csv,
+                    "vtu" => datum_core::export::Format::Vtu,
+                    x => return Err(format!("{x}: the format is csv or vtu.")),
+                };
+                let r = datum_core::solve_for(&self.doc.m, which(p))?;
+                let text = datum_core::export::write(&self.doc.m, &r, f);
+                std::fs::write(&path, &text).map_err(|e| format!("{path}: {e}"))?;
+                Ok(json!({ "written": path, "bytes": text.len() }))
+            }
             "mech_checks" => to(datum_core::frames::mech::run(&self.doc.m)?),
             "member_values" => {
                 let id = p.get("id").and_then(Value::as_u64).ok_or("Give the design member's id.")? as u32;
@@ -251,6 +264,24 @@ mod tests {
         assert_eq!(bad["result"]["isError"], true);
         let none = mcp_reply(&mut s, &json!({ "jsonrpc": "2.0", "id": 6, "method": "no/such" })).unwrap();
         assert_eq!(none["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn export_writes_the_results_the_solve_gives() {
+        // 0.10.21: the L-bracket solved and written as CSV (by its extension) and as VTU.
+        let mut s = Session::default();
+        s.run("new", &json!({ "example": "bracket" })).unwrap();
+        let dir = std::env::temp_dir().join(format!("dm-export-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (c, v) = (dir.join("b.csv"), dir.join("b.vtu"));
+        s.run("export", &json!({ "path": c.to_str().unwrap() })).unwrap();
+        s.run("export", &json!({ "path": v.to_str().unwrap() })).unwrap();
+        let csv = std::fs::read_to_string(&c).unwrap();
+        let datum_core::Results::Plane(p) = datum_core::solve(&s.doc.m).unwrap() else { panic!() };
+        assert_eq!(csv.lines().count(), 2 + p.mesh.nodes.len());
+        assert!(std::fs::read_to_string(&v).unwrap().contains("<VTKFile type=\"UnstructuredGrid\""));
+        assert!(s.run("export", &json!({ "path": c.to_str().unwrap(), "format": "xls" })).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

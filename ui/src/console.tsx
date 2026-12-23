@@ -159,7 +159,7 @@ export const Console = () => {
       <Show when={isFrame(model()?.analysis)}><T t="tables">Tables</T><T t="check">Model check</T></Show>
       <Show when={(results() as { dynamic?: { kind: string } } | null)?.dynamic?.kind === "history"}><T t="graphs">Graphs</T></Show>
       <Show when={model() && !isFrame(model()?.analysis)}><T t="tables">Mesh statistics</T></Show>
-      <Show when={showPlanned()}><For each={[["jobs", "Jobs", "0.15"], ["script", "Python", "0.15"]]}>{([id, l, v]) =>
+      <Show when={showPlanned()}><For each={[["jobs", "Jobs", "0.11"], ["script", "Python", "0.11"]]}>{([id, l, v]) =>
         <button class="cplanned" data-planned={id} title={`${l}: planned for ${v}. Click to see what it will do.`} onClick={() => openPlanned(id)}>{l}<i>{v}</i></button>}</For></Show>
       <span class="grow" />
       <Show when={run()}>{r => <span class="cnow"><span classList={{ cdot: true, live: r().status === "running", bad: r().status === "failed" }} />{STATUS[r().status]} · {elapsed(r())}<Show when={progress(r()) !== null}><span class="cbar sm"><i style={{ width: `${Math.min(100, progress(r())! * 100)}%` }} /></span></Show></span>}</Show>

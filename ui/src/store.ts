@@ -175,7 +175,7 @@ export const describeOp = (op: any): string => {
 };
 export const act = async (op: object, quiet = false): Promise<Out | null> => {
   op = withPart(withCase(op));
-  try { const o = await invoke<Out>("apply", { op }); note(describeOp(op), "info", "action"); setOut(o); const sk = sketch(); if (sk) setSketch({ ...sk, edits: sk.edits + 1 }); if (results()) setStale(true); if (meshed()) setMeshStale(true); if (modes()) setModesStale(true); return o; }
+  try { const o = await invoke<Out>("apply", { op }); note(describeOp(op), "info", "action"); setOut(o); const sk = sketch(); if (sk) setSketch({ ...sk, edits: sk.edits + 1 }); if (!("SetDisplayGroups" in op)) { if (results()) setStale(true); if (meshed()) setMeshStale(true); if (modes()) setModesStale(true); } return o; }
   catch (e) { if (!quiet) toast(String(e)); return null; }
 };
 export const call = async <T = any>(cmd: string, args?: object): Promise<T | undefined> => {

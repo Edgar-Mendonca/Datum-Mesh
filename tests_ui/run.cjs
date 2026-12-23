@@ -478,6 +478,78 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click(".legend .seg button:has-text('Per element')"); await p.waitForTimeout(200);
   check("stresses can be shown per element", await p.$eval(".legend .seg button:nth-child(2)", el => el.classList.contains("on")));
   await p.click(".legend .seg button:has-text('Smoothed')");
+  // Colour Bands (0.10.21): the count, a fixed range with grey outside it, and each band's edges on hover.
+  await p.click(".legend .cbar .lnk:has-text('Bands')"); await p.waitForTimeout(300);
+  await p.$eval(".dlg .bandn input", el => { el.value = "8"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+  const vmMax = br.fields.find(f => f.key === "vm").max;
+  await p.fill(".dlg .form input.mono >> nth=1", String(+(vmMax / 2e6).toFixed(3)));
+  await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(300);
+  const so = (await p.evaluate(() => window.__calls)).filter(c => c[0] === "set_options").pop();
+  check("Colour Bands sets 8 bands and saves them with the options", (await p.$$(".legend .cbar .cb i")).length === 8 && so?.[1].opts.bands === 8, String((await p.$$(".legend .cbar .cb i")).length));
+  check("a fixed highest value greys what lies above it, with a key", (await p.$$(".legend .cbar .gkey")).length === 1 && (await p.$eval("canvas.contours", el => { const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data; for (let i = 0; i < d.length; i += 4) if (d[i] === 0x9a && d[i + 1] === 0xa3 && d[i + 2] === 0xad) return true; return false; })));
+  check("each band names its own edges on hover", /^\S+ to \S+ MPa$/.test(await p.$eval(".legend .cbar .cb i", el => el.title)), await p.$eval(".legend .cbar .cb i", el => el.title));
+  await p.click(".legend .cbar .lnk:has-text('Bands')"); await p.waitForTimeout(300);
+  await p.click(".dlg .seg button:has-text('Smooth')"); await p.fill(".dlg .form input.mono >> nth=1", "");
+  await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(300);
+  check("smooth colours use fine bands and the range follows the result again", (await p.$$(".legend .cbar .cb i")).length === 48 && (await p.$$(".legend .cbar .gkey")).length === 0);
+  await p.click(".legend .cbar .lnk:has-text('Bands')"); await p.waitForTimeout(300);
+  await p.click(".dlg .seg button:has-text('Banded')"); await p.$eval(".dlg .bandn input", el => { el.value = "12"; el.dispatchEvent(new Event("input", { bubbles: true })); });
+  await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(300);
+  // 0.10.21: the results tree says where the shown result is largest and smallest; each result has a menu.
+  { const t = await p.$('.tree .ttabs button:has-text("Results"):not(.on)'); if (t) { await t.click(); await p.waitForTimeout(200); } }
+  check("the results tree says where the result shown is largest and smallest", /max .+ at \(.+\)/.test(await p.textContent(".rwhere").catch(() => "")) && (await p.textContent(".rwhere")).includes("min "), await p.textContent(".rwhere").catch(() => "none"));
+  await p.click('.tree .ti:has-text("Von Mises stress")', { button: "right" }); await p.waitForTimeout(150);
+  const rMenu = await p.textContent(".menu").catch(() => "");
+  check("a result's menu in the tree shows it, its colours, a graph, display groups and export", ["Colour Bands", "Graph Along a Path", "Display Groups", "Export"].every(x => rMenu.includes(x)), rMenu);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+  // Display groups: a box keeps the drawing to part of the bracket; the legend says so; a named group is saved with the model.
+  await stepHead(6); await p.waitForTimeout(100);
+  const gPx = () => p.$eval("canvas.contours", el => { const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4 * 13) if (d[i] > 0) n++; return n; });
+  const gBefore = await gPx();
+  await p.click('.ribbon button:has-text("Display Groups")'); await p.waitForTimeout(300);
+  await p.click(".dlg .chk:has-text('Only inside a box') input"); await p.waitForTimeout(100);
+  const gYHi = (br.mesh.nodes.reduce((a, q) => Math.max(a, q[1]), -1e9) + br.mesh.nodes.reduce((a, q) => Math.min(a, q[1]), 1e9)) / 2 * 1e3;
+  await p.fill(".dlg .gbox >> nth=1 >> input >> nth=1", String(gYHi.toFixed(3)));
+  await p.fill(".dlg .gsave input", "Lower half");
+  await p.click(".dlg .gsave button:has-text('Save Group')"); await p.waitForTimeout(250);
+  const gOp = (await ops()).reverse().find(o => o.SetDisplayGroups);
+  check("Display Groups saves a named group with a box in the model", gOp?.SetDisplayGroups.groups.length === 1 && gOp.SetDisplayGroups.groups[0].name === "Lower half" && Math.abs(gOp.SetDisplayGroups.groups[0].within[1][1] - gYHi / 1e3) < 1e-6, JSON.stringify(gOp));
+  await p.keyboard.press("Escape"); await p.waitForTimeout(200);
+  const gAfter = await gPx();
+  check("only what lies inside the box is drawn, and the legend says the colours span it", gAfter < gBefore * 0.9 && gAfter > 0 && (await p.textContent(".legend")).includes("Showing Lower half"), `${gBefore} → ${gAfter}`);
+  check("saving a display group does not make the results out of date", (await p.$$(".legend .stalebar")).length === 0);
+  await p.click(".legend .shownline .lnk"); await p.waitForTimeout(200);
+  check("Show all draws the whole part again", Math.abs((await gPx()) - gBefore) <= gBefore * 0.02 && (await p.$$(".legend .shownline")).length === 0);
+  // Export: the engine writes CSV and VTU; the picture is the view with its colour bar.
+  await p.click('.ribbon button:has-text("Export")'); await p.waitForTimeout(200);
+  await p.click('.menu button:has-text("Results as CSV")'); await p.waitForTimeout(200);
+  await p.click('.ribbon button:has-text("Export")'); await p.waitForTimeout(200);
+  await p.click('.menu button:has-text("Picture of the View")'); await p.waitForTimeout(300);
+  const exC = await p.evaluate(() => window.__calls.filter(c => c[0] === "export_results" || c[0] === "save_file").slice(-2));
+  check("Export asks the engine for the CSV and saves a PNG of the view", exC[0]?.[0] === "export_results" && exC[0][1].format === "csv" && exC[1]?.[0] === "save_file" && exC[1][1].data.startsWith("data:image/png") && exC[1][1].name.endsWith(".png"), JSON.stringify(exC.map(c => [c[0], c[1].format ?? c[1].name])));
+  // A graph along a path of points through the part, with a readout under the pointer.
+  await p.click('.ribbon button:has-text("Along a Path")'); await p.waitForTimeout(300);
+  check("Along a Path graphs the result through a plane part", (await p.$$(".dlg svg.curve path.line")).length === 1 && (await p.$$(".dlg .pathpts tr")).length === 2);
+  await p.click(".dlg button:has-text('Add a Point')"); await p.waitForTimeout(150);
+  check("a path can have more points", (await p.$$(".dlg .pathpts tr")).length === 3 && (await p.$$(".dlg svg.curve path.line")).length === 1);
+  const gBox = await p.$eval(".dlg svg.curve", el => { const r = el.getBoundingClientRect(); return [r.left + r.width * 0.5, r.top + r.height * 0.5]; });
+  await p.mouse.move(gBox[0], gBox[1]); await p.waitForTimeout(150);
+  check("pointing at a graph reads its values", (await p.textContent(".dlg .readout")).includes("Distance along the path") && (await p.$$(".dlg svg.curve .hover")).length === 1, await p.textContent(".dlg .readout"));
+  await p.click(".dlg button:has-text('Send to Datum Plot')"); await p.waitForTimeout(200);
+  const gLink = (await p.evaluate(() => window.__calls.filter(c => c[0] === "send_link"))).pop();
+  check("a graph is sent to Datum Plot as a table in SI units", gLink?.[1].what.kind === "table" && gLink[1].what.data.columns[0].unit === "m" && gLink[1].what.data.columns[1].unit === "Pa" && gLink[1].what.data.rows.length > 20, JSON.stringify(gLink?.[1].what.data.columns));
+  await p.keyboard.press("Escape"); await p.waitForTimeout(150);
+  // The report builder: sections ticked, ordered and annotated on the Print page.
+  await p.click('.ribbon button:has-text("Report Builder")'); await p.waitForTimeout(500);
+  check("Report Builder opens the Print page with the report's sections", (await p.$$(".pset .rbuild .rbrow")).length === 9, String((await p.$$(".pset .rbuild .rbrow")).length));
+  check("…with the view as shown kept for the report", !(await p.$eval(".pset .rbrow:has-text('The view as shown') input", el => el.disabled)));
+  await p.click(".pset .rbrow:has-text('Materials and sections') input"); await p.waitForTimeout(150);
+  await p.fill(".pset .rbnotes textarea", "Checked against the hand formula."); await p.waitForTimeout(100);
+  await p.click(".pset .rbrow:has-text('Your notes') button[title='Earlier in the report']"); await p.waitForTimeout(150);
+  const rbPrev = await p.textContent(".pprev");
+  check("a section left out does not print, and notes print in their place", !rbPrev.includes("Materials") && rbPrev.includes("Checked against the hand formula.") && rbPrev.indexOf("Checked against") < rbPrev.indexOf("What was checked"), rbPrev.slice(0, 120));
+  await p.click(".pset .rbrow:has-text('Materials and sections') input"); await p.waitForTimeout(100);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(300);
   await go(p, "Results"); await p.waitForTimeout(200);
   check("the Results page of a part shows equilibrium, reactions and extremes", (await p.textContent(".page")).includes("Largest and smallest values") && (await p.textContent(".page")).includes("balance the loads") && (await p.textContent(".page")).includes("Fixed"), (await p.textContent(".page")).slice(0, 200));
   await go(p, "Mesh"); await p.waitForTimeout(200);
@@ -830,7 +902,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
-  check("File › Roadmap lists the whole map: 90 or more planned features (fewer as they are built), by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 90 && JSON.stringify(rmv) === JSON.stringify(["0.11", "0.12", "0.13", "0.14", "0.15", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  // 0.10.21 (the user): every new module is in 0.11.x; 1.0 after it.
+  check("File › Roadmap lists the whole map: 90 or more planned features (fewer as they are built), by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 90 && JSON.stringify(rmv) === JSON.stringify(["0.11", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -946,6 +1019,13 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, "tube-peeq.png") });
   await p.click('.ribbon button:has-text("Load–Deflection")'); await p.waitForTimeout(250);
   const tpd = await p.textContent(".dlg");
+  if (fix.tube_results.frames?.at?.length > 1) {
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("At a Point")'); await p.waitForTimeout(300);
+    check("At a Point graphs the movement through every increment (0.10.21)", (await p.$$(".dlg svg.curve")).length >= 1 && (await p.textContent(".dlg")).includes(`${fix.tube_results.frames.at.length} increments`), (await p.textContent(".dlg")).slice(0, 160));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("Load–Deflection")'); await p.waitForTimeout(250);
+  }
   check("Results › Load–Deflection for a part says when it first yields and whether it carries the load", tpd.includes("first yields") && tpd.includes("carries the whole load") && (await p.$$(".dlg svg.curve circle.unstable")).length > 0, tpd.slice(0, 200));
   await p.keyboard.press("Escape");
   await stepHead(1); await p.click('.ribbon button:has-text("Materials")').catch(() => {}); await p.waitForTimeout(200);
@@ -1968,10 +2048,10 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.waitForTimeout(300);
     await p.click('.flow button:has-text("Loads")'); await p.waitForTimeout(150);
     const items = await p.$$eval(".ribbon .grp.planned button.rb.planned", els => els.map(e => e.textContent));
-    check("a tab's planned features show after its working tools, by group, each with its release (0.10.3, the user)", items.some(t => /Load Curves.*0\.13/.test(t)) && (await p.$$(".ribbon .pdiv")).length === 1, JSON.stringify(items).slice(0, 300));
+    check("a tab's planned features show after its working tools, by group, each with its release (0.10.3, the user)", items.some(t => /Load Curves.*0\.11/.test(t)) && (await p.$$(".ribbon .pdiv")).length === 1, JSON.stringify(items).slice(0, 300));
     await p.$eval('.ribbon button.rb.planned[data-planned="curves"]', b => b.click()); await p.waitForTimeout(200);
     const dlg = await p.textContent(".dlg");
-    check("a planned feature opens its dialog, every field there and disabled, with its release (0.10.0, the user)", /Available in 0\.13/.test(dlg) && (await p.$$eval(".dlg fieldset.pform", f => f.length === 1 && f[0].disabled)) && (await p.$$(".dlg .pform select, .dlg .pform input")).length >= 3);
+    check("a planned feature opens its dialog, every field there and disabled, with its release (0.10.0, the user)", /Available in 0\.11/.test(dlg) && (await p.$$eval(".dlg fieldset.pform", f => f.length === 1 && f[0].disabled)) && (await p.$$(".dlg .pform select, .dlg .pform input")).length >= 3);
     check("a planned dialog has no OK: nothing in it can run", (await p.$$(".dlg footer .btn.pri")).length === 0);
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
     await p.click('.console header .cplanned[data-planned="script"]'); await p.waitForTimeout(150);

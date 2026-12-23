@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "Results tools: colour bands you set (6 to 24, smooth, a fixed range with grey outside), display groups saved with the model, export as CSV or VTU written by the engine, graphs along a path or at a point through the solve with a readout under the pointer, and a report builder",
     "Readable at any size: ribbon groups that do not fit fold into one named button instead of losing their names, and Extrude's arrow drags smoothly",
     "Geometry tools: reference planes, axes and points; split, delete or replace a face; overlaps, an exploded view and repairing imported solids; tangent arcs and circles, projected outlines and open ends in the sketcher",
     "A quick view bar over the 3D view: fit, standard views, a section cut and the drawing style, each with its name; moved anywhere or hidden",
@@ -72,12 +73,24 @@
   ],
   "roadmap": [
     {
-      "v": "0.11–0.15",
-      "title": "Filling in the map",
+      "v": "0.10.22",
+      "title": "Audit and proof",
       "when": "Next",
       "items": [
-        "Results tools, materials (Johnson–Cook, kinematic hardening, more rubber models), setup on named faces, more analyses",
-        "Swept hexahedra, refinement by itself, job queue and Python"
+        "A detailed audit of the solvers against the methods they come from, speed-ups, and fixes",
+        "The verification record from the release build; side-by-side checks with CalculiX; the not-yet-verified list closed where it can be",
+        "The tube crush settling"
+      ]
+    },
+    {
+      "v": "0.11.x",
+      "title": "New modules",
+      "when": "After",
+      "items": [
+        "Materials: Johnson–Cook, kinematic hardening, more rubber models; setup on named faces; more analyses",
+        "Swept hexahedra, refinement by itself, a job queue and Python",
+        "A shared field solver, then heat and stress solved together",
+        "Current flow, electrostatics and Joule heating; acoustics; piezoelectrics"
       ]
     },
     {
@@ -87,8 +100,8 @@
       "items": [
         "Design checks to a standard that is free to use",
         "Several models in one file",
-        "Loads from Datum Flow: pressures and temperatures from a flow result put on Mesh models (one way first); heat and stress solved together",
-        "Every planned feature working"
+        "Loads from Datum Flow: pressures and temperatures from a flow result put on Mesh models (one way first)",
+        "Every planned feature working, each with its benchmarks"
       ]
     }
   ]

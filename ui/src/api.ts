@@ -66,16 +66,19 @@ export interface MeshSettings { size: number; order: number; min_angle: number; 
  * drawn triangle, and its faces' names and sizes (the mesh itself stays in the engine). */
 export interface VolPreview { order: number; elements: number; nodes: number; material: number; source: string; faces: { name: string; facets: number; area: number }[]; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][] }; tface: number[]; quality?: Quality }
 export interface Model {
+  display_groups?: DisplayGroup[];
   format: number; name: string; notes: string; analysis: Analysis; units: "SI" | "US"; grid: number; thickness: number; t_ref: number; revolve?: number; rigid_floors?: boolean; study?: string; volume?: VolPreview; parts?: Part[]; contacts?: Contact[]; assembly?: VolPreview & { targets: (Target | null)[]; face_part: number[]; ties: number }; assembly_error?: string; /** Each part's exact volume, m³ (0.6.3). */ part_volume?: Record<string, number>; cases?: Case[]; combos?: Combo[]; combo_rule?: ComboRule; design_members?: DesignMember[]; check_settings?: { k: number; span_ratio: number; drift: number }; steps?: Step[]; /** 0.10.14: a material for a modelled solid, by its name. */ body_mats?: [string, number][];
   nodes: Node[]; members: Member[]; shapes: Shape[]; sections: Section[]; materials: Material[]; supports: Support[]; loads: Load[];
   mesh: MeshSettings; next: number;
 }
+/** A display group (0.10.21): the pieces it shows (solids by name, materials as "#id"; empty: all) and a box (m). */
+export interface DisplayGroup { name: string; show: string[]; within?: [P3, P3] }
 export interface Out { m: Model; path: string | null; dirty: boolean; undo: boolean; redo: boolean; created: number[]; warnings: string[] }
 export interface Example { id: string; name: string; what: string; analysis: Analysis; group?: string }
 export interface Props { a: number; i: number; c: number; iy: number; cy: number; j: number }
 export interface Options {
   autosave: number; beta: boolean; theme: string; openLast: boolean; units: "SI" | "US"; snap: boolean; grid: boolean; rulers: boolean;
-  contours: "rainbow" | "viridis"; paper: string; landscape: boolean; company: string;
+  contours: "rainbow" | "viridis" | "coolwarm"; bands?: number; smooth?: boolean; paper: string; landscape: boolean; company: string;
 }
 
 /** Rounding noise to zero: values smaller than a billionth of the scale they belong to. */
