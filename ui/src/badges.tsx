@@ -13,7 +13,7 @@ export const [checkTick, setCheckTick] = createSignal(0);
 export const StatusBadges = () => {
   const [found] = createResource(() => { const m = model(); checkTick(); return m && isFrame(m.analysis) && m.members.length ? [m, checkTick()] : null; }, () => call<Finding[]>("model_check", { near: 0.005 }).catch(() => [] as Finding[]));
   const errors = () => (found() ?? []).filter(f => f.level === "error").length;
-  const res = () => results() as { imbalance?: number; path?: { reached?: boolean; load?: number[] } } | null;
+  const res = () => results() as { imbalance?: number; unchecked?: string; path?: { reached?: boolean; load?: number[] } } | null;
   const solve = (): [string, string, string] => {
     const r = res();
     if (!r) return ["none", "Not solved", "Press Solve (F5)"];
@@ -24,6 +24,7 @@ export const StatusBadges = () => {
   const balance = (): [string, string, string] => {
     const r = res();
     if (!r || stale() || r.imbalance === undefined) return ["none", "Not checked", "Equilibrium is checked after a solve"];
+    if (r.unchecked) return ["none", "Not checked", r.unchecked];
     return r.imbalance < 1e-3 ? ["ok", "Balanced", `Reactions balance the loads to ${num(r.imbalance * 100, 2)} %`] : ["bad", "Out of balance", `Reactions miss the loads by ${num(r.imbalance * 100, 3)} %: the answer is not reliable`];
   };
   return <Show when={model()}><span class="sbadges">

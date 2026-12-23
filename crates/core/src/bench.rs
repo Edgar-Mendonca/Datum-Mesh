@@ -1369,6 +1369,32 @@ fn plates() -> Vec<Check> {
     v.push(check(22, name, "Deflection near the middle (Navier's series at that node)", "len", q / dd * navier(4.0, 4.0, p.nodes[k][0], -p.nodes[k][2]), -p.disp[k][1], 0.01, tw));
     let fy: f64 = r.reactions.iter().map(|x| x.f[1]).sum();
     v.push(check(22, name, "Edge reactions, all together, against the load", "force", q * 16.0, fy, 1e-9, "Statics"));
+    // 0.10.22 (closes a "not yet verified" line): a plate strip joined to a beam. A strip 4 m by
+    // 1 m, 0.2 m thick, ν = 0, on the Plan plane, clamped along x = 0; a stiff beam (2 × 2 m) along
+    // its free edge, twisted by M about its own axis at one end. The beam turns the plate's edge as
+    // one: the strip bends as a beam, the edge turning ML/EI and dropping ML²/2EI, EI = Ebt³/12
+    // (the Discrete Kirchhoff triangle bends at an even curvature exactly).
+    {
+        let (l, bw, t, mm) = (4.0, 1.0, 0.2, 10e3);
+        let mut d = Doc::new(Model::new(Analysis::Space));
+        d.m.materials[0].rho = 0.0;
+        d.m.materials[0].nu = 0.0;
+        d.m.mesh.size = 0.25;
+        d.m.sections[0].shape = SectionShape::Rect { b: 2.0, h: 2.0 };
+        let id = d.apply(Op::Add { item: Item::Shape(Shape { geom: Geom::rect(0.0, 0.0, l, bw), material: d.m.materials[0].id, plate: Some(Plate { plane: PlaneKind::Xz, depth: 3.0, t }), ..Shape::default() }) }).expect("strip")[0];
+        add(&mut d, Op::Add { item: Item::Support(Support { id: 0, at: Target::Edge { shape: id, edge: 3 }, kind: SupportKind::Fixed }) });
+        member3(&mut d, [l, 3.0, 0.0], [l, 3.0, -bw], MemberKind::Beam);
+        let end = node3(&d, [l, 3.0, 0.0]);
+        load(&mut d, Target::Node { id: end }, LoadKind::Moment { m: mm, mx: 0.0, my: 0.0 });
+        let r = crate::space::solve(&d.m).expect("strip and beam");
+        let ei = d.m.materials[0].e * bw * t.powi(3) / 12.0;
+        let k = d.m.nodes.iter().position(|n| n.id == end).unwrap();
+        let name = "Plate strip (ν = 0) clamped along one edge, a stiff beam along the other twisted by M";
+        let src = "Beam theory: the strip bent by an end moment (Discrete Kirchhoff plate, exact at an even curvature)";
+        // Within 1e-4: the beam itself twists a little between the end loaded and the plate.
+        v.push(check(22, name, "The edge (and the beam) turn ML/EI", "ratio", mm * l / ei, r.disp[k][5].abs(), 1e-4, src));
+        v.push(check(22, name, "The edge drops ML²/2EI", "len", mm * l * l / (2.0 * ei), r.disp[k][1].abs(), 1e-4, src));
+    }
     // Its first natural frequency: f = (π/2)(2/a²)√(D/ρt).
     let (d, _) = slab(0.25, 2500.0);
     let f11 = std::f64::consts::PI / 2.0 * 2.0 / 16.0 * (dd / (2500.0 * 0.2)).sqrt();
@@ -1539,6 +1565,38 @@ fn details() -> Vec<Check> {
     d.m.loads[0].kind = LoadKind::Force { fx: -h, fy: 0.0, fz: 0.0 };
     let Ok(crate::Results::Frame(r)) = crate::solve(&d.m) else { panic!("braced panel") };
     v.push(check(24, "X-braced panel, the push reversed", "Force in the other brace, H√2", "force", h * 2f64.sqrt(), r.members[n - 1].n[20], 1e-9, src));
+    // 0.10.22 (closes a "not yet verified" line): the same panel in a 3D frame, drawn in the side
+    // (y–z) plane, the push along z, then reversed: the stretched brace carries H√2, the other none.
+    {
+        let mut d = space_frame(200e9, rect.clone());
+        d.m.materials[0].rho = 0.0;
+        for (p, q) in [([0.0, 0.0, 0.0], [0.0, a, 0.0]), ([0.0, 0.0, a], [0.0, a, a]), ([0.0, a, 0.0], [0.0, a, a])] {
+            member3(&mut d, p, q, MemberKind::Truss);
+        }
+        member3(&mut d, [0.0, 0.0, 0.0], [0.0, a, a], MemberKind::Truss);
+        member3(&mut d, [0.0, 0.0, a], [0.0, a, 0.0], MemberKind::Truss);
+        let n = d.m.members.len();
+        for k in [n - 2, n - 1] {
+            d.m.members[k].only = Only::Tension;
+        }
+        support3(&mut d, [0.0, 0.0, 0.0], SupportKind::Pinned);
+        support3(&mut d, [0.0, 0.0, a], SupportKind::Pinned);
+        // The panel's own plane only: a stiff spring holds the top across it (it carries nothing).
+        for z in [0.0, a] {
+            support3(&mut d, [0.0, a, z], SupportKind::Spring { kx: 1e12, ky: 0.0, kr: 0.0, kz: 0.0, krx: 0.0, kry: 0.0 });
+        }
+        let top = node3(&d, [0.0, a, 0.0]);
+        load(&mut d, Target::Node { id: top }, LoadKind::Force { fx: 0.0, fy: 0.0, fz: h });
+        let Ok(crate::Results::Space(r)) = crate::solve(&d.m) else { panic!("3D braced panel") };
+        let name = "X-braced panel in a 3D frame, drawn in the y–z plane, tension-only braces, a push along z";
+        v.push(check(24, name, "Force in the stretched brace, H√2", "force", h * 2f64.sqrt(), r.members[n - 2].n[r.members[n - 2].n.len() / 2], 1e-9, src));
+        v.push(check(24, name, "Force in the slack brace, 0 (against H)", "ratio", 1.0, 1.0 + r.members[n - 1].n[r.members[n - 1].n.len() / 2].abs() / h, 1e-12, src));
+        let k = d.m.loads.len() - 1;
+        d.m.loads[k].kind = LoadKind::Force { fx: 0.0, fy: 0.0, fz: -h };
+        let Ok(crate::Results::Space(r)) = crate::solve(&d.m) else { panic!("3D braced panel") };
+        v.push(check(24, "X-braced panel in a 3D frame, the push reversed", "Force in the other brace, H√2", "force", h * 2f64.sqrt(), r.members[n - 1].n[r.members[n - 1].n.len() / 2], 1e-9, src));
+        v.push(check(24, "X-braced panel in a 3D frame, the push reversed", "Force in the first brace, now slack, 0", "ratio", 1.0, 1.0 + r.members[n - 2].n[r.members[n - 2].n.len() / 2].abs() / h, 1e-12, src));
+    }
     // A beam on end supports and a compression-only post at mid-span, lifted at the middle: the
     // post lets go, and the beam deflects as simply supported, PL³/48EI.
     let (l, p) = (6.0, 5e3);
@@ -3377,9 +3435,10 @@ pub fn rubber2d() -> Vec<Check> {
         d.m.mesh.size = 0.005;
         let id = ids[0];
         edge_support(&mut d, id, 0, SupportKind::RollerX);
-        // An axisymmetric edge force of `total` is spread per length and turned round the axis:
-        // fy/len × 2πr over the edge, so the whole force is fy × 2π r̄.
-        edge_load(&mut d, id, 2, LoadKind::Traction { fx: 0.0, fy: p * a0 / (std::f64::consts::TAU * 0.015), total: true, fz: 0.0 });
+        // An edge force given as a total is the whole force round the axis, as in the linear solve
+        // (0.10.22, the audit: the large-deformation solve took it as fy × 2π r̄, and this check
+        // gave fy / 2π r̄ to match).
+        edge_load(&mut d, id, 2, LoadKind::Traction { fx: 0.0, fy: p * a0, total: true, fz: 0.0 });
         large(&mut d, 8);
         let r = run(&d.m);
         let name = "Rubber tube pulled to 1.6 times its length, axisymmetric (neo-Hookean, ν = 0.45)";
@@ -3431,11 +3490,12 @@ pub struct Gap {
 /// The solver paths and claims with no check against a known answer yet, and what was measured.
 pub fn not_verified() -> Vec<Gap> {
     vec![
-        Gap { what: "Mesh convergence rate of 4-node tetrahedra", why: "Measured on a clamped cantilever with 8, 16 and 32 elements along it: still far from converged (4-node tetrahedra are stiff in bending). Use 10-node tetrahedra, the default." },
-        Gap { what: "Mesh convergence rate of 10-node tetrahedra", why: "Observed order 1.7 on the same cantilever, held down by the corners of the clamp; not yet measured on a smooth problem against the textbook rate." },
+        Gap { what: "Mesh convergence rate of 4-node tetrahedra", why: "Measured in 0.10.22 on a smooth problem, a quarter thick cylinder under pressure against Lamé's answer (2, 4, 8, 16 elements through the wall): the largest error of the radial movement falls at an order of 1.4, 1.6, 1.7, towards the textbook 2. Stiff in bending: use 10-node tetrahedra, the default." },
+        Gap { what: "Mesh convergence rate of 10-node tetrahedra", why: "Measured in 0.10.22 on the same cylinder (2, 4, 8 elements through the wall): the largest error falls from 7e-3 to 2.6e-4 of the bore's movement, at an order of 2.5 then 2.2, under the textbook 3 for this measure; why is not yet known. CalculiX agrees with Datum Mesh on these meshes (docs/verification/calculix.md)." },
         Gap { what: "Newton's rate on the frames, from their residuals", why: "Their tangent is checked directly (benchmark 41); their iterations reach the rounding floor too soon for the rate to show in the residuals." },
-        Gap { what: "Plates joined to beams in 3D frames", why: "Only the balance of loads and reactions is checked (benchmark 23), not a known answer." },
-        Gap { what: "Tension-only and compression-only members in 3D frames", why: "Checked in 2D frames (benchmark 24) only." },
+        Gap { what: "Shear deformation of beams", why: "Every beam is Euler–Bernoulli: shear deflection is left out, so a deep beam (span under about 5 times its depth) comes out too stiff, by 10 to 30 % at a span of 3 depths. Planned: Timoshenko beams." },
+        Gap { what: "Coulomb friction that holds after the faces first slid without friction", why: "Found in the 0.10.22 audit, not fixed yet: when the solve without friction lets the faces slide, every node then slides at μN and none can hold again, so a contact that should hold reports μN. A contact that slides (benchmark 36) and one held only by friction from the start are right." },
+        Gap { what: "Large-deformation steps under very small loads", why: "Found in 0.10.22: at strains near 1e-9 the large-deformation solve of parts can stop early (the rounding of its strain measure); at working loads it agrees with the linear solve." },
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
     ]
 }
@@ -3574,6 +3634,20 @@ mod tests {
     #[test]
     fn explicit_on_its_own() {
         for r in super::explicit() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn plates_on_their_own() {
+        for r in super::plates() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn details_on_their_own() {
+        for r in super::details() {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
     }

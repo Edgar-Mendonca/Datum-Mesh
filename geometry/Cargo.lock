@@ -1075,7 +1075,7 @@ dependencies = [
 
 [[package]]
 name = "datum-core"
-version = "0.10.21"
+version = "0.10.22"
 dependencies = [
  "faer",
  "i_overlay",

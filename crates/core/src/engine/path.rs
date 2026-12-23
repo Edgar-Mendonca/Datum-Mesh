@@ -260,6 +260,7 @@ fn arc(p: &dyn Problem, base: &[f64], load: &[f64], held: &[bool], tol: f64, ctl
     let dl0 = tn / ctl.increments.max(1) as f64;
     let mut dl = dl0;
     let mut prev: Option<(Vec<f64>, f64)> = None;
+    let mut overshoots = 0;
     let target_iter = 6.0;
     let scale = norm_free(base, held).max(norm_free(load, held)).max(f64::MIN_POSITIVE);
     for _ in 0..ctl.max_increments {
@@ -336,6 +337,23 @@ fn arc(p: &dyn Problem, base: &[f64], load: &[f64], held: &[bool], tol: f64, ctl
             dlam += pick;
         }
         match done {
+            // 0.10.22 (the audit): converged past the step's whole load. The results must be at
+            // λ = 1, not beyond: correct to it from the point between the two on the arc's chord,
+            // or else go back and take a shorter arc to land nearer it.
+            Some((un, it, _)) if lambda + dlam > 1.0 + 1e-9 && overshoots < 4 => {
+                path.iterations += it;
+                let f = (1.0 - lambda) / dlam;
+                let guess = p.add(&u, &(0..n).map(|i| f * (un[i] - u[i])).collect::<Vec<f64>>());
+                if let Some((u1, it1, stable1)) = correct(p, base, load, held, tol, 1.0, guess, ctl.max_iter)? {
+                    path.iterations += it1;
+                    crate::progress::converged(1.0, it1);
+                    path.points.push(Point { lambda: 1.0, u: u1, iterations: it1, stable: stable1 });
+                    path.reached = true;
+                    return Ok(());
+                }
+                overshoots += 1;
+                dl *= (f * 0.98).clamp(0.05, 0.98);
+            }
             Some((un, it, stable)) => {
                 let step: Vec<f64> = (0..n).map(|i| un[i] - u[i]).collect();
                 u = un;
@@ -346,7 +364,10 @@ fn arc(p: &dyn Problem, base: &[f64], load: &[f64], held: &[bool], tol: f64, ctl
                 crate::progress::converged(lambda, it);
                 dl = (dl * (target_iter / it.max(1) as f64).sqrt().clamp(0.5, 2.0)).min(dl0 * 10.0);
                 if lambda >= 1.0 - 1e-12 {
-                    path.reached = true;
+                    path.reached = (lambda - 1.0).abs() <= 1e-9;
+                    if !path.reached {
+                        path.note = Some(format!("The arc-length solution passed the whole load and could not be brought back to it: the results are at a load factor of {lambda:.4}."));
+                    }
                     return Ok(());
                 }
             }
@@ -489,6 +510,13 @@ mod tests {
         assert!(path.points.iter().any(|x| !x.stable));
         // It ends on the far side, the apex below its feet.
         assert!(path.points.last().unwrap().u[0] > 0.2);
+        // 0.10.22 (the audit): it ends at the whole load, never past it, however the arcs fall.
+        for inc in [3, 5, 7, 9, 13, 20, 31] {
+            let pa = follow(&m, &[0.0], &[pl], &[0.0], &Control { increments: inc, arc: true, ..Default::default() }).unwrap();
+            let last = pa.points.last().unwrap();
+            assert!(pa.reached, "{inc}: {:?}", pa.note);
+            assert!((last.lambda - 1.0).abs() < 1e-12 && (m.force(last.u[0]).0 - pl).abs() < 1e-6 * pl, "{inc} increments: ends at λ = {}", last.lambda);
+        }
         // Load control stops at the limit, and says so.
         let lc = follow(&m, &[0.0], &[pl], &[0.0], &Control { increments: 20, ..Default::default() }).unwrap();
         assert!(!lc.reached && lc.note.as_deref().unwrap().contains("limit"));

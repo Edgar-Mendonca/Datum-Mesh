@@ -33,6 +33,13 @@ import { C } from "./cmds";
 import { P3, at3, span3, dlen, deform3, vals, q3, range3, cut, pq, plateRange } from "./space3";
 import { plate3 } from "./plane3";
 
+/** A member's local y at no roll, as the solver takes it (`space::axes`, 0.10.22): in the vertical
+ * plane through the member, up for one drawn towards +x, down towards −x; a vertical member's is ẑ × x. */
+const upright = (ex: P3): P3 => {
+  const up: P3 = [-ex[1] * ex[0], 1 - ex[1] * ex[1], -ex[1] * ex[2]], l = Math.hypot(...up);
+  if (l < 1e-9) { const z: P3 = [-ex[1], ex[0], 0], m = Math.hypot(...z) || 1; return [z[0] / m, z[1] / m, 0]; }
+  const s = ex[0] < -1e-12 ? -1 / l : 1 / l; return [up[0] * s, up[1] * s, up[2] * s];
+};
 /** The colour bands as a texture (0.10.21): each point carries its value as a texture coordinate, so a
  * band's edge falls exactly where the value crosses it, not blurred between corners. Texels 0 and n+1
  * are grey, for values outside a range the person fixed. Smooth bands are read with linear filtering. */
@@ -729,8 +736,8 @@ export const View3D = () => {
       for (const b of m.members) {
         const a = P.get(b.a), c = P.get(b.b), sec = m.sections.find(x => x.id === b.section); if (!a || !c || !sec) continue;
         const ring = sectionRing(sec.shape); if (ring.length < 3) continue;
-        const ex = un([c[0] - a[0], c[1] - a[1], c[2] - a[2]]), zx = cr([0, 0, 1], ex);
-        const ey0 = Math.hypot(...zx) < 1e-9 ? [0, 1, 0] as P3 : un(zx), ez0 = cr(ex, ey0), r = b.roll ?? 0;
+        const ex = un([c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+        const ey0 = upright(ex), ez0 = cr(ex, ey0), r = b.roll ?? 0;
         const ey: P3 = [0, 1, 2].map(k => Math.cos(r) * ey0[k] + Math.sin(r) * ez0[k]) as P3, ez = cr(ex, ey);
         const base = pos.length / 3;
         for (const end of [a, c]) for (const [y, z] of ring) pos.push(end[0] + ey[0] * y + ez[0] * z, end[1] + ey[1] * y + ez[1] * z, end[2] + ey[2] * y + ez[2] * z);
@@ -849,8 +856,8 @@ export const View3D = () => {
       const a = P.get(b.a), c = P.get(b.b); if (!a || !c) continue;
       const un = (v: P3): P3 => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
       const cr = (p: P3, q: P3): P3 => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-      const ex = un([c[0] - a[0], c[1] - a[1], c[2] - a[2]]), zx = cr([0, 0, 1], ex);
-      const ey0 = Math.hypot(...zx) < 1e-9 ? [0, 1, 0] as P3 : un(zx), ez0 = cr(ex, ey0), r = b.roll ?? 0;
+      const ex = un([c[0] - a[0], c[1] - a[1], c[2] - a[2]]);
+      const ey0 = upright(ex), ez0 = cr(ex, ey0), r = b.roll ?? 0;
       const ey: P3 = [0, 1, 2].map(k => Math.cos(r) * ey0[k] + Math.sin(r) * ez0[k]) as P3, ez = cr(ex, ey);
       const mid: P3 = [(a[0] + c[0]) / 2, (a[1] + c[1]) / 2, (a[2] + c[2]) / 2], len = L * 0.55;
       for (const [d, col] of [[ex, "#D64545"], [ey, "#2E9E5B"], [ez, "#2F6FD6"]] as [P3, string][]) arrow([mid[0] + d[0] * len, mid[1] + d[1] * len, mid[2] + d[2] * len], d, len, col);

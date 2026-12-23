@@ -318,7 +318,9 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
     // Loads: edge forces as they are (dead), pressure following the surface.
     let mut load = vec![0.0; 2 * nn];
     let mut press = vec![];
-    let edge_len = |shape: u32, edge: u32| qd.bedges.iter().filter(|e| e.shape == shape && e.edge == edge).map(|e| { let (a, b) = (x0[e.n[0] as usize], x0[e.n[2] as usize]); (b[0] - a[0]).hypot(b[1] - a[1]) }).sum::<f64>();
+    // The edge's length, or in a turned solid the area it sweeps (0.10.22, the audit: a total
+    // force was shared over the length only, then weighted by 2πr, so it came out 2πr̄ times off).
+    let edge_len = |shape: u32, edge: u32| qd.bedges.iter().filter(|e| e.shape == shape && e.edge == edge).map(|e| { let (a, b) = (x0[e.n[0] as usize], x0[e.n[2] as usize]); (b[0] - a[0]).hypot(b[1] - a[1]) * if axi { std::f64::consts::PI * (a[0] + b[0]) } else { 1.0 } }).sum::<f64>();
     for l in &m.loads {
         match (&l.kind, &l.at) {
             (LoadKind::Pressure { p }, Target::Edge { shape, edge }) => {
@@ -441,10 +443,36 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
         reacted,
         scale,
         imbalance,
+        unchecked: None,
         stats: crate::sparse::Stats { equations, nonzeros: 0, residual: 0.0, ms: t0.elapsed().as_secs_f64() * 1e3 },
         warnings,
         path: Some(ppath),
         frames: Some(frames),
         large: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::doc::{Doc, Item, Op};
+    use crate::model::{Analysis, Geom, Load, LoadKind, Model, Shape, Support, SupportKind, Target};
+
+    #[test]
+    fn a_total_edge_force_on_a_turned_solid_is_that_force() {
+        // 0.10.22 (the audit): a steel tube (r 0.1 to 0.12 m, 0.05 m long) on a roller at its
+        // foot, 1 MN in total pulling its top (72 MPa): the large-deformation solve applies 1 MN
+        // and stretches it as the linear solve does, to the strain's square. It applied 1/(2πr̄)
+        // of the force.
+        let mut d = Doc::new(Model::new(Analysis::Axi));
+        d.apply(Op::Add { item: Item::Shape(Shape { material: 1, geom: Geom::rect(0.1, 0.0, 0.12, 0.05), ..Shape::default() }) }).unwrap();
+        let s = d.m.shapes[0].id;
+        d.apply(Op::Add { item: Item::Support(Support { id: 0, at: Target::Edge { shape: s, edge: 0 }, kind: SupportKind::Roller }) }).unwrap();
+        d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Edge { shape: s, edge: 2 }, kind: LoadKind::Traction { fx: 0.0, fy: 1e6, total: true, fz: 0.0 } }) }).unwrap();
+        d.m.mesh.size = 0.005;
+        let lin = crate::plane::solve(&d.m).unwrap();
+        let big = super::solve(&d.m, 2, false, None).unwrap();
+        let (a, b) = (lin.field("uy").max, big.field("uy").max);
+        assert!((big.applied[1] - 1e6).abs() < 1e-9 * 1e6, "the force applied: {}", big.applied[1]);
+        assert!((a - b).abs() < 2e-3 * a, "linear {a}, large deformation {b}");
+    }
 }

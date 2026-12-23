@@ -6,7 +6,7 @@
 | | |
 | --- | --- |
 | **Product** | Datum Mesh: one open-source platform for structural and finite-element analysis (frames, plates, solids, heat, vibration; linear and nonlinear, static and dynamic), our own solver that proves its answers. Vision: `docs/VISION.md` |
-| **Current version** | 0.10.21 (2026-12-23) |
+| **Current version** | 0.10.22 (2026-12-23) |
 | **Repo** | `Edgar-Mendonca/Datum-Mesh` · branch `claude/upbeat-maxwell-xxve2b` (the first branch pushed, so the default branch) |
 | **Stack** | Rust engine (`crates/core`, own solver), Tauri 2, SolidJS + strict TypeScript; no Python, no external solvers in 0.1 |
 | **Identifier** | `com.edgarmendonca.datummesh` · files `.dmesh` (JSON, `format` 1) · installer `DatumMesh-x.y.z-setup.exe` + `SHA256SUMS.txt` |
@@ -186,6 +186,7 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 | 0.10.20 (2026-12-01, the user) | A ribbon name is never hidden: fitting is 1 tighter, 2 smaller names, then groups fold from the right into a named button (`G` renders `.gcol`; `openFold` shows the group's own `.items`, position fixed, so every handler stays). `pin` (soft) folds last; Exit and Sizes never fold. Window tests click through a fold as a person would (a wrapper on `p.click`). Extrude's drag stretches new see-through bodies along the sketch normal from `Panel.built` and asks the engine once on release. The docked view bar steps left of an open card (`.qdock`) instead of shortening it | The user: names could not be seen on a smaller screen; the drag was not smooth; the card on the right did not open properly |
 | 0.10.21 (2026-12-22, the user) | The plan: 0.10.21 the results tools, 0.10.22 an audit (optimisation, verification, fixes), then every new module in 0.11.x (materials, analyses, meshing, jobs and Python, a shared field solver and heat with stress, current flow and Joule heating, acoustics, piezoelectrics), the releases after for fixes and checks. Wider physics is welcome, each module with its own benchmarks; fluid flow stays Datum Flow's | The user: "all these are new mods… then the next revs can be fixes and checks"; prove what exists before adding physics |
 | 0.10.21 | Results tools: the engine writes exports (`export.rs`: CSV, VTU; the shell keeps the last results with their model, `export_results`; CLI and MCP `export`); the drawn surface carries each triangle's piece (`Surface.piece/pieces`: the solid's name, or an assembly part's, else `#material`); display groups are model data (`Model.display_groups`, `Op::SetDisplayGroups`, which does not make results stale); colour bands are options (`bands`, `smooth`, `coolwarm`), a fixed range lasts the session; 3D bands are a colour texture read by value (exact edges). New window tools load on demand (`bands`, `groups`, `export`, `graphs`, `resinsp`); the whole-window budget is 1.9 MB, startup stays 480 kB | The window never calculates results: it picks and draws; startup was at its budget |
+| 0.10.22 | Side by side with CalculiX as a check that runs on request (`crates/core/src/ccx.rs`, `cargo test -p datum-core --lib ccx -- --ignored`; CalculiX run as a separate program, GPL, never shipped); the CalculiX input written from the mesh, not from our load vectors. 3D member axes: y in the vertical plane through the member (`space::axes`, `upright` in view3d), the old axes kept for x–y plane and z members. The envelope solves through `solve_for`. `PlaneResults.unchecked` says when a balance is not a check (explicit crush). The not-yet-verified list (`bench::not_verified`) carries what the audit found and left open | Our own solver, proven against an open one; report only checks that ran |
 | CI (2026-11-12, hub session 46) | CI follows the family build budget, FAMILY §9: pushes to the default branch (and main) and pull requests run one fast Linux job (check:ui, build:ui, size budget, clippy, cargo test, debug, 30 min) plus deny and app-deny (15 min); the release build of app/, Windows and the Playwright UI tests run nightly (02:23 UTC, skipped with no commit in 24 h) and by hand; no macOS job (CI cost, not a product rule); docs-only pushes skip CI; a newer push cancels the older run. Release.yml adds build provenance. Checks run locally before pushing; push and release in batches | The account's job capacity is shared by every Datum app; a 2-hour run blocked the others. This repo has no main (its default branch is the session branch), so both are listed |
 | Roadmap (2026-11-12, hub session 46) | Fluid flow (CFD) is Datum Flow's, a separate app with its own solver; Mesh keeps solids and heat. Multiphysics in Mesh means solid and thermal coupling, plus "Loads from Datum Flow" (pressures and temperatures, one way first) | Hub brief DATUM-FLOW.md |
 | CI (2026-11-12, replaced the same day by the row above) | GitHub Free only, public repo (Actions minutes are free there, but runs must stay short): every job has a timeout (check 75 min, others 60 or 15), apt gives up after 10 min (retries and 30 s timeouts), a newer push cancels the older run on the branch, docs-only pushes do not run CI, macOS runs weekly (Monday 03:17 UTC) and by hand, Windows and Linux on every push | A runner outage hung `check` on apt for 2 h 23 min (11 Nov) |
@@ -428,7 +429,7 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 | 0.10.19 | Geometry the engine already has: datum features, split face, overlaps, exploded view, sketch tools, STEP repair | ✅ |
 | 0.10.20 | Readable at any size: ribbon groups fold into named buttons; smooth Extrude drag | ✅ |
 | 0.10.21 | Results tools: colour bands, results tree, display groups, export (CSV, VTU, PNG), graphs, report builder | ✅ |
-| 0.10.22 | A detailed audit of the solvers, speed-ups, verification and fixes: the record from the release build, side-by-side checks with CalculiX, the not-yet-verified list closed where it can be; the tube crush settling | 🔜 |
+| 0.10.22 | Audit and proof: the solvers read against their methods (9 faults fixed with tests, 4 left open and listed), side by side with CalculiX (`ccx.rs`, docs/verification/calculix.md), tension-only 3D and plates joined to beams verified, the record from the release build. Not done: speed work, the tube crush settling | ✅ |
 | 0.11.x | Every new module (the user, 2026-12-22): materials (Johnson–Cook, kinematic hardening, more rubber models), setup on named faces, more analyses; swept hexahedra, refinement by itself, job queue, Python; a shared field solver, then heat and stress together; current flow, electrostatics and Joule heating; acoustics; piezoelectrics. Each with its benchmarks. The releases after are fixes and checks | ⬜ |
 | 0.10.x–0.15 | Phase B, in `docs/PLAN-1.0.md`: view controls and results tree; materials; setup (load curves, tie, coupling, connectors); nonlinear buckling, transient heat, crash; mesh (hexahedra, refinement); solve (job queue, scripting) | ⬜ |
 | 1.0 | Design checks to a standard that is free to use (no licensed standards); several models per file; every item of the plan working | ⬜ |
@@ -651,6 +652,24 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
   - Roadmap: 0.12–0.15 items to 0.11, three built entries removed and four narrowed (features.ts); site.json roadmap 0.10.22, 0.11.x, 1.0.
   - Checks: 17 new window checks (598 then; the last run is in the release notes), 7 new engine and CLI tests. Real program: docs/review/0.10.21 (7 pictures, 4 fixes found there).
   - Disk: a stale target/ (57 GB) filled the disk and broke a link; stale build files are now deleted when it nears full.
+
+- **0.10.22 (2026-12-23, the user: "Start 0.10.22").** Three read-only audits by sub-agents (continuum elements and materials; nonlinear, dynamic and eigen solvers; frames, plates and cases), every finding checked against the code and, where fixed, a test that fails on the old code:
+  - **Fixed:**
+    - 3D member axes (`space.rs`, test `a_members_web_stands_upright_whichever_way_it_runs`).
+    - The envelope (`cases.rs`, test `the_envelope_solves_each_case_as_the_solve_does`).
+    - Tension-only members under warming (`only.rs`, `free`).
+    - Plane elastic-plastic thermal strain, ramped and αΔT in the 3D material (`plane.rs`; the old code gave −234 MPa against −180).
+    - large2d total edge force on turned parts.
+    - Arc length ending past λ = 1 (`path.rs`; the old code ended at 1.66).
+    - Buckling with many parts pulled (`modal.rs`, widening subspace).
+    - The crush balance "not checked" (engine and window).
+    - A warning for rigid ends dropped along plates.
+  - **Tried and taken out:**
+    - A friction stick test for sliding nodes: it held the small nudge but broke the 1 mm drag. It needs a proper friction solver.
+    - A first-try predictor for the 3D tube crush: it made the run creep.
+  - **Benchmarks added:** 3D tension-only panel (24); plate strip joined to a stiff beam (22).
+  - **Measured:** tetrahedron convergence on the thick cylinder (10-node: order 2.2–2.5 in the largest error; 4-node: 1.7), recorded in `not_verified`.
+  - **CalculiX 2.21 side by side:** 1e-7 to 1.5e-4. Plane stress 0.7 %, from CalculiX's 3D expansion; plane strain matches to the digits shown.
 
 ## 5. Known limits (0.10.1)
 - Everything dimmed in the window is planned, not built: its dialog shows what it will ask, and nothing in it runs.

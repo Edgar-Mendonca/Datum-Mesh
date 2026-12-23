@@ -1,6 +1,6 @@
 [package]
 name = "datum-mesh"
-version = "0.10.21"
+version = "0.10.22"
 edition = "2021"
 description = "Datum Mesh: finite-element analysis on the desktop."
 license = "MIT"

@@ -702,6 +702,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("the crush's force against its movement is drawn, with its first peak (0.10.7)", (await p.$$(".dlg svg path")).length > 0 && (await p.textContent(".dlg")).includes("peak"), (await p.textContent(".dlg").catch(() => "")).slice(0, 200));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
   check("the folds play in time (0.10.7)", (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+  // 0.10.22 (the audit): the explicit crush's balance is not a check (the inertia carries load):
+  // the legend and the tree say so, rather than "balanced, 0 %".
+  check("an explicit crush says its balance was not checked, and why (0.10.22)", (await p.textContent(".legend").catch(() => "")).includes("Not checked: in an explicit crush") && !(await p.textContent(".legend").catch(() => "")).includes("reactions balance the loads"), (await p.textContent(".legend").catch(() => "")).slice(0, 300));
   if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, "crushtube.png") });
   await open("platform"); await p.waitForTimeout(300);
   // 0.10.3: member orientation turns the picked members so their depth faces a direction; their

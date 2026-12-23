@@ -148,11 +148,13 @@ pub fn envelope(m: &Model) -> Result<Envelope, String> {
     let mut warnings = vec![];
     let mut over = vec![];
     for (name, w) in list {
-        let one = select(m, Some(w))?;
+        // Each case or combination solved as the model's own solve does (0.10.22, the audit: the
+        // envelope solved every one linearly, so tension-only members pushed and P-Δ or large
+        // deflection steps were left out).
+        let solved = crate::solve_for(m, Some(w)).map_err(|e| format!("{name}: {e}"))?;
         // (id, N along, |V|, |M|, |T|, deflection, util) and (node, six reactions).
-        let (rows, reac): (Vec<(u32, Vec<f64>, f64, f64, f64, f64, f64)>, Vec<(u32, [f64; 6])>) = match m.analysis {
-            Analysis::Frame => {
-                let r = crate::frame::solve(&one).map_err(|e| format!("{name}: {e}"))?;
+        let (rows, reac): (Vec<(u32, Vec<f64>, f64, f64, f64, f64, f64)>, Vec<(u32, [f64; 6])>) = match (m.analysis, solved) {
+            (Analysis::Frame, crate::Results::Frame(r)) => {
                 warnings.extend(r.warnings.iter().map(|x| format!("{name}: {x}")));
                 let big = |v: &[f64]| v.iter().fold(0.0f64, |a, b| a.max(b.abs()));
                 (
@@ -160,8 +162,7 @@ pub fn envelope(m: &Model) -> Result<Envelope, String> {
                     r.reactions.iter().map(|x| (x.node, [x.fx, x.fy, 0.0, 0.0, 0.0, x.m])).collect(),
                 )
             }
-            Analysis::Space => {
-                let r = crate::space::solve(&one).map_err(|e| format!("{name}: {e}"))?;
+            (Analysis::Space, crate::Results::Space(r)) => {
                 warnings.extend(r.warnings.iter().map(|x| format!("{name}: {x}")));
                 let big = |v: &[f64]| v.iter().fold(0.0f64, |a, b| a.max(b.abs()));
                 (
@@ -300,5 +301,34 @@ mod rule_tests {
         // Nothing to combine, or no set asked for, says so.
         m.cases.iter_mut().for_each(|c| c.kind = CaseKind::Excluded);
         assert!(by_rule(&m, &r).is_err());
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+    use crate::doc::{Doc, Item, Op};
+    use crate::model::{Case, MemberKind};
+
+    #[test]
+    fn the_envelope_solves_each_case_as_the_solve_does() {
+        // 0.10.22 (the audit): the X-braced frame, its loads in one case. The envelope's member
+        // forces are those of the model's own solve: tension-only braces carry no compression.
+        let mut d = Doc::new(crate::examples::get("xbrace").unwrap());
+        let cid = d.apply(Op::Add { item: Item::Case(Case { id: 0, name: "Wind".into(), ..Default::default() }) }).unwrap()[0];
+        for mut l in d.m.loads.clone() {
+            l.case = cid;
+            d.apply(Op::Set { item: Item::Load(l) }).unwrap();
+        }
+        let braces: Vec<u32> = d.m.members.iter().filter(|b| b.kind == MemberKind::Truss).map(|b| b.id).collect();
+        assert!(d.m.members.iter().any(|b| b.only != crate::model::Only::Both), "the braces are tension-only");
+        let env = envelope(&d.m).unwrap();
+        let Ok(crate::Results::Frame(r)) = crate::solve_for(&d.m, Some(Which::Case { id: cid })) else { panic!("solve") };
+        for id in braces {
+            let e = env.members.iter().find(|x| x.id == id).unwrap();
+            let s = r.members.iter().find(|x| x.id == id).unwrap();
+            assert!(e.n_min >= -1e-6, "brace {id} pushed in the envelope: {}", e.n_min);
+            assert!((e.n_max - s.n.iter().cloned().fold(f64::MIN, f64::max)).abs() < 1e-6 * e.n_max.abs().max(1.0));
+        }
     }
 }

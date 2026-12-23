@@ -211,7 +211,7 @@ const PartReport = (p: { m: Model; show: "results" | "pictures" }) => {
       <Show when={rr().kind === "plane" && rr().fields.find(f => f.key === "sf")!.max > 0}><tr><td>Smallest safety factor against yield</td><td class="r">{num(Math.min(...rr().fields.find(f => f.key === "sf")!.v.filter(v => v > 0)), 3)}</td><td colSpan={3} /></tr></Show></tbody></table>
     <Show when={rr().kind === "plane"}>{_ => { const pr = rr() as any; return <>
       <h4>Equilibrium check</h4><EqTable applied={pr.applied} reacted={pr.reacted} scale={pr.scale} axi={p.m.analysis === "axi"} />
-      <p class={pr.imbalance > 1e-6 ? "badline" : "okline"}>{pr.imbalance > 1e-6 ? `The reactions miss the loads by ${num(pr.imbalance * 100, 2)} %.` : `The reactions balance the loads (difference ${num(pr.imbalance * 100, 2)} %).`}</p>
+      <p class={pr.unchecked ? "" : pr.imbalance > 1e-6 ? "badline" : "okline"}>{pr.unchecked ? pr.unchecked : pr.imbalance > 1e-6 ? `The reactions miss the loads by ${num(pr.imbalance * 100, 2)} %.` : `The reactions balance the loads (difference ${num(pr.imbalance * 100, 2)} %).`}</p>
       <h4>Reactions</h4>
       <table class="tbl"><thead><tr><th>Support</th><th class="r">Fx</th><th class="r">Fy</th></tr></thead><tbody><For each={pr.reactions}>{(x: any) => <tr><td>{itemName(p.m, x.support)}</td><td class="r">{fmt("force", x.fx)}</td><td class="r">{fmt("force", x.fy)}</td></tr>}</For></tbody></table>
     </>; }}</Show>

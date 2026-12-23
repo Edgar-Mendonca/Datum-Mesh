@@ -49,6 +49,10 @@ pub struct PlaneResults {
     pub scale: [f64; 2],
     /// The equilibrium check, as for frames: the largest imbalance over the load scale.
     pub imbalance: f64,
+    /// 0.10.22 (the audit): why the balance was not checked, when it was not (an explicit crush,
+    /// where inertia carries part of the load); `imbalance` is then not a check.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unchecked: Option<&'static str>,
     pub stats: Stats,
     pub warnings: Vec<String>,
     /// Plasticity (0.5.0): the load factor against the largest movement, increment by
@@ -782,7 +786,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     } else {
         imbalance(applied.sum, reacted.sum, applied.scale)
     };
-    Ok(Out::Static(Box::new(PlaneResults { mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false })))
+    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false })))
 }
 
 /// What the elastic-plastic solve hands back to `run`.
@@ -869,7 +873,7 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
         }
     };
     let as_b = |s: [f64; 4]| [s[0], s[1], s[3], if stress_plane { 0.0 } else { s[2] }];
-    let eval = |u: &[f64], hist: &[State], tangent: bool| -> (Vec<f64>, Vec<State>, Vec<[f64; 4]>, Vec<(usize, usize, f64)>) {
+    let eval = |u: &[f64], hist: &[State], tangent: bool, lam: f64| -> (Vec<f64>, Vec<State>, Vec<[f64; 4]>, Vec<(usize, usize, f64)>) {
         let mut corr = vec![0.0; n];
         let mut out = Vec::with_capacity(pts.len());
         let mut sig = Vec::with_capacity(pts.len());
@@ -884,10 +888,19 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
                     eb[r] += cb[r] * ui;
                 }
             }
-            // The free thermal strain: along z too in plane strain (the held length).
-            let e0z = if axi || stress_plane { p.e0[3] } else { p.e0[0] };
-            let es = [e[0] - p.e0[0], e[1] - p.e0[1], e[2] - p.e0[2], e[3] - p.e0[3]];
-            let em = [eb[0] - p.e0[0], eb[1] - p.e0[1], eb[2] - p.e0[2], eb[3] - e0z];
+            // The free thermal strain, grown with the load as its forces are (0.10.22, the audit:
+            // it was all there from the first increment, so the solver balanced a load that was
+            // not there and yielded where nothing should). The elastic part (B, the 2D D) takes it
+            // in the reduced form, (1 + ν)αΔT in plane strain; the material, a 3D point held in
+            // length, takes αΔT along x, y and z (it took (1 + ν)αΔT, 30 % too much stress).
+            let e0 = p.e0.map(|v| v * lam);
+            let es = [e[0] - e0[0], e[1] - e0[1], e[2] - e0[2], e[3] - e0[3]];
+            let em = if axi || stress_plane {
+                [eb[0] - e0[0], eb[1] - e0[1], eb[2] - e0[2], eb[3] - e0[3]]
+            } else {
+                let a = e0[0] / (1.0 + p.mat.nu);
+                [eb[0] - a, eb[1] - a, eb[2], eb[3] - a]
+            };
             let (s, st2) = ret(p, em, st);
             let de = dot4(&p.d, es);
             let sv = as_b(s);
@@ -967,7 +980,7 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
         let mut ut = u.clone();
         let mut done = None;
         for it in 1..=25 {
-            let (corr, h2, sig, dk) = eval(&ut, &hist, true);
+            let (corr, h2, sig, dk) = eval(&ut, &hist, true, target);
             let ku = sys.mul(&ut);
             let r: Vec<f64> = (0..n).map(|i| if held[i] { 0.0 } else { target * sys.f[i] - (ku[i] - corr[i]) }).collect();
             let rn = r.iter().map(|v| v * v).sum::<f64>().sqrt();
@@ -1042,7 +1055,7 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
         }
     }
     path.reached = lam >= 1.0 - 1e-12;
-    let (corr, _, _, _) = eval(&u, &hist, false);
+    let (corr, _, _, _) = eval(&u, &hist, false, lam.min(1.0));
     // Each element's mean stress and plastic strain.
     let ne = ms.tris.len();
     let mut elem = vec![([0.0; 4], 0.0); ne];
@@ -1139,6 +1152,38 @@ mod tests {
         d.m.mesh.order = order;
         d.m.mesh.size = size;
         d
+    }
+
+    #[test]
+    fn the_elastic_plastic_solver_takes_warming_as_the_linear_one_does() {
+        // 0.10.22 (the audit): a plate on rollers left, bottom and right, warmed 50 K, in plane
+        // strain, yield strength out of reach: σx = σz = −EαΔT/(1 − ν), as the linear solve gives.
+        // The elastic-plastic solver gave (1 + ν) times that.
+        let mut d = patch(Analysis::Strain, 2, 0.025);
+        let s = d.m.shapes[0].id;
+        d.m.loads.clear();
+        d.apply(Op::Add { item: Item::Support(Support { id: 0, at: Target::Edge { shape: s, edge: 1 }, kind: SupportKind::Roller }) }).unwrap();
+        d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Warming { dt: 50.0 } }) }).unwrap();
+        // A small pull too, so the solver has a load on free unknowns to grow.
+        d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Edge { shape: s, edge: 2 }, kind: LoadKind::Pressure { p: -1e3 } }) }).unwrap();
+        d.m.materials[0].fy = 1e12;
+        let lin = solve(&d.m).unwrap();
+        let pl = solve_plastic(&d.m, 4).unwrap();
+        let (a, b) = (lin.field("sx").min, pl.field("sx").min);
+        assert!((a - b).abs() < 1e-6 * a.abs(), "linear {a}, elastic-plastic {b}");
+        let mt = &d.m.materials[0];
+        assert!((a + mt.e * mt.alpha * 50.0 / (1.0 - mt.nu)).abs() < 0.01 * a.abs(), "{a}");
+        // A plate free to grow (rollers left and bottom only), warmed 120 K with a real yield
+        // strength: it grows without stress. The solver said it collapsed at 0 % of the load.
+        let mut d = patch(Analysis::Stress, 2, 0.025);
+        d.m.loads.clear();
+        let s = d.m.shapes[0].id;
+        d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Warming { dt: 120.0 } }) }).unwrap();
+        d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Edge { shape: s, edge: 2 }, kind: LoadKind::Pressure { p: -1e3 } }) }).unwrap();
+        d.m.materials[0].fy = 250e6;
+        let pl = solve_plastic(&d.m, 4).unwrap();
+        assert!(pl.path.as_ref().is_none_or(|p| p.reached), "it carries the whole load");
+        assert!(pl.field("vm").max < 2e4, "free to grow, it has no stress: {}", pl.field("vm").max);
     }
 
     #[test]

@@ -783,6 +783,7 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
         reacted: [0.0; 3],
         scale: [1.0, 1.0],
         imbalance: 0.0,
+        unchecked: Some("Not checked: in an explicit crush the inertia of the moving part carries some of the load, so the reactions need not match it."),
         stats: crate::sparse::Stats { equations: nn * 2 - held.iter().map(|h| h.iter().filter(|x| **x).count()).sum::<usize>(), nonzeros: 0, residual: 0.0, ms: t0.elapsed().as_secs_f64() * 1e3 },
         warnings,
         path: Some(path),

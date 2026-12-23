@@ -70,7 +70,20 @@ pub fn lowest(k: &System, m: &[(usize, usize, f64)], held: &[bool], count: usize
 /// (λ, shape) pairs, lowest first, the shapes scaled so the largest movement is 1.
 pub fn buckling(k: &System, g: &[(usize, usize, f64)], held: &[bool], count: usize) -> Result<(Vec<(f64, Vec<f64>)>, usize), String> {
     let neg: Vec<(usize, usize, f64)> = g.iter().map(|&(i, j, v)| (i, j, -v)).collect();
-    subspace(k, &neg, held, count, Kind::Buckling)
+    // 0.10.22 (the audit): parts pulled hard give large negative μ = 1/λ, which the subspace
+    // iteration also grows; when there are more of them than its vectors, they fill it and a
+    // squeezed part's buckling is lost. When fewer positive factors come back than asked for, the
+    // subspace is made four times larger, up to every unknown, and the iteration run again.
+    let free = held.iter().filter(|h| !**h).count();
+    let (mut want, mut iters) = (count, 0);
+    loop {
+        let (found, it) = subspace(k, &neg, held, want, Kind::Buckling)?;
+        iters += it;
+        if found.len() >= count || want >= free {
+            return Ok((found.into_iter().take(count).collect(), iters));
+        }
+        want = (want * 4).max(count + 12).min(free);
+    }
 }
 
 /// 0.10.14: each buckling mode's residual ‖K φ − λ (−K_G) φ‖ / ‖K φ‖.
@@ -441,6 +454,23 @@ mod tests {
         assert!(b.iter().all(|(l, _)| *l > 0.0) && b[0].0 <= b[1].0);
         let g: Vec<(usize, usize, f64)> = (1..=n).map(|i| (i, i, 1.0)).collect();
         assert!(buckling(&s, &g, &held, 2).unwrap_err().contains("squeezed"));
+    }
+
+    #[test]
+    fn one_squeezed_member_among_many_pulled_hard_still_buckles() {
+        // 0.10.22 (the audit): K = I; one unknown squeezed (λ = 1), n pulled with |μ| from 10 to
+        // 40 times larger. With n past the subspace's size the pulled ones filled it and the
+        // squeezed one was lost: "no buckling".
+        for n in [5, 12, 20, 40, 80] {
+            let mut s = System::new(n + 1);
+            for i in 0..=n {
+                s.add(i, i, 1.0);
+            }
+            let mut g = vec![(0, 0, -1.0)];
+            g.extend((1..=n).map(|i| (i, i, 10.0 + 30.0 * i as f64 / n as f64)));
+            let (b, _) = buckling(&s, &g, &vec![false; n + 1], 1).unwrap();
+            assert!(!b.is_empty() && (b[0].0 - 1.0).abs() < 1e-9, "{n} pulled: {:?}", b.first().map(|x| x.0));
+        }
     }
 
     #[test]

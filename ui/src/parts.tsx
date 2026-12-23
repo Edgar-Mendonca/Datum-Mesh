@@ -407,7 +407,7 @@ export const PartLegend = () => {
           </select>
           <ColourBar d={d()} range={picture()?.range ?? null} colours={palette(opts().contours, d().reverse)} edit />
         </div>
-        <Show when={!allShown()}><div class="shownline"><Icon n="view" /><span>Showing {shownSet().name ?? "part of the model"}: the colours span what is shown</span><button class="lnk" onClick={() => setShownSet({ show: null, within: null, name: null })}>Show all</button></div></Show>
+        <Show when={!allShown()}><div class="shownline"><Icon n="view" /><span>Showing {shownSet().name ?? "some pieces"}; the colours span it</span><button class="lnk" onClick={() => setShownSet({ show: null, within: null, name: null })}>Show all</button></div></Show>
         <div class="lrow small">
           <span class="seg"><button classList={{ on: !show().elem }} onClick={() => setShow({ ...show(), elem: false })} title="Values averaged where elements meet">Smoothed</button><button classList={{ on: show().elem }} disabled={!!d().nodal} onClick={() => setShow({ ...show(), elem: true })} title="Each element's own value: where these differ much from the smoothed picture, the mesh is too coarse">Per element</button></span>
           <label class="chk"><input type="checkbox" checked={show().mesh} onChange={e => setShow({ ...show(), mesh: e.currentTarget.checked })} />Mesh lines</label>
@@ -417,7 +417,7 @@ export const PartLegend = () => {
           </Show>
           <span class="muted">{r()!.mesh.tris.length.toLocaleString()} elements · {r()!.mesh.nodes.length.toLocaleString()} nodes</span>
         </div>
-        <div class="eqline" classList={{ bad: r()!.imbalance > 1e-6 }}><Icon n={r()!.imbalance > 1e-6 ? "info" : "check"} /><span>{r()!.kind === "heat" ? (r()!.imbalance > 1e-6 ? "Heat in and out do not balance" : "Heat balance: what flows in flows out") : r()!.imbalance > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
+        <div class="eqline" classList={{ bad: r()!.imbalance > 1e-6 }}><Icon n={r()!.imbalance > 1e-6 || (r() as PlaneResults).unchecked ? "info" : "check"} /><span>{(r() as PlaneResults).unchecked ? "Balance " + (r() as PlaneResults).unchecked : r()!.kind === "heat" ? (r()!.imbalance > 1e-6 ? "Heat in and out do not balance" : "Heat balance: what flows in flows out") : r()!.imbalance > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
       </div>
     </Show>
   );
@@ -449,7 +449,7 @@ export const PartResultsPage = (p: { r: PartResults }) => {
   return <>
     <Show when={p.r.kind === "plane"}>{_ => { const r = p.r as PlaneResults; return <>
       <h2>Equilibrium check <Help k="equilibrium" /></h2>
-      <p classList={{ okline: r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 ? "info" : "check"} /> {r.imbalance > 1e-6 ? `The reactions miss the loads by ${num(r.imbalance * 100, 2)} %.` : `The reactions balance the loads (difference ${num(r.imbalance * 100, 2)} % of the load).`}</p>
+      <p classList={{ okline: !r.unchecked && r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 || r.unchecked ? "info" : "check"} /> {r.unchecked ?? (r.imbalance > 1e-6 ? `The reactions miss the loads by ${num(r.imbalance * 100, 2)} %.` : `The reactions balance the loads (difference ${num(r.imbalance * 100, 2)} % of the load).`)}</p>
       <EqTable applied={r.applied} reacted={r.reacted} scale={r.scale} axi={m().analysis === "axi"} />
       <h2>Reactions</h2>
       <Show when={m().analysis !== "axi"} fallback={<table class="tbl"><thead><tr><th>Support</th><th class="r">Along the axis ({unit("force")})</th></tr></thead><tbody>

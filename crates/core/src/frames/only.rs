@@ -18,6 +18,18 @@ fn without(m: &Model, out: &[u32]) -> Model {
     mm
 }
 
+/// How much a member lengthens on its own when the model is warmed (αΔT·L; 0 when it is not).
+fn free(m: &Model, b: &crate::model::Member) -> f64 {
+    let dt: f64 = m.loads.iter().filter_map(|l| if let (crate::model::LoadKind::Warming { dt }, crate::model::Target::Body) = (&l.kind, &l.at) { Some(*dt) } else { None }).sum();
+    if dt == 0.0 {
+        return 0.0;
+    }
+    let alpha = m.materials.iter().find(|x| x.id == b.material).map_or(0.0, |x| x.alpha);
+    let (Some(p), Some(q)) = (m.node(b.a), m.node(b.b)) else { return 0.0 };
+    let (p, q) = (p.at(), q.at());
+    alpha * dt * ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
+}
+
 /// Decide again which members are in: (changed, members out).
 fn settle(m: &Model, out: &[u32], axial: &dyn Fn(u32) -> Option<f64>, stretch: &dyn Fn(u32) -> f64, scale: f64) -> (bool, Vec<u32>) {
     let tol = 1e-9 * scale.max(f64::MIN_POSITIVE);
@@ -25,8 +37,10 @@ fn settle(m: &Model, out: &[u32], axial: &dyn Fn(u32) -> Option<f64>, stretch: &
     for b in m.members.iter().filter(|b| b.only != Only::Both) {
         let is_out = out.contains(&b.id);
         let drop = if is_out {
-            let d = stretch(b.id);
-            // Put back where the ends would now pull it (tension) or push it (compression).
+            // Put back where the ends would now pull it (tension) or push it (compression): past
+            // the length it would have warmed or cooled to on its own (0.10.22, the audit: a
+            // warmed brace was put back, found squeezed, taken out, and so on).
+            let d = stretch(b.id) - free(m, b);
             !((b.only == Only::Tension && d > 0.0) || (b.only == Only::Compression && d < 0.0))
         } else {
             let n = axial(b.id).unwrap_or(0.0);
@@ -139,4 +153,38 @@ pub fn space(m: &Model) -> Result<SpaceResults, String> {
         out = next;
     }
     unreachable!()
+}
+
+#[cfg(test)]
+mod thermal_tests {
+    use super::*;
+    use crate::doc::{Doc, Item, Op};
+    use crate::model::{Analysis, Load, LoadKind, MemberKind, Target};
+
+    #[test]
+    fn a_warmed_slack_brace_stays_out_until_its_ends_pull_past_its_free_length() {
+        // 0.10.22 (the audit): a tension-only bar 2 m long, steel (α = 12e-6), warmed 50 K, is
+        // 1.2 mm longer on its own. Out, with its ends 0.6 mm further apart, it would still be
+        // squeezed: it stays out. With them 1.8 mm apart it pulls: it goes back in. Cooled 50 K
+        // and ends 0.6 mm closer, it would pull: it goes back in.
+        let mut d = Doc::new(Model::new(Analysis::Frame));
+        d.apply(Op::AddMember { from: [0.0, 0.0], to: [2.0, 0.0], kind: MemberKind::Truss, section: None, material: None, z: [0.0; 2] }).unwrap();
+        let mut b = d.m.members[0].clone();
+        b.only = Only::Tension;
+        d.apply(Op::Set { item: Item::Member(b.clone()) }).unwrap();
+        let mid = d.m.materials.iter().position(|x| x.id == b.material).unwrap();
+        let alpha = d.m.materials[mid].alpha;
+        assert!(alpha > 0.0);
+        let warm = |d: &mut Doc, dt: f64| {
+            d.m.loads.clear();
+            d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Warming { dt } }) }).unwrap();
+        };
+        let free = alpha * 50.0 * 2.0;
+        let axial = |_: u32| None;
+        warm(&mut d, 50.0);
+        assert_eq!(settle(&d.m, &[b.id], &axial, &|_| 0.5 * free, 1.0).1, vec![b.id], "warmed, ends apart by less than its free stretch: stays out");
+        assert!(settle(&d.m, &[b.id], &axial, &|_| 1.5 * free, 1.0).1.is_empty(), "pulled past its free length: back in");
+        warm(&mut d, -50.0);
+        assert!(settle(&d.m, &[b.id], &axial, &|_| -0.5 * free, 1.0).1.is_empty(), "cooled: it would pull, so back in");
+    }
 }

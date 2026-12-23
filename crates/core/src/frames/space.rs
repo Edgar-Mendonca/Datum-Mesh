@@ -187,11 +187,20 @@ fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-/// A member's local axes (rows x, y, z) from its ends and roll.
+/// A member's local axes (rows x, y, z) from its ends and roll. At no roll, y lies in the vertical
+/// plane through the member, square to it (the web of a section stands upright), pointing up for a
+/// member drawn towards +x and down for one drawn towards −x, as members in the x–y plane always
+/// had it; a vertical member keeps y = ẑ × x. (0.10.22, the audit: y used to be ẑ × x for every
+/// member, which laid the web flat on a member sloping in the y–z plane.)
 pub fn axes(a: [f64; 3], b: [f64; 3], roll: f64) -> [[f64; 3]; 3] {
     let ex = unit([b[0] - a[0], b[1] - a[1], b[2] - a[2]]);
-    let zx = cross([0.0, 0.0, 1.0], ex);
-    let ey0 = if dot(zx, zx).sqrt() < 1e-9 { [0.0, 1.0, 0.0] } else { unit(zx) };
+    let up = [-ex[1] * ex[0], 1.0 - ex[1] * ex[1], -ex[1] * ex[2]];
+    let ey0 = if dot(up, up).sqrt() < 1e-9 {
+        unit(cross([0.0, 0.0, 1.0], ex))
+    } else {
+        let s = if ex[0] < -1e-12 { -1.0 } else { 1.0 };
+        unit(up).map(|v| s * v)
+    };
     let ez0 = cross(ex, ey0);
     let (c, s) = (roll.cos(), roll.sin());
     let ey = [c * ey0[0] + s * ez0[0], c * ey0[1] + s * ez0[1], c * ey0[2] + s * ez0[2]];
@@ -605,6 +614,10 @@ pub(super) fn assemble(m: &Model, pieces: usize) -> Result<Assembly, String> {
         if !on.is_empty() {
             if !e.segs.is_empty() || !e.pts.is_empty() {
                 warnings.push("A part-length or point load on a member that a plate runs along was left out: load the whole member, or the plate.".into());
+            }
+            // 0.10.22 (the audit): the pieces are plain beams; say so rather than drop them quietly.
+            if e.off[0] != 0.0 || e.off[1] != 0.0 {
+                warnings.push(format!("Member {}'s rigid ends were left out: a plate runs along it, so it is joined to the plate at every node instead.", m.members.iter().position(|b| b.id == e.id).map_or(0, |k| k + 1)));
             }
             let pcs = cut(e, &on);
             spans.push(parts.len()..parts.len() + pcs.len());
@@ -1517,4 +1530,37 @@ pub fn buckling(m: &Model, count: usize) -> Result<SpaceBuckling, String> {
         warnings.push("The frame as a whole found no buckling mode under these loads.".into());
     }
     Ok(SpaceBuckling { modes, bars, equations: asm.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The axes before 0.10.22: y = ẑ × x (y up the screen for a member along z).
+    fn old(ex: [f64; 3]) -> [f64; 3] {
+        let zx = cross([0.0, 0.0, 1.0], ex);
+        if dot(zx, zx).sqrt() < 1e-9 { [0.0, 1.0, 0.0] } else { unit(zx) }
+    }
+
+    #[test]
+    fn a_members_web_stands_upright_whichever_way_it_runs() {
+        // Members in the x–y plane (every direction) and along ±z keep the axes they had.
+        for k in 0..24 {
+            let t = k as f64 * std::f64::consts::PI / 12.0;
+            for d in [[t.cos(), t.sin(), 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0]] {
+                let a = axes([0.0; 3], d, 0.0);
+                let o = old(unit(d));
+                assert!((0..3).all(|i| (a[1][i] - o[i]).abs() < 1e-12), "{d:?}: {:?} against {o:?}", a[1]);
+            }
+        }
+        // A rafter sloping in the y–z plane, and one running diagonally in plan: y in the vertical
+        // plane through the member (no sideways part), pointing up, square to the member.
+        for d in [[0.0, 0.07, 4.0], [0.0, 1.0, -2.0], [3.0, 1.0, 3.0], [-3.0, 1.0, 3.0]] {
+            let a = axes([0.0; 3], d, 0.0);
+            let side = unit(cross(unit(d), [0.0, 1.0, 0.0]));
+            assert!(dot(a[1], side).abs() < 1e-12, "{d:?}: y {:?} leans out of the vertical plane", a[1]);
+            assert!(dot(a[1], unit(d)).abs() < 1e-12);
+            assert!(a[1][1] * if d[0] < 0.0 { -1.0 } else { 1.0 } > 0.0, "{d:?}: y {:?}", a[1]);
+        }
+    }
 }

@@ -117,7 +117,7 @@ export interface Quality { min_angle: number; max_aspect: number; good: number;
 export interface Mesh { nodes: Pt[]; tris: number[][]; order: number; mat: number[]; edges: BEdge[]; points: [Pt, number][]; size: number; quality: Quality }
 export interface Field { key: string; v: number[]; min: number; max: number; at_min: Pt; at_max: Pt }
 export interface PlaneReaction { support: number; fx: number; fy: number }
-export interface PlaneResults { kind: "plane"; mesh: Mesh; draw: [number, number, number][]; disp: Pt[]; fields: Field[]; elem: Field[]; reactions: PlaneReaction[]; applied: [number, number, number]; reacted: [number, number, number]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[]; path?: PartPath }
+export interface PlaneResults { kind: "plane"; /** 0.10.22: why the balance was not checked (an explicit crush). */ unchecked?: string; mesh: Mesh; draw: [number, number, number][]; disp: Pt[]; fields: Field[]; elem: Field[]; reactions: PlaneReaction[]; applied: [number, number, number]; reacted: [number, number, number]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[]; path?: PartPath }
 /** An elastic-plastic solve's record (0.5.0). */
 export interface PartPath { load: number[]; umax: number[]; peeq: number[]; first_yield: number | null; reached: boolean; iterations: number; /** Faces moved by set amounts (0.7.4): the force they take (N). */ force?: number[] }
 export interface Flow { id: number; q: number }

@@ -62,6 +62,8 @@ export const ResultsInsp = (p: { m: Model }) => {
   };
   const imb = () => (r() as { imbalance: number }).imbalance || 0;
   const bad = () => imb() > 1e-6;
+  /** 0.10.22: a balance that was not checked (an explicit crush) says so instead of 0 %. */
+  const unchecked = () => (r() as { unchecked?: string }).unchecked;
   const heat = () => r().kind === "heat" || r().kind === "solidheat";
   const sf = () => { const f = ((solidRes()?.fields ?? partRes()?.fields ?? []) as { key: string; v: number[] }[]).find(x => x.key === "sf"); const pos = f?.v.filter(v => v > 0) ?? []; return pos.length ? Math.min(...pos) : null; };
   // A 2D frame: its diagrams, deflection, reactions and utilisation, each with its largest value.
@@ -117,7 +119,8 @@ export const ResultsInsp = (p: { m: Model }) => {
         <For each={p.m.display_groups!}>{g => <Row icon="view" label={g.name} on={shownSet().name === g.name} run={() => import("./groups").then(k => k.useGroup(g))} title="Show this group" />}</For></Br>
     </Show>
     <Br t="Checks" icon="check">
-      <Row icon={bad() ? "info" : "check"} cls={bad() ? "badline" : "okline"} label={heat() ? (bad() ? "Heat does not balance" : "Heat balance") : bad() ? "Equilibrium · out of balance" : "Equilibrium · balanced"} value={imb() < 5e-4 ? "0.0 %" : `${num(imb() * 100, 2)} %`} title="The reactions against the loads (heat in against heat out): see Tables and equilibrium" run={() => setView("results")} />
+      <Show when={!unchecked()} fallback={<Row icon="info" label="Equilibrium · not checked" title={unchecked()} />}>
+      <Row icon={bad() ? "info" : "check"} cls={bad() ? "badline" : "okline"} label={heat() ? (bad() ? "Heat does not balance" : "Heat balance") : bad() ? "Equilibrium · out of balance" : "Equilibrium · balanced"} value={imb() < 5e-4 ? "0.0 %" : `${num(imb() * 100, 2)} %`} title="The reactions against the loads (heat in against heat out): see Tables and equilibrium" run={() => setView("results")} /></Show>
       <Show when={sf() !== null}><Row icon="verify" cls={sf()! < 1 ? "badline" : ""} label={`Safety factor against yield${sf()! < 1 ? " · it yields" : ""}`} value={num(sf()!, 3)} /></Show>
     </Br>
     <Br t="Graphs and tables" icon="curve">

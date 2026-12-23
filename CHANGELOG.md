@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.10.22 — 2026-12-23
+
+Audit and proof (the user's plan: an audit, verification and fixes before the new modules of 0.11.x).
+
+**Side by side with CalculiX.** The same mesh, material, supports and loads solved by Datum Mesh and by CalculiX 2.21 (an open solver, run as a separate program for the check only), written to `docs/verification/calculix.md`:
+- A 3D cantilever (10-node and 4-node tetrahedra), a quarter thick cylinder and an L-bracket in plane strain agree to within 1e-7 to 1e-4 of the largest movement.
+- The first four natural frequencies of the cantilever agree to within 5e-6.
+- The axisymmetric pressure vessel agrees to 1.5e-4.
+- The L-bracket in plane stress differs by 0.7 %: CalculiX solves plane parts as a slice of 3D elements, which the clamped edge stiffens.
+
+**Fixed (found by reading the solvers against their methods):**
+- **3D frames:** a member sloping in the side (y–z) plane, or running diagonally in plan, had its web lying on its side. The local y axis now stands in the vertical plane through every member that is not vertical. Members in the x–y plane and along z keep the axes they had.
+- **The envelope** of load cases solved every case linearly: tension-only braces pushed, and P-Δ and large-deflection steps were left out. Each case is now solved as the model's own solve does.
+- **Tension-only and compression-only members under temperature:** a slack member was put back as soon as its ends moved apart, without allowing for how much it grows on its own. A warmed brace could go in and out until the rounds ran out.
+- **Elastic-plastic plane parts with temperature:**
+  - In plane strain, the material took 1.3 times the thermal stress.
+  - In every analysis, the thermal strain was all there from the first increment while its load grew. A part free to grow could report a collapse at 0 %.
+- **Large-deformation turned (axisymmetric) parts:** an edge force given as a total was 2πr̄ times off. Benchmark 43's rubber tube had been given its force divided by 2πr̄ to match. It now gives the whole force, and still agrees with the exact answer to 1e-6.
+- **Arc length** could finish past the step's whole load (1.66 times it, in one case) and call it reached. It now ends at the whole load.
+- **Buckling:** a squeezed part among many parts pulled hard could be missed ("no buckling"). The search now widens until it finds the factors asked for.
+- **Explicit crush:** the balance check, which does not run there (the moving part's inertia carries load), said "balanced, 0 %". It now says "not checked" and why.
+- **3D frames:** a member that a plate runs along loses its rigid ends; this now says so in a warning.
+
+**Newly verified:**
+- Tension-only braces in a 3D frame, drawn in the side plane and pushed both ways: H√2 and 0, exactly.
+- A plate joined to a beam: a plate strip clamped along one edge, turned through a stiff beam on the other, bends as beam theory says, to 1e-4.
+
+**Found and not yet fixed** (listed in Help › Verification under "Not yet verified"):
+- Friction that should hold after the faces first slid without friction comes out at μN. Fixing it needs a new friction solver, planned.
+- Every beam is Euler–Bernoulli, so a deep beam is too stiff.
+- 10-node tetrahedra converge at an order of about 2.2 to 2.5 in the largest error on a smooth problem, under the textbook 3. The 4-node ones converge at about 1.7.
+- Large-deformation parts under loads near a strain of 1e-9 can stop early.
+- **The 3D tube crush** (a modelled tube crushed 15 mm in a large-deformation step) still halves its first increment six times, then follows the fold to 46 % of the crush and stops there. A predictor for its first try (Bathe §6.3.2) was tried and taken out: the first increment settled sooner, but the run then crept along in tiny steps. The causes the audit names, a step search with no check of the out-of-balance and small-strain plasticity used at large strains, are for the next release.
+- No speed work was done in this release: the solve times are in the verification record, now written from the release build.
+
 ## 0.10.21 — 2026-12-23
 
 Results tools (the user's plan: 0.10.21 the results tools, 0.10.22 an audit, then the new modules in 0.11.x).
