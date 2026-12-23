@@ -5,13 +5,11 @@
 // results tables and the mesh statistics. The engine computes every value; this only draws them.
 import { legendFolded, setLegendFolded } from "./store";
 import { For, Show, createMemo, createEffect, createSignal, createRoot, on } from "solid-js";
-import { Pt, P3, Mesh, PartResults, PlaneResults, HeatResults, Field, Model, num, clean } from "./api";
-import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, meshStale, view, setView, themeTick, setSel, modes, modeSel, modeOn, phase, modesStale, solvedFor } from "./store";
+import { Pt, P3, Mesh, PartResults, PlaneResults, Field, num, clean } from "./api";
+import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, meshStale, view, setView, themeTick, modes, modeSel, modeOn, phase, modesStale, solvedFor } from "./store";
 import { modeAmp } from "./modes";
 import { toS, scale, pan } from "./canvas";
 import { Q, fmt, unit } from "./units";
-import { itemName } from "./panels";
-import { Help } from "./help";
 import { Icon } from "./ui";
 
 // ---------- fields ----------
@@ -440,58 +438,7 @@ export const MeshBar = (p: { remesh: () => void }) => {
   );
 };
 
-// ---------- the results page ----------
-const supName = (m: Model, id: number) => itemName(m, id) || "A support";
-
-export const PartResultsPage = (p: { r: PartResults }) => {
-  const m = () => model()!;
-  const fields = () => fieldsFor(p.r.kind === "heat" ? "heat" : m().analysis).filter(d => d.key !== "sf" || p.r.fields.find(f => f.key === "sf")!.max > 0);
-  return <>
-    <Show when={p.r.kind === "plane"}>{_ => { const r = p.r as PlaneResults; return <>
-      <h2>Equilibrium check <Help k="equilibrium" /></h2>
-      <p classList={{ okline: !r.unchecked && r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 || r.unchecked ? "info" : "check"} /> {r.unchecked ?? (r.imbalance > 1e-6 ? `The reactions miss the loads by ${num(r.imbalance * 100, 2)} %.` : `The reactions balance the loads (difference ${num(r.imbalance * 100, 2)} % of the load).`)}</p>
-      <EqTable applied={r.applied} reacted={r.reacted} scale={r.scale} axi={m().analysis === "axi"} />
-      <h2>Reactions</h2>
-      <Show when={m().analysis !== "axi"} fallback={<table class="tbl"><thead><tr><th>Support</th><th class="r">Along the axis ({unit("force")})</th></tr></thead><tbody>
-        <For each={r.reactions}>{x => <tr class="link" onClick={() => { setSel([x.support]); setView("model"); }}><td>{supName(m(), x.support)}</td><td class="r">{fmt("force", clean(x.fy, r.scale[0])).split(" ")[0]}</td></tr>}</For></tbody></table>}>
-      <table class="tbl"><thead><tr><th>Support</th><th class="r">Fx ({unit("force")})</th><th class="r">Fy ({unit("force")})</th></tr></thead><tbody>
-        <For each={r.reactions}>{x => <tr class="link" onClick={() => { setSel([x.support]); setView("model"); }}><td>{supName(m(), x.support)}</td><td class="r">{fmt("force", clean(x.fx, r.scale[0])).split(" ")[0]}</td><td class="r">{fmt("force", clean(x.fy, r.scale[0])).split(" ")[0]}</td></tr>}</For></tbody></table></Show>
-      <Show when={m().analysis === "axi"}><p class="muted small">A turned solid: forces are totals for the full circle; the radial pushes round the circle cancel by themselves, so only the forces along the axis are summed.</p></Show>
-      <Show when={m().analysis === "stress"}><p class="muted small">Forces are for the whole thickness ({fmt("len", m().thickness)}). Plane strain results are per metre of length.</p></Show>
-      <Show when={m().analysis === "strain"}><p class="muted small">Plane strain: forces are per metre of the body's length.</p></Show>
-    </>; }}</Show>
-    <Show when={p.r.kind === "heat"}>{_ => { const r = p.r as HeatResults; const total = () => [...r.supports, ...r.loads].reduce((a, f) => a + f.q, 0), size = () => [...r.supports, ...r.loads].reduce((a, f) => a + Math.abs(f.q), 0); return <>
-      <h2>Heat balance <Help k="equilibrium" /></h2>
-      <p classList={{ okline: r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 ? "info" : "check"} /> {r.imbalance > 1e-6 ? `Heat in and out differ by ${num(r.imbalance * 100, 2)} %.` : `Heat flowing in equals heat flowing out (difference ${num(r.imbalance * 100, 2)} %).`}</p>
-      <table class="tbl"><thead><tr><th>Where</th><th class="r">Heat into the part ({unit("power")})</th></tr></thead><tbody>
-        <For each={[...r.supports, ...r.loads]}>{x => <tr class="link" onClick={() => { setSel([x.id]); setView("model"); }}><td>{supName(m(), x.id)}</td><td class="r">{fmt("power", clean(x.q, size())).split(" ")[0]}</td></tr>}</For>
-        <tr><td><b>Sum</b></td><td class="r"><b>{fmt("power", clean(total(), size())).split(" ")[0]}</b></td></tr></tbody></table>
-      <p class="muted small">For the thickness {fmt("len", m().thickness)}; negative values leave the part.</p>
-    </>; }}</Show>
-    <h2>Largest and smallest values</h2>
-    <table class="tbl"><thead><tr><th>Result</th><th class="r">Smallest</th><th>at (x, y)</th><th class="r">Largest</th><th>at (x, y)</th></tr></thead><tbody>
-      <For each={fields()}>{d => { const f = p.r.fields.find(x => x.key === d.key)!; const at = (q: Pt) => `${fmt("coord", q[0]).split(" ")[0]}, ${fmt("coord", q[1])}`; return <tr class="link" onClick={() => { setShow({ ...show(), field: d.key }); setView("model"); }}>
-        <td>{d.name}</td><td class="r">{d.key === "sf" ? num(Math.min(...f.v.filter(v => v > 0)), 4) : fmt(d.q, clean(f.min, Math.max(Math.abs(f.min), Math.abs(f.max))))}</td><td class="muted">{at(f.at_min)}</td><td class="r">{d.key === "sf" ? (f.max >= 1e6 ? "—" : num(f.max, 4)) : fmt(d.q, clean(f.max, Math.max(Math.abs(f.min), Math.abs(f.max))))}</td><td class="muted">{at(f.at_max)}</td></tr>; }}</For></tbody></table>
-    <p class="muted small">Smoothed values: stresses averaged where elements meet. Click a row to see that result on the part.</p>
-    <h2>Mesh and solver</h2>
-    <table class="tbl"><tbody>
-      <tr><td>Elements</td><td class="r">{p.r.mesh.tris.length.toLocaleString()} {p.r.mesh.order === 2 ? "6-node" : "3-node"} triangles</td></tr>
-      <tr><td>Nodes</td><td class="r">{p.r.mesh.nodes.length.toLocaleString()}</td></tr>
-      <tr><td>Element size</td><td class="r">{fmt("len", p.r.mesh.size)}</td></tr>
-      <tr><td>Smallest angle · worst aspect</td><td class="r">{num(p.r.mesh.quality.min_angle, 3)}° · {num(p.r.mesh.quality.max_aspect, 3)}</td></tr>
-      <tr><td>Equations</td><td class="r">{p.r.stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{p.r.stats.nonzeros.toLocaleString()}</td></tr>
-      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{p.r.stats.residual.toExponential(1)}</td></tr><tr><td>Time</td><td class="r">{num(p.r.stats.ms, 3)} ms</td></tr>
-      <tr><td>Method</td><td>{p.r.kind === "heat" ? "Steady heat conduction" : m().analysis === "strain" ? "Plane strain" : "Plane stress"}, {p.r.mesh.order === 2 ? "6-node (quadratic)" : "3-node (linear)"} triangles; sparse Cholesky with a fill-reducing ordering</td></tr></tbody></table>
-  </>;
-};
-
-/** Loads, reactions and their sums: forces in x and y, moments about the origin. */
-export const EqTable = (p: { applied: number[]; reacted: number[]; scale: number[]; axi?: boolean }) => {
-  const all: [string, number, number, "force" | "moment", number][] = [["Σ Fx", p.applied[0], p.reacted[0], "force", p.scale[0]], ["Σ Fy", p.applied[1], p.reacted[1], "force", p.scale[0]], ["Σ M about the origin", p.applied[2], p.reacted[2], "moment", p.scale[1]]];
-  const rows = p.axi ? [["Σ F along the axis", p.applied[1], p.reacted[1], "force", p.scale[0]] as [string, number, number, "force" | "moment", number]] : all;
-  return <table class="tbl"><thead><tr><th /><th class="r">Loads</th><th class="r">Reactions</th><th class="r">Sum</th></tr></thead><tbody>
-    <For each={rows}>{([l, a, b, q, sc]) => <tr><td>{l}</td><td class="r">{fmt(q, clean(a, sc))}</td><td class="r">{fmt(q, clean(b, sc))}</td><td class="r">{fmt(q, clean(a + b, sc))}</td></tr>}</For></tbody></table>;
-};
+// The results page of a part (with EqTable) is in resultspage.tsx (0.10.24: loaded on demand).
 
 /** A results picture for print: the contours drawn to fit a box, as an image. */
 export const contourImage = (r: PartResults, d: FieldDef, w: number, h: number, colours: string[]): string => {

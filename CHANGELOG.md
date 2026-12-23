@@ -10,6 +10,7 @@ Friction that holds (the first of the fixes the 0.10.22 audit left open; the use
   - The nudged block holds, with nearly the same friction for μ = 0.3 and 0.9 (0.1 %: a few nodes at its free edges do slide sideways) and far under μN.
   - The dragged block still slides at μN.
   - The block pushed by a third of μN still holds exactly.
+- The window starts with less code: a part's Results page now loads when first opened (the startup code had reached its 480 kB budget; it is 472 kB).
 - The roadmap: 0.10.24 shear in deep beams, 0.10.25 the 3D tube crush, 0.10.26 tetrahedron convergence, tiny strains and speed; then the new modules.
 
 ## 0.10.22 — 2026-12-23
