@@ -6,7 +6,7 @@
 | | |
 | --- | --- |
 | **Product** | Datum Mesh: one open-source platform for structural and finite-element analysis (frames, plates, solids, heat, vibration; linear and nonlinear, static and dynamic), our own solver that proves its answers. Vision: `docs/VISION.md` |
-| **Current version** | 0.10.25 (2026-12-23) |
+| **Current version** | 0.10.26 (2026-12-23) |
 | **Repo** | `Edgar-Mendonca/Datum-Mesh` · branch `claude/upbeat-maxwell-xxve2b` (the first branch pushed, so the default branch) |
 | **Stack** | Rust engine (`crates/core`, own solver), Tauri 2, SolidJS + strict TypeScript; no Python, no external solvers in 0.1 |
 | **Identifier** | `com.edgarmendonca.datummesh` · files `.dmesh` (JSON, `format` 1) · installer `DatumMesh-x.y.z-setup.exe` + `SHA256SUMS.txt` |
@@ -435,7 +435,7 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 | 0.10.23 | Friction that holds after the faces first slid (one tangential spring; return mapping from the step's start each round) | ✅ |
 | 0.10.24 | Shear deformation in beams (Timoshenko), a model setting, off by default; benchmark 46 | ✅ |
 | 0.10.25 | The 3D tube crush: a residual-checked line search in `plastic_large3` (97 % of the crush, was 46 %) | ✅ |
-| 0.10.26 | Tetrahedron convergence, tiny strains, speed | 🔜 |
+| 0.10.26 | Tiny loads in large-deformation steps (Newton stops at the rounding floor); tetrahedron rates matched with CalculiX; speed profiled, no change | ✅ |
 | 0.11.x | Every new module (the user, 2026-12-22): materials (Johnson–Cook, kinematic hardening, more rubber models), setup on named faces, more analyses; swept hexahedra, refinement by itself, job queue, Python; a shared field solver, then heat and stress together; current flow, electrostatics and Joule heating; acoustics; piezoelectrics. Each with its benchmarks. The releases after are fixes and checks | ⬜ |
 | 0.10.x–0.15 | Phase B, in `docs/PLAN-1.0.md`: view controls and results tree; materials; setup (load curves, tie, coupling, connectors); nonlinear buckling, transient heat, crash; mesh (hexahedra, refinement); solve (job queue, scripting) | ⬜ |
 | 1.0 | Design checks to a standard that is free to use (no licensed standards); several models per file; every item of the plan working | ⬜ |
@@ -682,6 +682,12 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 - **0.10.24 (2026-12-23).** Timoshenko beams (see the decision). 0.10.23's first CI failed the startup size check by a few bytes (CI measures a little more than this machine): a part's Results page moved to `resultspage.tsx` (lazy), startup 472 kB; 0.10.23 released after a green CI. Benchmark 46 (deep cantilever 2D and 3D, held beam uniform and triangular).
 
 - **0.10.25 (2026-12-23).** `solid.rs` `plastic_large3`: Armijo backtracking on the free out-of-balance (whole step, halved to 1/16, best kept; inverted trials halved to 1/1000 as before). Tube crush (`cad` test `tube_crush_collapses`, release): 29 increments, 17 halvings, 306 s, to 97.0 % (was 30, 22, 241 s, 46.3 %); peak 57.33 kN against σy A 57.30. The first-try predictor of 0.10.22 stays out. Gap added: large-strain 3D plasticity (Green strain, small-strain return, no B/F-bar).
+
+- **0.10.26 (2026-12-23).**
+  - **`path.rs` `newton_at`:** it also converges at the rounding floor (it > 2, rn ≤ 100 tol, rn > 0.5 of the best so far). The test (100 N on a turned tube in large2d) fails without it.
+  - **`ccx.rs`:** `rate_table` puts each program's error and order on the thick cylinder into calculix.md. CalculiX's rates equal ours (10-node 2.54, 2.24; 4-node 1.44, 1.65, 1.67), so the `not_verified` lines now say so.
+  - **Speed:** a callgrind profile of the bracket3d solve put about 20 % in assembly (`solid::build`), 5 % memset, 4 % `System::mul`, and the rest mostly faer's sparse Cholesky, AMD and sorting. Nothing was changed.
+  - All the 0.10.22 audit's open items are now done.
 
 ## 5. Known limits (0.10.1)
 - Everything dimmed in the window is planned, not built: its dialog shows what it will ask, and nothing in it runs.

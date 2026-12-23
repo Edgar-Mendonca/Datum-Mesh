@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "The audit's open items closed: friction that holds, shear in deep beams, the 3D crush, tiny loads in large-deformation steps; tetrahedron convergence matched with CalculiX",
     "Yielding solids with large movements check every Newton step: the 3D tube crush follows its fold to 97 % of the crush (it stopped at 46 %)",
     "Shear deformation in beams (Timoshenko), for deep beams, checked against beam theory to 1e-9",
     "Friction that holds: a contact that should stick no longer slides at μN after the faces first moved without friction",
@@ -77,17 +78,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.10.26",
-      "title": "The audit's last open item",
-      "when": "Next",
-      "items": [
-        "Tetrahedron convergence, tiny strains and speed"
-      ]
-    },
-    {
       "v": "0.11.x",
       "title": "New modules",
-      "when": "After",
+      "when": "Next",
       "items": [
         "Materials: Johnson–Cook, kinematic hardening, more rubber models; setup on named faces; more analyses",
         "Swept hexahedra, refinement by itself, a job queue and Python",

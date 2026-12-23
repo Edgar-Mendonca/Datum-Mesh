@@ -1,6 +1,6 @@
 # Datum Mesh side by side with CalculiX
 
-The same mesh, material, supports and loads solved by Datum Mesh 0.10.22 and by CalculiX (This is Version 2.21), an open solver run as a separate program for this check only. The CalculiX input is written from the mesh: pressures as CalculiX face loads, an edge force split 1/6, 2/3, 1/6 on each quadratic edge, so Datum Mesh's own load vectors are checked too. "Difference" is the largest difference of the movement at any node over the largest movement (for frequencies, the relative difference). Written by `cargo test -p datum-core --lib ccx -- --ignored` (`crates/core/src/ccx.rs`). SI units.
+The same mesh, material, supports and loads solved by Datum Mesh 0.10.25 and by CalculiX (This is Version 2.21), an open solver run as a separate program for this check only. The CalculiX input is written from the mesh: pressures as CalculiX face loads, an edge force split 1/6, 2/3, 1/6 on each quadratic edge, so Datum Mesh's own load vectors are checked too. "Difference" is the largest difference of the movement at any node over the largest movement (for frequencies, the relative difference). Written by `cargo test -p datum-core --lib ccx -- --ignored` (`crates/core/src/ccx.rs`). SI units.
 
 | Case | Quantity | Datum Mesh | CalculiX | Difference |
 | --- | --- | --- | --- | --- |
@@ -18,3 +18,17 @@ The same mesh, material, supports and loads solved by Datum Mesh 0.10.22 and by 
 The plane-stress L-bracket differs by 0.7 %: CalculiX solves a plane part as a slice of 3D elements as thick as the part, so along the clamped edge the slice cannot thin as plane stress lets it, and it is a little stiffer there. The same bracket in plane strain, where that slice is exact, agrees to the digits shown.
 
 Not compared here: stresses (CalculiX prints them at its integration points, Datum Mesh at the nodes, smoothed), plasticity, contact, large movement and dynamics.
+
+## Convergence on a smooth problem
+
+The quarter thick cylinder (a = 0.1, b = 0.2 m, plane strain, 100 MPa inside) on meshes 2, 4, 8 (and 16) elements through the wall, each program's largest error of the radial movement against Lamé's answer, over the bore's movement, and the order it falls at between meshes.
+
+| Elements | Through the wall | Datum Mesh error | CalculiX error | Datum Mesh order | CalculiX order |
+| --- | --- | --- | --- | --- | --- |
+| 4-node | 2 | 2.367e-1 | 2.367e-1 |  |  |
+| 4-node | 4 | 8.710e-2 | 8.710e-2 | 1.44 | 1.44 |
+| 4-node | 8 | 2.777e-2 | 2.777e-2 | 1.65 | 1.65 |
+| 4-node | 16 | 8.739e-3 | 8.739e-3 | 1.67 | 1.67 |
+| 10-node | 2 | 6.979e-3 | 6.965e-3 |  |  |
+| 10-node | 4 | 1.198e-3 | 1.197e-3 | 2.54 | 2.54 |
+| 10-node | 8 | 2.556e-4 | 2.530e-4 | 2.23 | 2.24 |

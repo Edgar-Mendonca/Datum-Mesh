@@ -145,6 +145,7 @@ fn correct(p: &dyn Problem, base: &[f64], load: &[f64], held: &[bool], tol: f64,
 fn newton_at(p: &dyn Problem, base: &[f64], load: &[f64], held: &[bool], tol: f64, lambda: f64, mut u: Vec<f64>, max_iter: usize, search: bool) -> Result<Option<(Vec<f64>, usize, bool)>, String> {
     let scale = (norm_free(base, held).max(norm_free(load, held))).max(f64::MIN_POSITIVE);
     let mut cached: Option<(Vec<f64>, crate::sparse::System)> = None;
+    let mut best = f64::INFINITY;
     for it in 0..=max_iter {
         let (fint, k) = match cached.take() {
             Some(s) => s,
@@ -163,9 +164,17 @@ fn newton_at(p: &dyn Problem, base: &[f64], load: &[f64], held: &[bool], tol: f6
         // Converged: the force out of balance is negligible, or the corrections have stopped
         // changing anything but the last digits while it is small.
         let dn = dot(&x[0], &x[0]).sqrt();
-        if it > 0 && (rn <= tol || (dn <= 1e-12 * dot(&u, &u).sqrt() && rn <= 1e3 * tol)) {
+        // …or it has reached the rounding floor (0.10.26): within a hundred times the tolerance,
+        // no longer falling by half an iteration, and its corrections only a millionth of the
+        // movement (at strains near 1e-9 the stress cancels to about 1e-7 of itself, so a
+        // tolerance of 1e-8 could never be met and the step "would not converge" under a load far
+        // below any limit; at a limit point Newton stalls too, but with corrections that do not
+        // shrink, and that must still fail).
+        let floor = it > 2 && rn <= 1e2 * tol && rn > 0.5 * best && dn <= 1e-6 * dot(&u, &u).sqrt();
+        if it > 0 && (rn <= tol || (dn <= 1e-12 * dot(&u, &u).sqrt() && rn <= 1e3 * tol) || floor) {
             return Ok(Some((u, it, stable)));
         }
+        best = best.min(rn);
         if it == max_iter {
             break;
         }

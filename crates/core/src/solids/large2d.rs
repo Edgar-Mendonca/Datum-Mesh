@@ -474,5 +474,15 @@ mod tests {
         let (a, b) = (lin.field("uy").max, big.field("uy").max);
         assert!((big.applied[1] - 1e6).abs() < 1e-9 * 1e6, "the force applied: {}", big.applied[1]);
         assert!((a - b).abs() < 2e-3 * a, "linear {a}, large deformation {b}");
+        // 0.10.26: a tiny pull, 100 N (a strain near 1e-9), is followed to the whole load, as the
+        // linear solve: it stopped at 12.5 %, the stress cancelling to about 1e-7 of itself.
+        if let LoadKind::Traction { fy, .. } = &mut d.m.loads[0].kind {
+            *fy = 100.0;
+        }
+        let lin = crate::plane::solve(&d.m).unwrap();
+        let big = super::solve(&d.m, 2, false, None).unwrap();
+        assert!(big.path.as_ref().is_none_or(|p| p.reached), "{:?}", big.warnings);
+        let (a, b) = (lin.field("uy").max, big.field("uy").max);
+        assert!((a - b).abs() < 1e-4 * a, "linear {a}, large deformation {b}");
     }
 }

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.10.26 — 2026-12-23
+
+The last of the 0.10.22 audit's open items: tetrahedron convergence, tiny strains and speed.
+
+- **Large-deformation steps under very small loads now finish.** At a strain near 1e-9 the rubber law's stress cancels to about 1e-7 of itself, so the tolerance of 1e-8 could never be met: a 100 N pull on a steel tube stopped at 12.5 % and was called a possible collapse. Newton's method now also stops at that rounding floor: within a hundred times the tolerance, no longer falling, and with its corrections down to a millionth of the movement. At a limit point Newton stalls too, but with corrections that stay large, so that still fails; the first form of this rule let a load-controlled path end a hair past a snap-through limit, and the gate caught it. The tube now takes the whole load, and matches the linear solve to 1e-4.
+- **Tetrahedron convergence, settled with CalculiX.** On the thick cylinder, the 10-node tetrahedra's largest error falls at an order of 2.54 then 2.23, under the textbook 3. CalculiX on the same meshes falls at 2.54 and 2.24, and the 4-node ones match it to the digits shown. So the shortfall is the problem and its meshes, not the element. The table is in `docs/verification/calculix.md`.
+- **Speed, measured.** Every timed solve is within its budget. A profile of the 3D L-bracket (18 180 unknowns, 0.62 s) found no single hot spot:
+  - assembling the stiffness, about a fifth;
+  - clearing memory and the residual check, under a tenth;
+  - the rest, mostly the sparse factorisation.
+
+  Nothing was changed for speed: no change here would be worth its risk.
+- With this release every item the 0.10.22 audit left open is fixed or settled. What the checks still do not cover is listed in Help › Verification.
+
 ## 0.10.25 — 2026-12-23
 
 The 3D tube crush goes on (the third of the 0.10.22 audit's open items).

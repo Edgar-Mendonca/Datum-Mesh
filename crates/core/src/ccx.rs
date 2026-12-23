@@ -338,6 +338,7 @@ fn side_by_side_with_calculix() {
         let _ = writeln!(md, "| {} | {} | {:.6e} {} | {:.6e} {} | {:.1e} |", r.case, r.what, r.ours, r.unit, r.theirs, r.unit, r.diff);
     }
     md += "\nThe plane-stress L-bracket differs by 0.7 %: CalculiX solves a plane part as a slice of 3D elements as thick as the part, so along the clamped edge the slice cannot thin as plane stress lets it, and it is a little stiffer there. The same bracket in plane strain, where that slice is exact, agrees to the digits shown.\n\nNot compared here: stresses (CalculiX prints them at its integration points, Datum Mesh at the nodes, smoothed), plasticity, contact, large movement and dynamics.\n";
+    md += &rate_table();
     println!("{md}");
     std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/verification/calculix.md"), &md).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
@@ -346,9 +347,10 @@ fn side_by_side_with_calculix() {
     }
 }
 
-#[test]
-#[ignore = "measurement"]
-fn measure_tet_rates() {
+/// 0.10.26: the thick cylinder on finer meshes, Datum Mesh and CalculiX each against Lamé: the
+/// largest error of the radial movement over the bore's, and the order it falls at, as a table.
+fn rate_table() -> String {
+    let mut md = String::from("\n## Convergence on a smooth problem\n\nThe quarter thick cylinder (a = 0.1, b = 0.2 m, plane strain, 100 MPa inside) on meshes 2, 4, 8 (and 16) elements through the wall, each program's largest error of the radial movement against Lamé's answer, over the bore's movement, and the order it falls at between meshes.\n\n| Elements | Through the wall | Datum Mesh error | CalculiX error | Datum Mesh order | CalculiX order |\n| --- | --- | --- | --- | --- | --- |\n");
     let (a, b, p) = (0.1, 0.2, 100e6);
     for order in [1u8, 2] {
         let mut prev = None;
@@ -363,6 +365,9 @@ fn measure_tet_rates() {
             let inner = face(&d, &|q| (q[0].hypot(q[2]) - a).abs() < 1e-6);
             add(&mut d, Item::Load(Load { case: 0, id: 0, at: inner, kind: LoadKind::Pressure { p } }));
             let r = crate::solids::tet::solve(&d.m).unwrap();
+            let dir = std::env::temp_dir().join(format!("dm-rate-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let t = table(&ccx(&dir, &format!("r{order}{n}"), &inp3(&d.m, d.m.volume.as_ref().unwrap(), 0)), "displacements");
             let (e, nu) = (200e9, 0.3);
             let exact = |rr: f64| (1.0 + nu) / e * p * a * a / (b * b - a * a) * ((1.0 - 2.0 * nu) * rr + b * b / rr);
             // the largest error of the radial movement over every node, over the bore's movement
@@ -373,9 +378,17 @@ fn measure_tet_rates() {
                 err = err.max((ur - exact(rr)).abs());
             }
             err /= exact(a);
-            let rate = prev.map(|e0: f64| (e0 / err).log2());
-            println!("order {order} n {n} err {err:.3e} rate {rate:?}");
-            prev = Some(err);
+            let mut errc = 0.0f64;
+            for (i, q) in r.volume.nodes.iter().enumerate() {
+                let rr = q[0].hypot(q[2]);
+                let u = &t[&(i + 1)];
+                errc = errc.max(((u[0] * q[0] + u[2] * q[2]) / rr - exact(rr)).abs());
+            }
+            errc /= exact(a);
+            let rate = prev.map(|(e0, c0): (f64, f64)| ((e0 / err).log2(), (c0 / errc).log2()));
+            let _ = writeln!(md, "| {}-node | {n} | {err:.3e} | {errc:.3e} | {} | {} |", if order == 2 { 10 } else { 4 }, rate.map_or("".into(), |x| format!("{:.2}", x.0)), rate.map_or("".into(), |x| format!("{:.2}", x.1)));
+            prev = Some((err, errc));
         }
     }
+    md
 }
