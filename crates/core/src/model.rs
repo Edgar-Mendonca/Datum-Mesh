@@ -969,6 +969,10 @@ pub struct Model {
     /// rigid plate in its own plane: x and z together, turning about y together.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub rigid_floors: bool,
+    /// Frames (0.10.24): beams bend with shear deformation too (Timoshenko), from their sections'
+    /// shear areas; off, they are Euler–Bernoulli beams, as before.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shear: bool,
     /// What the model is, as chosen on the New study page (0.6.0): "truss" marks a 2D frame drawn
     /// as a truss (bars by default); empty for the rest, which their analysis says.
     #[serde(default, skip_serializing_if = "String::is_empty")]
@@ -1023,6 +1027,7 @@ impl Default for Model {
             check_settings: CheckSettings::default(),
             steps: vec![],
             rigid_floors: false,
+            shear: false,
             study: String::new(),
             volume: None,
             parts: vec![],

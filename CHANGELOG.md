@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.24 — 2026-12-23
+
+Shear in deep beams (the second of the 0.10.22 audit's open items).
+
+- **Beams can bend with shear deformation (Timoshenko).** Tick **Shear deformation** in the model's settings (2D and 3D frames). Each beam then takes Φ = 12EI/κGAL² in its stiffness, in the end loads of a varying load, and in the shape drawn along it.
+- **The shear areas come from the section's shape:** a rectangle 5/6 A, a round bar 9/10 A, a thin tube A/2, a box its webs or flanges, an I or channel its depth times the web (and 5/6 of its flanges across), an angle each leg. A section given by its values has none.
+- **Off by default, so every model solves as before.** When it is off and a beam is deep (span under five times its depth), the solve now says the deflection is under-estimated.
+- **Checked (benchmark 46, to 1e-9):**
+  - A deep cantilever's tip, PL³/3EI + PL/κGA, in plane and 3D frames, both ways, and the shape drawn to it.
+  - A held beam's mid-span under a uniform load, wL⁴/384EI + wL²/8κGA.
+  - A held beam's end moments under a rising load, (4 + 5Φ)qL²/120(1 + Φ) and (6 + 5Φ)qL²/120(1 + Φ).
+- Not yet with shear deformation: large-deflection beams, buckling and vibration (listed in Help › Verification).
+
 ## 0.10.23 — 2026-12-23
 
 Friction that holds (the first of the fixes the 0.10.22 audit left open; the user: "fix issues first and keep the series 0.10.x").

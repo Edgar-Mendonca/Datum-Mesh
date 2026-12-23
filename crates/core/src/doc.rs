@@ -47,6 +47,9 @@ pub struct Settings {
     /// 3D frames (0.4.4): rigid floors; left as it is when not given.
     #[serde(default)]
     pub rigid_floors: Option<bool>,
+    /// Frames (0.10.24): shear deformation in beams; left as it is when not given.
+    #[serde(default)]
+    pub shear: Option<bool>,
     /// What the model is (0.6.0, `Model::study`); left as it is when not given.
     #[serde(default)]
     pub study: Option<String>,
@@ -1134,6 +1137,9 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             }
             if let Some(st) = &s.study {
                 m.study = st.chars().filter(|c| c.is_ascii_alphanumeric()).take(16).collect();
+            }
+            if let Some(v) = s.shear {
+                m.shear = v;
             }
             if let Some(r) = s.rigid_floors {
                 m.rigid_floors = r;

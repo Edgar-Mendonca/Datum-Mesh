@@ -102,6 +102,8 @@ pub(crate) struct Elem {
     pub(crate) s: f64,
     pub(crate) ea: f64,
     pub(crate) ei: f64,
+    /// Shear rigidity κGA (N, 0.10.24): zero leaves shear deformation out (Euler–Bernoulli).
+    pub(crate) gas: f64,
     pub(crate) area: f64,
     pub(crate) z: f64,
     pub(crate) fy: f64,
@@ -151,6 +153,15 @@ pub(crate) fn holds_turn(e: &Elem, n: usize) -> bool {
     e.kind == MemberKind::Beam && !((n == e.a && e.hinge[0]) || (n == e.b && e.hinge[1]))
 }
 
+/// The shear factor Φ = 12EI/(κGA L²) of a beam (0.10.24), zero without shear deformation.
+pub(crate) fn phi(e: &Elem) -> f64 {
+    if e.gas > 0.0 && e.kind == MemberKind::Beam {
+        12.0 * e.ei / (e.gas * e.l * e.l)
+    } else {
+        0.0
+    }
+}
+
 /// The 6×6 stiffness in local axes (dofs u_a, v_a, θ_a, u_b, v_b, θ_b).
 pub(crate) fn k_local(e: &Elem) -> [[f64; 6]; 6] {
     let mut k = [[0.0; 6]; 6];
@@ -161,7 +172,10 @@ pub(crate) fn k_local(e: &Elem) -> [[f64; 6]; 6] {
     k[0][3] = -a;
     k[3][0] = -a;
     if e.kind == MemberKind::Beam {
-        let (k1, k2, k3, k4) = (12.0 * ei / l.powi(3), 6.0 * ei / l.powi(2), 4.0 * ei / l, 2.0 * ei / l);
+        // Timoshenko (0.10.24; Przemieniecki, Theory of Matrix Structural Analysis §5.6): with
+        // shear deformation, Φ = 12EI/(κGA L²); Φ = 0 is Euler–Bernoulli.
+        let f = phi(e);
+        let (k1, k2, k3, k4) = (12.0 * ei / (l.powi(3) * (1.0 + f)), 6.0 * ei / (l.powi(2) * (1.0 + f)), (4.0 + f) * ei / (l * (1.0 + f)), (2.0 - f) * ei / (l * (1.0 + f)));
         let t = [[k1, k2, -k1, k2], [k2, k3, -k2, k4], [-k1, -k2, k1, -k2], [k2, k4, -k2, k3]];
         let idx = [1, 2, 4, 5];
         for i in 0..4 {
@@ -290,6 +304,8 @@ pub(crate) fn split(e: &Elem, pieces: usize, first: usize) -> Vec<Elem> {
             if c.rigid {
                 c.ea *= 1e5;
                 c.ei *= 1e5;
+                // Rigid in shear too (0.10.24): no shear deformation in a rigid zone.
+                c.gas = 0.0;
                 c.at = 0.0;
             }
             c.hinge = [k == fa && e.hinge[0], k == fb && e.hinge[1]];
@@ -338,11 +354,15 @@ pub(crate) fn equivalent(e: &Elem) -> [f64; 6] {
     if e.kind == MemberKind::Truss {
         return [fa, q1 * l / 2.0 + dq * l / 6.0, 0.0, fb, q1 * l / 2.0 + dq * l / 3.0, 0.0];
     }
-    // Transverse: uniform q1 (wL/2, wL²/12) plus a triangle 0 → dq at b (3qL/20, qL²/30; 7qL/20, −qL²/20).
-    let va = q1 * l / 2.0 + 3.0 * dq * l / 20.0;
-    let ma = q1 * l * l / 12.0 + dq * l * l / 30.0;
-    let vb = q1 * l / 2.0 + 7.0 * dq * l / 20.0;
-    let mb = -q1 * l * l / 12.0 - dq * l * l / 20.0;
+    // Transverse: uniform q1 (wL/2, wL²/12, with or without shear deformation) plus a triangle
+    // 0 → dq at b (3qL/20, qL²/30; 7qL/20, −qL²/20 for Euler–Bernoulli; with shear deformation
+    // (9 + 10Φ)qL/60(1 + Φ), (4 + 5Φ)qL²/120(1 + Φ); (21 + 20Φ)qL/60(1 + Φ), −(6 + 5Φ)qL²/120(1 + Φ),
+    // 0.10.24, solved from the Timoshenko beam's equations with both ends held).
+    let f = phi(e);
+    let va = q1 * l / 2.0 + dq * l * (9.0 + 10.0 * f) / (60.0 * (1.0 + f));
+    let ma = q1 * l * l / 12.0 + dq * l * l * (4.0 + 5.0 * f) / (120.0 * (1.0 + f));
+    let vb = q1 * l / 2.0 + dq * l * (21.0 + 20.0 * f) / (60.0 * (1.0 + f));
+    let mb = -q1 * l * l / 12.0 - dq * l * l * (6.0 + 5.0 * f) / (120.0 * (1.0 + f));
     [fa, va, ma, fb, vb, mb]
 }
 
@@ -386,6 +406,7 @@ pub(crate) fn assemble(m: &Model, pieces: usize) -> Result<Assembly, String> {
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, .. }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy]) } else { None }).fold([0.0, 0.0], |a, b| [a[0] + b[0], a[1] + b[1]]);
     let warming: f64 = m.loads.iter().filter_map(|l| if let (LoadKind::Warming { dt }, Target::Body) = (&l.kind, &l.at) { Some(*dt) } else { None }).sum();
     let mut elems = Vec::with_capacity(m.members.len());
+    let mut deep_said = false;
     for mb in &m.members {
         let (a, b) = (idx[&mb.a], idx[&mb.b]);
         let (na, nb) = (&m.nodes[a], &m.nodes[b]);
@@ -394,7 +415,12 @@ pub(crate) fn assemble(m: &Model, pieces: usize) -> Result<Assembly, String> {
         let sec = m.section(mb.section).ok_or("A member's section is missing.")?;
         let mat = m.material(mb.material).ok_or("A member's material is missing.")?;
         let pr = sections::props(&sec.shape)?;
-        let mut e = Elem { id: mb.id, kind: mb.kind, a, b, l, c: dx / l, s: dy / l, ea: mat.e * pr.a, ei: mat.e * pr.i, area: pr.a, z: pr.z(), fy: mat.fy, p: [0.0; 4], at: mat.alpha * warming, rho_a: mat.rho * pr.a, hinge: mb.hinge, off: mb.offset, rigid: false, segs: vec![], pts: vec![], tip: [0.0; 4] };
+        // 0.10.24: a deep beam's shear deflection matters; say so while it is left out.
+        if !m.shear && mb.kind == MemberKind::Beam && l < 5.0 * 2.0 * pr.c && !deep_said {
+            deep_said = true;
+            warnings.push(format!("Member {} is deep (its span is {:.1} times its depth), and shear deformation is off: its deflection is under-estimated. Turn on Shear deformation in the model's settings.", m.members.iter().position(|x| x.id == mb.id).map_or(0, |k| k + 1), l / (2.0 * pr.c)));
+        }
+        let mut e = Elem { id: mb.id, kind: mb.kind, a, b, l, c: dx / l, s: dy / l, ea: mat.e * pr.a, ei: mat.e * pr.i, gas: if m.shear { mat.e / (2.0 * (1.0 + mat.nu)) * sections::shear_areas(&sec.shape).0 } else { 0.0 }, area: pr.a, z: pr.z(), fy: mat.fy, p: [0.0; 4], at: mat.alpha * warming, rho_a: mat.rho * pr.a, hinge: mb.hinge, off: mb.offset, rigid: false, segs: vec![], pts: vec![], tip: [0.0; 4] };
         // Self-weight: ρ A g per length, resolved into the member's axes.
         let w = [mat.rho * pr.a * g[0], mat.rho * pr.a * g[1]];
         let (wx, wy) = (e.c * w[0] + e.s * w[1], -e.s * w[0] + e.c * w[1]);
@@ -912,10 +938,13 @@ pub(crate) fn member_result(e: &Elem, u: &[f64]) -> MemberResult {
     let vp = |s: f64| if e.ei > 0.0 { (ma * s * s / 2.0 + ends[1] * s.powi(3) / 6.0 + q1 * s.powi(4) / 24.0 + dq * s.powi(5) / (120.0 * l)) / e.ei } else { 0.0 };
     let (va, vb) = (ul[1], ul[4]);
     let theta_a = if e.kind == MemberKind::Beam { ul[2] } else { (vb - va - vp(l)) / l };
+    // Shear deformation (0.10.24): the slope is the section's turn less the shear strain V/κGA,
+    // so the movement takes −∫V/κGA (V = V_a + ∫q, as in the moment above).
+    let vs = |s: f64| if e.gas > 0.0 && e.kind == MemberKind::Beam { -(ends[1] * s + q1 * s * s / 2.0 + dq * s.powi(3) / (6.0 * l)) / e.gas } else { 0.0 };
     let d: Vec<[f64; 2]> = x
         .iter()
         .map(|&s| {
-            let vy = va + theta_a * s + vp(s);
+            let vy = va + theta_a * s + vp(s) + vs(s);
             let ux = ul[0] + (-ends[0] * s - p1 * s * s / 2.0 - dp * s.powi(3) / (6.0 * l)) / e.ea + e.at * s;
             let g = unrot(e, [ux, vy, 0.0]);
             [g[0], g[1]]

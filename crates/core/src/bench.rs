@@ -2002,6 +2002,93 @@ pub(crate) fn two_materials() -> Vec<Check> {
     v
 }
 
+/// Benchmark 46 (0.10.24): beams with shear deformation (Timoshenko), against the closed forms of
+/// Timoshenko and Gere (and Przemieniecki for the held ends): a deep rectangular cantilever (span
+/// twice its depth) under an end load, in plane and 3D frames, bent both ways; a beam held at both
+/// ends under a uniform load; and under a triangular one, its end moments. κ = 5/6 for a rectangle,
+/// G = E/2(1 + ν).
+pub(crate) fn timoshenko() -> Vec<Check> {
+    let mut v = vec![];
+    let (b, h, l, p) = (0.2, 0.5, 1.0, 100e3);
+    let rect = SectionShape::Rect { b, h };
+    let (e, nu) = (200e9, 0.3);
+    let g = e / (2.0 * (1.0 + nu));
+    let (a, i, iy) = (b * h, b * h.powi(3) / 12.0, h * b.powi(3) / 12.0);
+    let ks = 5.0 / 6.0 * a * g;
+    let src = "Timoshenko beam theory: bending and shear deflections add (Timoshenko and Gere, Mechanics of Materials)";
+    // The plane cantilever, end load across it.
+    let mut d = frame(e, rect.clone());
+    d.m.materials[0].nu = nu;
+    d.m.materials[0].rho = 0.0;
+    d.m.shear = true;
+    member(&mut d, [0.0, 0.0], [l, 0.0], MemberKind::Beam);
+    support(&mut d, 0.0, 0.0, SupportKind::Fixed);
+    let tip = node(&d, l, 0.0);
+    load(&mut d, Target::Node { id: tip }, LoadKind::Force { fx: 0.0, fy: -p, fz: 0.0 });
+    let Ok(crate::Results::Frame(r)) = crate::solve(&d.m) else { panic!("deep cantilever") };
+    let k = d.m.nodes.iter().position(|n| n.id == tip).unwrap();
+    let name = "Deep cantilever (span twice the depth), shear deformation on, end load";
+    let want = p * l.powi(3) / (3.0 * e * i) + p * l / ks;
+    v.push(check(46, name, "Tip deflection PL³/3EI + PL/κGA", "len", want, -r.disp[k][1], 1e-9, src));
+    v.push(check(46, name, "…drawn along the member to the same tip", "len", want, -r.members[0].d.last().unwrap()[1], 1e-9, src));
+    v.push(check(46, name, "Shear's share of the deflection (3EI/κGAL² over 1 + that)", "ratio", (p * l / ks) / want, (p * l / ks) / (-r.disp[k][1]), 1e-9, src));
+    // The same, shear deformation off: Euler–Bernoulli, PL³/3EI (as every frame before 0.10.24).
+    d.m.shear = false;
+    let Ok(crate::Results::Frame(r)) = crate::solve(&d.m) else { panic!("deep cantilever") };
+    v.push(check(46, "The same cantilever, shear deformation off", "Tip deflection PL³/3EI", "len", p * l.powi(3) / (3.0 * e * i), -r.disp[k][1], 1e-9, "Euler–Bernoulli beam theory"));
+    // In a 3D frame, loaded along z: bending across the width, its own shear area.
+    let mut d = space_frame(e, rect.clone());
+    d.m.materials[0].nu = nu;
+    d.m.materials[0].rho = 0.0;
+    d.m.shear = true;
+    member3(&mut d, [0.0, 0.0, 0.0], [l, 0.0, 0.0], MemberKind::Beam);
+    support3(&mut d, [0.0, 0.0, 0.0], SupportKind::Fixed);
+    let tip = node3(&d, [l, 0.0, 0.0]);
+    load(&mut d, Target::Node { id: tip }, LoadKind::Force { fx: 0.0, fy: -p, fz: p });
+    let Ok(crate::Results::Space(r)) = crate::solve(&d.m) else { panic!("3D deep cantilever") };
+    let k = d.m.nodes.iter().position(|n| n.id == tip).unwrap();
+    let name = "Deep cantilever in a 3D frame, shear deformation on, end load down and across";
+    v.push(check(46, name, "Deflection down PL³/3EI + PL/κGA", "len", want, -r.disp[k][1], 1e-9, src));
+    v.push(check(46, name, "Deflection across PL³/3EIy + PL/κGA", "len", p * l.powi(3) / (3.0 * e * iy) + p * l / ks, r.disp[k][2], 1e-9, src));
+    // Held at both ends, a uniform load: mid-span wL⁴/384EI + wL²/8κGA.
+    let (w, ll) = (200e3, 2.0);
+    let mut d = frame(e, rect.clone());
+    d.m.materials[0].nu = nu;
+    d.m.materials[0].rho = 0.0;
+    d.m.shear = true;
+    member(&mut d, [0.0, 0.0], [ll / 2.0, 0.0], MemberKind::Beam);
+    member(&mut d, [ll / 2.0, 0.0], [ll, 0.0], MemberKind::Beam);
+    support(&mut d, 0.0, 0.0, SupportKind::Fixed);
+    support(&mut d, ll, 0.0, SupportKind::Fixed);
+    for id in d.m.members.iter().map(|x| x.id).collect::<Vec<_>>() {
+        load(&mut d, Target::Member { id }, LoadKind::Dist { w1: -w, w2: -w, dir: Dir::Y });
+    }
+    let Ok(crate::Results::Frame(r)) = crate::solve(&d.m) else { panic!("held beam") };
+    let k = d.m.nodes.iter().position(|n| n.id == node(&d, ll / 2.0, 0.0)).unwrap();
+    let name = "Beam held at both ends (span four depths), shear deformation on, uniform load";
+    v.push(check(46, name, "Mid-span deflection wL⁴/384EI + wL²/8κGA", "len", w * ll.powi(4) / (384.0 * e * i) + w * ll * ll / (8.0 * ks), -r.disp[k][1], 1e-9, src));
+    v.push(check(46, name, "End moment wL²/12 (as without shear: the load is even)", "moment", w * ll * ll / 12.0, r.reactions[0].m.abs(), 1e-9, "Statics of a held beam under an even load (Przemieniecki)"));
+    // Held at both ends, a triangular load rising to q: the end moments with Φ = 12EI/κGAL².
+    let q = 300e3;
+    let mut d = frame(e, rect);
+    d.m.materials[0].nu = nu;
+    d.m.materials[0].rho = 0.0;
+    d.m.shear = true;
+    member(&mut d, [0.0, 0.0], [ll, 0.0], MemberKind::Beam);
+    support(&mut d, 0.0, 0.0, SupportKind::Fixed);
+    support(&mut d, ll, 0.0, SupportKind::Fixed);
+    let id = d.m.members[0].id;
+    load(&mut d, Target::Member { id }, LoadKind::Dist { w1: 0.0, w2: -q, dir: Dir::Y });
+    let Ok(crate::Results::Frame(r)) = crate::solve(&d.m) else { panic!("held beam, triangle") };
+    let f = 12.0 * e * i / (ks * ll * ll);
+    let name = "Beam held at both ends (span four depths), shear deformation on, load rising from 0 to q";
+    let src2 = "The Timoshenko beam's equations with both ends held: M = (4 + 5Φ)qL²/120(1 + Φ) at the light end, (6 + 5Φ)qL²/120(1 + Φ) at the heavy end";
+    v.push(check(46, name, "End moment at the light end", "moment", q * ll * ll * (4.0 + 5.0 * f) / (120.0 * (1.0 + f)), r.reactions[0].m.abs(), 1e-9, src2));
+    v.push(check(46, name, "End moment at the heavy end", "moment", q * ll * ll * (6.0 + 5.0 * f) / (120.0 * (1.0 + f)), r.reactions[1].m.abs(), 1e-9, src2));
+    v.push(check(46, name, "Reactions together, qL/2", "force", q * ll / 2.0, r.reactions[0].fy + r.reactions[1].fy, 1e-9, "Statics"));
+    v
+}
+
 /// Benchmark 45 (0.10.14, the standards review FEA-04): the balance a solve reports. A block
 /// 100 × 200 × 100 mm (y up), fixed at its foot, with 1 MPa on its 100 × 100 mm top: the loads
 /// sum to 10 kN down, the reactions to 10 kN up, and the load's moment about the origin is the
@@ -3167,6 +3254,7 @@ pub fn run() -> Vec<Check> {
     v.extend(rubber2d());
     v.extend(two_materials());
     v.extend(resultant());
+    v.extend(timoshenko());
     v
 }
 
@@ -3528,7 +3616,7 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Mesh convergence rate of 4-node tetrahedra", why: "Measured in 0.10.22 on a smooth problem, a quarter thick cylinder under pressure against Lamé's answer (2, 4, 8, 16 elements through the wall): the largest error of the radial movement falls at an order of 1.4, 1.6, 1.7, towards the textbook 2. Stiff in bending: use 10-node tetrahedra, the default." },
         Gap { what: "Mesh convergence rate of 10-node tetrahedra", why: "Measured in 0.10.22 on the same cylinder (2, 4, 8 elements through the wall): the largest error falls from 7e-3 to 2.6e-4 of the bore's movement, at an order of 2.5 then 2.2, under the textbook 3 for this measure; why is not yet known. CalculiX agrees with Datum Mesh on these meshes (docs/verification/calculix.md)." },
         Gap { what: "Newton's rate on the frames, from their residuals", why: "Their tangent is checked directly (benchmark 41); their iterations reach the rounding floor too soon for the rate to show in the residuals." },
-        Gap { what: "Shear deformation of beams", why: "Every beam is Euler–Bernoulli: shear deflection is left out, so a deep beam (span under about 5 times its depth) comes out too stiff, by 10 to 30 % at a span of 3 depths. Planned: Timoshenko beams." },
+        Gap { what: "Shear deformation under large deflection, buckling and vibration", why: "From 0.10.24 beams may take shear deformation (Timoshenko, benchmark 46) in the linear solve, P-Δ and the envelope; the corotational large-deflection beams, the geometric stiffness for buckling and the masses for vibration are still Euler–Bernoulli." },
         Gap { what: "Large-deformation steps under very small loads", why: "Found in 0.10.22: at strains near 1e-9 the large-deformation solve of parts can stop early (the rounding of its strain measure); at working loads it agrees with the linear solve." },
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
     ]
@@ -3668,6 +3756,13 @@ mod tests {
     #[test]
     fn explicit_on_its_own() {
         for r in super::explicit() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn timoshenko_on_its_own() {
+        for r in super::timoshenko() {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
     }

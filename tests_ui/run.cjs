@@ -1164,6 +1164,12 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   if (rigidBox) { await rigidBox.click(); await p.waitForTimeout(150); }
   const rigidOp = await lastOp();
   check("unticking Rigid floors sets it off", rigidOp?.SetSettings?.s?.rigid_floors === false, JSON.stringify(rigidOp?.SetSettings?.s?.rigid_floors));
+  // 0.10.24: shear deformation in beams, off unless asked for.
+  { const sb = await p.$('.insp label.chk:has-text("Shear deformation") input');
+    check("a frame's Model panel has Shear deformation, off by default (0.10.24)", !!sb && !(await sb.isChecked()));
+    if (sb) { await sb.click(); await p.waitForTimeout(150); }
+    const so = await lastOp();
+    check("ticking Shear deformation sets it on (0.10.24)", so?.SetSettings?.s?.shear === true, JSON.stringify(so?.SetSettings?.s)); }
   await p.evaluate(() => { window.__solveKey = "building_results"; document.activeElement?.blur?.(); });
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
   await p.evaluate(() => { window.__solveKey = null; });

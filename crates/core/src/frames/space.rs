@@ -115,6 +115,9 @@ pub(super) struct Elem {
     pub(super) ea: f64,
     pub(super) eiz: f64,
     pub(super) eiy: f64,
+    /// Shear rigidities κGA along local y and z (N, 0.10.24): zero leaves shear deformation out.
+    pub(super) gay: f64,
+    pub(super) gaz: f64,
     pub(super) gj: f64,
     area: f64,
     zz: f64,
@@ -216,6 +219,15 @@ fn to_global(e: &Elem, l: [f64; 3]) -> [f64; 3] {
 }
 
 /// The 12×12 stiffness in local axes (u, v, w, θx, θy, θz at a, then at b).
+/// The shear factor Φ = 12EI/(κGA L²) of a bending plane (0.10.24), zero without shear deformation.
+fn phi(ei: f64, ga: f64, l: f64) -> f64 {
+    if ga > 0.0 {
+        12.0 * ei / (ga * l * l)
+    } else {
+        0.0
+    }
+}
+
 pub(super) fn k_local(e: &Elem) -> [[f64; 12]; 12] {
     let mut k = [[0.0; 12]; 12];
     let l = e.l;
@@ -231,13 +243,16 @@ pub(super) fn k_local(e: &Elem) -> [[f64; 12]; 12] {
     if e.kind == MemberKind::Beam {
         let g = e.gj / l;
         put(&[3, 9], &[&[g, -g], &[-g, g]]);
-        // Bending in the local x-y plane (v, θz), as in the plane frame.
+        // Bending in the local x-y plane (v, θz), as in the plane frame; with shear deformation
+        // (0.10.24) the Timoshenko factors Φ = 12EI/(κGA L²) of each plane.
         let ei = e.eiz;
-        let (k1, k2, k3, k4) = (12.0 * ei / l.powi(3), 6.0 * ei / l.powi(2), 4.0 * ei / l, 2.0 * ei / l);
+        let f = phi(ei, e.gay, l);
+        let (k1, k2, k3, k4) = (12.0 * ei / (l.powi(3) * (1.0 + f)), 6.0 * ei / (l.powi(2) * (1.0 + f)), (4.0 + f) * ei / (l * (1.0 + f)), (2.0 - f) * ei / (l * (1.0 + f)));
         put(&[1, 5, 7, 11], &[&[k1, k2, -k1, k2], &[k2, k3, -k2, k4], &[-k1, -k2, k1, -k2], &[k2, k4, -k2, k3]]);
         // Bending in the local x-z plane (w, θy): θy = −dw/dx, so the coupling terms change sign.
         let ei = e.eiy;
-        let (k1, k2, k3, k4) = (12.0 * ei / l.powi(3), 6.0 * ei / l.powi(2), 4.0 * ei / l, 2.0 * ei / l);
+        let f = phi(ei, e.gaz, l);
+        let (k1, k2, k3, k4) = (12.0 * ei / (l.powi(3) * (1.0 + f)), 6.0 * ei / (l.powi(2) * (1.0 + f)), (4.0 + f) * ei / (l * (1.0 + f)), (2.0 - f) * ei / (l * (1.0 + f)));
         put(&[2, 4, 8, 10], &[&[k1, -k2, -k1, -k2], &[-k2, k3, k2, k4], &[-k1, k2, k1, k2], &[-k2, k4, k2, k3]]);
     }
     if e.pn != 0.0 {
@@ -320,17 +335,19 @@ fn equivalent(e: &Elem) -> [f64; 12] {
     let dp = p2 - p1;
     let fa = p1 * l / 2.0 + dp * l / 6.0 - e.ea * e.at;
     let fb = p1 * l / 2.0 + dp * l / 3.0 + e.ea * e.at;
-    let shear = |q1: f64, q2: f64| (q1 * l / 2.0 + 3.0 * (q2 - q1) * l / 20.0, q1 * l / 2.0 + 7.0 * (q2 - q1) * l / 20.0);
-    let (va, vb) = shear(y1, y2);
-    let (wa, wb) = shear(z1, z2);
+    // With shear deformation the triangle's part changes (0.10.24; see the plane frame).
+    let (fy, fz) = if e.kind == MemberKind::Beam { (phi(e.eiz, e.gay, l), phi(e.eiy, e.gaz, l)) } else { (0.0, 0.0) };
+    let shear = |q1: f64, q2: f64, f: f64| (q1 * l / 2.0 + (q2 - q1) * l * (9.0 + 10.0 * f) / (60.0 * (1.0 + f)), q1 * l / 2.0 + (q2 - q1) * l * (21.0 + 20.0 * f) / (60.0 * (1.0 + f)));
+    let (va, vb) = shear(y1, y2, fy);
+    let (wa, wb) = shear(z1, z2, fz);
     if e.kind == MemberKind::Truss {
         let simple = |q1: f64, q2: f64| (q1 * l / 2.0 + (q2 - q1) * l / 6.0, q1 * l / 2.0 + (q2 - q1) * l / 3.0);
         let ((va, vb), (wa, wb)) = (simple(y1, y2), simple(z1, z2));
         return [fa, va, wa, 0.0, 0.0, 0.0, fb, vb, wb, 0.0, 0.0, 0.0];
     }
-    let ends = |q1: f64, q2: f64| (q1 * l * l / 12.0 + (q2 - q1) * l * l / 30.0, -q1 * l * l / 12.0 - (q2 - q1) * l * l / 20.0);
-    let (mza, mzb) = ends(y1, y2);
-    let (mya, myb) = ends(z1, z2);
+    let ends = |q1: f64, q2: f64, f: f64| (q1 * l * l / 12.0 + (q2 - q1) * l * l * (4.0 + 5.0 * f) / (120.0 * (1.0 + f)), -q1 * l * l / 12.0 - (q2 - q1) * l * l * (6.0 + 5.0 * f) / (120.0 * (1.0 + f)));
+    let (mza, mzb) = ends(y1, y2, fy);
+    let (mya, myb) = ends(z1, z2, fz);
     [fa, va, wa, 0.0, -mya, mza, fb, vb, wb, 0.0, -myb, mzb]
 }
 
@@ -482,6 +499,8 @@ fn split(e: &Elem, pieces: usize, first: usize) -> Vec<Elem> {
                 c.eiz *= 1e5;
                 c.eiy *= 1e5;
                 c.gj *= 1e5;
+                // Rigid in shear too (0.10.24).
+                (c.gay, c.gaz) = (0.0, 0.0);
                 c.at = 0.0;
             }
             c.hinge = [k == fa && e.hinge[0], k == fb && e.hinge[1]];
@@ -527,14 +546,21 @@ pub(super) fn assemble(m: &Model, pieces: usize) -> Result<Assembly, String> {
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, gz }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy, *gz]) } else { None }).fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
     let warming: f64 = m.loads.iter().filter_map(|l| if let (LoadKind::Warming { dt }, Target::Body) = (&l.kind, &l.at) { Some(*dt) } else { None }).sum();
     let mut elems = Vec::with_capacity(m.members.len());
+    let mut deep_said = false;
     for mb in &m.members {
         let (a, b) = (idx[&mb.a], idx[&mb.b]);
         let (pa, pb) = (m.nodes[a].at(), m.nodes[b].at());
         let sec = m.section(mb.section).ok_or("A member's section is missing.")?;
         let mat = m.material(mb.material).ok_or("A member's material is missing.")?;
         let pr = sections::props(&sec.shape)?;
+        // 0.10.24: a deep beam's shear deflection matters; say so while it is left out.
+        let len = dist3(pa, pb);
+        if !m.shear && mb.kind == MemberKind::Beam && len < 5.0 * 2.0 * pr.c && !deep_said {
+            deep_said = true;
+            warnings.push(format!("Member {} is deep (its span is {:.1} times its depth), and shear deformation is off: its deflection is under-estimated. Turn on Shear deformation in the model's settings.", m.members.iter().position(|x| x.id == mb.id).map_or(0, |k| k + 1), len / (2.0 * pr.c)));
+        }
         let gm = mat.e / (2.0 * (1.0 + mat.nu));
-        let mut e = Elem { id: mb.id, kind: mb.kind, a, b, l: dist3(pa, pb), r: axes(pa, pb, mb.roll), ea: mat.e * pr.a, eiz: mat.e * pr.i, eiy: mat.e * pr.iy, gj: gm * pr.j, area: pr.a, zz: pr.z(), zy: pr.zy(), fy: mat.fy, p: [0.0; 6], at: mat.alpha * warming, rho_a: mat.rho * pr.a, rho_ip: mat.rho * (pr.i + pr.iy), eimin: mat.e * pr.i.min(pr.iy), hinge: mb.hinge, twist: [false; 2], pn: 0.0, off: mb.offset, rigid: false, segs: vec![], pts: vec![], tip: [0.0; 6] };
+        let mut e = Elem { id: mb.id, kind: mb.kind, a, b, l: dist3(pa, pb), r: axes(pa, pb, mb.roll), ea: mat.e * pr.a, eiz: mat.e * pr.i, eiy: mat.e * pr.iy, gay: if m.shear { mat.e / (2.0 * (1.0 + mat.nu)) * crate::frames::sections::shear_areas(&sec.shape).0 } else { 0.0 }, gaz: if m.shear { mat.e / (2.0 * (1.0 + mat.nu)) * crate::frames::sections::shear_areas(&sec.shape).1 } else { 0.0 }, gj: gm * pr.j, area: pr.a, zz: pr.z(), zy: pr.zy(), fy: mat.fy, p: [0.0; 6], at: mat.alpha * warming, rho_a: mat.rho * pr.a, rho_ip: mat.rho * (pr.i + pr.iy), eimin: mat.e * pr.i.min(pr.iy), hinge: mb.hinge, twist: [false; 2], pn: 0.0, off: mb.offset, rigid: false, segs: vec![], pts: vec![], tip: [0.0; 6] };
         let w = to_local(&e, [mat.rho * pr.a * g[0], mat.rho * pr.a * g[1], mat.rho * pr.a * g[2]]);
         e.p = [w[0], w[0], w[1], w[1], w[2], w[2]];
         elems.push(e);
@@ -1151,11 +1177,13 @@ fn member_result(e: &Elem, ul: [f64; 12]) -> SpaceMember {
     let wp = |s: f64| curve(fmy, f[2], z1, z2, e.eiy, s);
     let slope_v = if truss { (ul[7] - ul[1] - vp(l)) / l } else { ul[5] };
     let slope_w = if truss { (ul[8] - ul[2] - wp(l)) / l } else { -ul[4] };
+    // Shear deformation (0.10.24): each plane's movement takes −∫V/κGA, as in the plane frame.
+    let sh = |v0: f64, q1: f64, q2: f64, ga: f64, s: f64| if ga > 0.0 && !truss { -(v0 * s + q1 * s * s / 2.0 + (q2 - q1) * s.powi(3) / (6.0 * l)) / ga } else { 0.0 };
     let d: Vec<[f64; 3]> = x
         .iter()
         .map(|&s| {
             let ux = ul[0] + (-f[0] * s - p1 * s * s / 2.0 - (p2 - p1) * s.powi(3) / (6.0 * l)) / e.ea + e.at * s;
-            to_global(e, [ux, ul[1] + slope_v * s + vp(s), ul[2] + slope_w * s + wp(s)])
+            to_global(e, [ux, ul[1] + slope_v * s + vp(s) + sh(f[1], y1, y2, e.gay, s), ul[2] + slope_w * s + wp(s) + sh(f[2], z1, z2, e.gaz, s)])
         })
         .collect();
     let stress = (0..STATIONS).map(|i| n[i].abs() / e.area + mz[i].abs() / e.zz + my[i].abs() / e.zy).fold(0.0, f64::max);

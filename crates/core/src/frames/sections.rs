@@ -146,6 +146,26 @@ pub fn props(s: &SectionShape) -> Result<Props, String> {
 }
 
 
+/// The shear areas (m²) for shear deformation (0.10.24, Timoshenko beams): along the depth (the
+/// in-plane shear, local y) and across the width (local z). As in Timoshenko and Gere and
+/// structural practice: a rectangle 5/6 A, a round bar 9/10 A, a thin tube A/2 (Cowper 1966 gives
+/// these within a few per cent for steel); a box its two webs or its two flanges; an I or channel
+/// its whole depth times the web, and 5/6 of its flanges across; an angle each leg. A section given
+/// by its values has none: its shear deformation is left out (0.0).
+pub fn shear_areas(s: &SectionShape) -> (f64, f64) {
+    use SectionShape::*;
+    let Ok(p) = props(s) else { return (0.0, 0.0) };
+    match *s {
+        Rect { .. } => (5.0 / 6.0 * p.a, 5.0 / 6.0 * p.a),
+        Circle { .. } => (0.9 * p.a, 0.9 * p.a),
+        Tube { .. } => (0.5 * p.a, 0.5 * p.a),
+        Box { b, h, t } => (2.0 * (h - t) * t, 2.0 * (b - t) * t),
+        I { h, b, tw, tf, .. } | Channel { h, b, tw, tf } => (h * tw, 5.0 / 6.0 * 2.0 * b * tf),
+        Angle { h, b, t } => (h * t, b * t),
+        Custom { .. } => (0.0, 0.0),
+    }
+}
+
 /// A section's properties in one table (0.10.4), for the window and the mechanics checks: the
 /// elastic ones from `props`, the plastic moduli and the radii of gyration.
 #[derive(Clone, Debug, serde::Serialize)]
