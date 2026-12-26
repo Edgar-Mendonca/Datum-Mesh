@@ -74,6 +74,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
         invoke: async (c, a) => {
           window.__calls.push([c, a]);
           if (c === "new_model" || c === "open") window.__cad = null;
+          if (c === "check_update" && window.__update) return window.__update;
           if (c === "cad_scene") return window.__cad ?? f.cad.empty;
           if (c === "cad_contacts") return { m: { ...f.cad.meshed_model, contacts: [{ id: 901, a: { on: "face", face: 0 }, b: { on: "face", face: 1 }, friction: 0.2 }] }, path: null, dirty: true, undo: true, redo: false, created: [901], warnings: [] };
           if (c === "cad_mesh") return { m: f.cad.meshed_model, path: null, dirty: true, undo: true, redo: false, created: [], warnings: [] };
@@ -191,6 +192,12 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.home .tile:has(b:text-is("Roadmap"))'); await p.waitForTimeout(150);
   check("the Roadmap tile opens File › Roadmap (0.10.0)", (await p.$$(".bs .roadmap")).length === 1);
   await p.click('.bs aside button:has-text("Home")'); await p.waitForTimeout(150);
+  // 0.11.1: release notes with a table (0.11.0's) showed its rows as raw "| a | b |" lines.
+  await p.evaluate(() => { window.__update = { current: "test", latest: "9.9.9", beta: false, available: false, notes: "Speed.\n\n- **Faster:**\n\n  | Model | Before | After |\n  | --- | --- | --- |\n  | Bracket | 629 ms | 348 ms |\n\n- **What changed:**\n  - Columns built directly.", published: "", url: null, sums: null, size: 0, page: "" }; });
+  await p.click('.home .card button.wide:text-matches("Check (again|for updates)")'); await p.waitForTimeout(250);
+  const notesHtml = await p.innerHTML(".home .notes").catch(() => "");
+  check("release notes show a table as a table and nested points indented, not raw '|' lines (0.11.1)", /<th>Model<\/th>/.test(notesHtml) && /<td>348 ms<\/td>/.test(notesHtml) && !notesHtml.includes("| ---") && !notesHtml.includes("| Bracket") && /<li class="sub">Columns built directly\.<\/li>/.test(notesHtml), notesHtml.slice(0, 300));
+  await p.evaluate(() => { window.__update = undefined; });
   await p.click('.home .tile[data-blank="blank-stress"] button[data-heat]'); await p.waitForTimeout(250);
   check("Heat on the 2D part tile starts a heat model (0.10.3)", await p.evaluate(() => window.__calls.some(c => c[0] === "new_model" && c[1].example === null && c[1].analysis === "heat")));
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);

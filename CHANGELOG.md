@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.1 — 2026-12-26
+
+Setup essentials: the first of three releases that close the biggest gaps in setting up a model.
+
+- **Named sets.** A set is a group of faces (or, on frames, of nodes and members) that a load or support can act on as one. Faces are kept by their lasting names, so a set survives a remesh, a changed size and a split face (a total load stays one total over all the pieces). A face that no longer exists is reported, and the solve refuses rather than guessing a nearby face. Mesh › Sets.
+- **Reference points.** A point in space joined to a face or a set, rigidly (the face moves as a rigid body) or by a distributing coupling (the face's nodes share the point's force and moment by area, and the face stays free to deform). A point can carry forces, moments, supports (fixed, pinned, or chosen movements and turns), springs and masses; its reactions are given at the point, force and moment. Couplings are enforced exactly by eliminating unknowns, not by stiff penalty springs. Loads › Reference Points.
+- **Springs, dampers and point masses on solids.** Springs and dashpots in six directions, to the ground or between two points; a point mass with its inertia and an offset from the point. Natural frequencies include the masses, and each mode has its damping ratio from the dashpots.
+- **IGES, FreeCAD and Rhino files open,** as STEP files do (the ribbon's STEP button is now Model File).
+- **Benchmark 47, setup essentials (38 checks):** a distributing coupling's nodal forces and moments against the hand calculation, exact; a rigid turn passed exactly to the nodes; a 2 kg mass on a 1000 N/m spring through a reference point on a meshed solid (deflection, weight, 3.558813 Hz and a damping ratio of 0.2236, to about 1e-9); Newmark with a dashpot against the exact damped response (1.5e-6); tetrahedral cantilevers loaded or held through reference points against beam theory (within 1 %, reactions to 3e-11); sets kept through a remesh, a taller solid and a split face. Every equilibrium check closes.
+- **Not yet verified, and listed in the record:** large rotations of couplings and springs; dashpots in a solid's time history (solids have no implicit time history yet); sets after merging faces or renames the geometry engine does not track; couplings on only some directions. Reference points work in linear static solves and natural frequencies; nonlinear, explicit and contact solves refuse them. Sets and couplings are not yet built for plane parts.
+
 ## 0.11.0 — 2026-12-26
 
 Speed: the first of the 0.11 releases. The same answers, in about half the time.

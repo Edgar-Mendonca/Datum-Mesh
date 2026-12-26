@@ -99,7 +99,7 @@ impl Spread {
         Spread { nodes, a, b, area, c, j }
     }
 
-    /// The spread of a cloud of points with weights w_i > 0 (b_i = w_i ρ_i), as the brief's
+    /// The spread of a cloud of points with weights w_i > 0 (b_i = w_i ρ_i): the
     /// nodal form of a distributing coupling: J = Σ w_i (|ρ_i|² I − ρ_i ρ_iᵀ).
     pub fn of_points(pts: &[([f64; 3], f64)]) -> Spread {
         let area: f64 = pts.iter().map(|p| p.1).sum();

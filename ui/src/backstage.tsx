@@ -28,10 +28,23 @@ export const GitHubLinks = () => (
       <button class="btn" title={t} onClick={() => call("open_url", { url: GH + path })}><svg class="ic"><use href={path === "/issues/new" ? "#i-bug" : path ? "#i-tag" : "#i-github"} /></svg>{l}</button>}</For>
   </div>
 );
-const md = (s: string) => s.split("\n").map(l => {
-  const e = l.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
-  return l.startsWith("## ") ? `<h3>${e.slice(3)}</h3>` : l.startsWith("- ") ? `<li>${e.slice(2)}</li>` : e.trim() ? `<p>${e}</p>` : "";
-}).join("");
+const md = (s: string) => {
+  const esc = (l: string) => l.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]!).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`(.+?)`/g, "<code>$1</code>");
+  let out = "", rows: string[] = [];
+  const flush = () => {
+    if (rows.length) out += `<table>${rows.map((r, i) => `<tr>${r.split("|").slice(1, -1).map(c => i ? `<td>${esc(c.trim())}</td>` : `<th>${esc(c.trim())}</th>`).join("")}</tr>`).join("")}</table>`;
+    rows = [];
+  };
+  for (const raw of s.split("\n")) {
+    const l = raw.trim();
+    if (l.startsWith("|")) { if (!/^\|[\s|:-]+\|$/.test(l)) rows.push(l); continue; }
+    flush();
+    const e = esc(l), sub = /^\s{2,}- /.test(raw);
+    out += l.startsWith("## ") ? `<h3>${e.slice(3)}</h3>` : l.startsWith("- ") ? `<li${sub ? ' class="sub"' : ""}>${e.slice(2)}</li>` : l ? `<p>${e}</p>` : "";
+  }
+  flush();
+  return out;
+};
 
 /** A small drawing for each example tile. */
 const ExampleArt = (p: { id: string }) => {
