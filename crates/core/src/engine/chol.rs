@@ -105,12 +105,12 @@ fn fingerprint(a: &SparseColMat<usize, f64>) -> u64 {
 fn symbolic(a: &SparseColMat<usize, f64>) -> Result<Arc<SymbolicCholesky<usize>>, String> {
     let m = a.nrows();
     let key = fingerprint(a);
-    if let Some(s) = KEPT.lock().unwrap().iter().find(|e| e.0 == key && e.1 == m) {
+    if let Some(s) = KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|e| e.0 == key && e.1 == m) {
         return Ok(s.2.clone());
     }
     let sym = factorize_symbolic_cholesky(a.symbolic(), Side::Lower, SymmetricOrdering::Amd, Default::default()).map_err(|e| format!("Could not order the stiffness matrix: {e:?}"))?;
     let sym = Arc::new(sym);
-    let mut kept = KEPT.lock().unwrap();
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
     if kept.len() >= 4 {
         kept.remove(0);
     }
@@ -135,7 +135,7 @@ pub fn peak_mb() -> f64 {
 /// Give back the memory kept for the next factorisation (at the end of an analysis, so an idle
 /// program holds none).
 pub fn release() {
-    *SPARE.lock().unwrap() = None;
+    *SPARE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 /// A numeric Cholesky factorisation L Lᵀ of a positive-definite matrix given by its lower triangle.
@@ -151,7 +151,7 @@ impl Chol {
         PEAK.fetch_max(sym.len_val(), std::sync::atomic::Ordering::Relaxed);
         // The last factor's memory, when it is large enough: fresh pages cost the system more than
         // the factorisation's own work on large models (0.11.0).
-        let mut vals = SPARE.lock().unwrap().take().filter(|v: &Vec<f64>| v.capacity() >= sym.len_val()).unwrap_or_default();
+        let mut vals = SPARE.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|v: &Vec<f64>| v.capacity() >= sym.len_val()).unwrap_or_default();
         vals.clear();
         vals.resize(sym.len_val(), 0.0);
         let par = faer::get_global_parallelism();
@@ -221,7 +221,7 @@ pub fn sym_mul(a: &SparseColMat<usize, f64>, x: &[f64]) -> Vec<f64> {
 impl Drop for Chol {
     fn drop(&mut self) {
         let v = std::mem::take(&mut self.vals);
-        let mut spare = SPARE.lock().unwrap();
+        let mut spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
         if spare.as_ref().is_none_or(|s| s.capacity() < v.capacity()) {
             *spare = Some(v);
         }
@@ -273,9 +273,12 @@ mod tests {
             let r = (0..m).map(|i| (kx[i] - (i % 7) as f64).abs()).fold(0.0, f64::max);
             assert!(r < 1e-10, "{r}");
         }
-        // Both matrices share one kept ordering.
-        let kept = KEPT.lock().unwrap();
-        assert!(kept.iter().filter(|e| e.1 == m).count() == 1);
+        // Both matrices have one pattern, so one kept ordering; another pattern has another.
+        let (a1, a2) = (lower_csc(m, entries(0.1).into_iter()), lower_csc(m, entries(0.7).into_iter()));
+        assert_eq!(fingerprint(&a1), fingerprint(&a2));
+        let mut fewer = entries(0.1);
+        fewer.retain(|e| !(e.0 == 1 && e.1 == 0));
+        assert_ne!(fingerprint(&a1), fingerprint(&lower_csc(m, fewer.into_iter())));
     }
 
     /// An indefinite system (a grid whose diagonal is too weak for its ties): no Cholesky factor,
@@ -312,5 +315,26 @@ mod tests {
         let kx = sym_mul(&a, &x);
         let r = (0..m).map(|i| (kx[i] - rhs[i]).abs()).fold(0.0, f64::max);
         assert!(r < 1e-8, "{r}");
+    }
+
+    /// 0.11.0's release tests: a test that failed while holding the kept orderings poisoned the
+    /// lock, and every later solve in the program failed with it. A panic there now breaks nothing.
+    #[test]
+    fn a_panic_holding_the_kept_orderings_breaks_no_later_solve() {
+        let _ = std::thread::spawn(|| {
+            let _held = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            let _spare = SPARE.lock().unwrap_or_else(|e| e.into_inner());
+            panic!("on purpose, holding both locks");
+        })
+        .join();
+        assert!(KEPT.is_poisoned() && SPARE.is_poisoned());
+        let a = lower_csc(3, [(0, 0, 4.0), (1, 0, -1.0), (1, 1, 4.0), (2, 1, -1.0), (2, 2, 4.0)].into_iter());
+        let c = Chol::new(&a).unwrap().unwrap();
+        let mut b = faer::Mat::<f64>::from_fn(3, 1, |_, _| 1.0);
+        c.solve(b.as_mut());
+        // 4x − y = 1, −x + 4y − z = 1, −y + 4z = 1: x = z = 5/14, y = 3/7.
+        assert!((b[(0, 0)] - 5.0 / 14.0).abs() < 1e-14 && (b[(1, 0)] - 3.0 / 7.0).abs() < 1e-14);
+        drop(c);
+        release();
     }
 }
