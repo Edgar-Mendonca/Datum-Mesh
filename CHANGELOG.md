@@ -8,11 +8,11 @@ Speed: the first of the 0.11 releases. The same answers, in about half the time.
 
   | Model | 0.10.26 | 0.11.0 |
   | --- | --- | --- |
-  | L-bracket in 3D, mesh and solve | 629 ms | 340 ms |
-  | L-bracket in 3D, fine mesh (89 628 unknowns) | 5.2 s | 3.3 s |
-  | L-bracket in 3D, 6 natural frequencies | 1.3 s | 0.66 s |
-  | Vessel in 3D (revolved) | 982 ms | 619 ms |
-  | 3D building frame, 12 storeys | 190 ms | 97 ms |
+  | L-bracket in 3D, mesh and solve | 629 ms | 348 ms |
+  | L-bracket in 3D, fine mesh (89 628 unknowns) | 5.2 s | 3.2 s |
+  | L-bracket in 3D, 6 natural frequencies | 1.3 s | 0.68 s |
+  | Vessel in 3D (revolved) | 982 ms | 578 ms |
+  | 3D building frame, 12 storeys | 190 ms | 96 ms |
   | The same building, 6 natural frequencies | 2.7 s | 1.7 s |
   | The 3D tube crush (29 increments, yielding, large movements) | 306 s | 174 s |
 
