@@ -3693,6 +3693,104 @@ fn proof_models() -> Vec<(&'static str, Model)> {
     out
 }
 
+/// How long a solve took (0.2.6): typical and large models, against the speed budgets in
+/// docs/MEMORY.md. Times depend on the machine; the record says which one ran them.
+#[derive(Clone, Debug, Serialize)]
+pub struct Timing {
+    pub name: String,
+    pub unknowns: usize,
+    pub ms: f64,
+    pub budget_ms: f64,
+    /// The largest sparse factor the solve made, in megabytes (0.11.0).
+    pub factor_mb: f64,
+}
+
+/// A building frame of `nx` × `nz` bays and `ny` storeys (3 m bays, 3 m storeys), fixed at the
+/// ground, gravity and a push along x at every floor node. Built directly (not edit by edit).
+pub fn building(nx: usize, ny: usize, nz: usize) -> Model {
+    use crate::model::{Member, Node};
+    let mut m = Model::new(Analysis::Space);
+    let id = |i: usize, j: usize, k: usize| (100 + (j * (nz + 1) + k) * (nx + 1) + i) as u32;
+    for j in 0..=ny {
+        for k in 0..=nz {
+            for i in 0..=nx {
+                m.nodes.push(Node { id: id(i, j, k), x: 3.0 * i as f64, y: 3.0 * j as f64, z: 3.0 * k as f64 });
+            }
+        }
+    }
+    let mut next = 100 + ((ny + 1) * (nz + 1) * (nx + 1)) as u32;
+    let mut member = |m: &mut Model, a: u32, b: u32| {
+        m.members.push(Member { id: next, a, b, kind: MemberKind::Beam, section: 2, material: 1, roll: 0.0, hinge: [false; 2], only: Default::default(), offset: [0.0; 2] });
+        next += 1;
+    };
+    for j in 0..=ny {
+        for k in 0..=nz {
+            for i in 0..=nx {
+                if j > 0 {
+                    member(&mut m, id(i, j - 1, k), id(i, j, k));
+                    if i < nx {
+                        member(&mut m, id(i, j, k), id(i + 1, j, k));
+                    }
+                    if k < nz {
+                        member(&mut m, id(i, j, k), id(i, j, k + 1));
+                    }
+                }
+            }
+        }
+    }
+    let mut sid = next;
+    for k in 0..=nz {
+        for i in 0..=nx {
+            m.supports.push(Support { id: sid, at: Target::Node { id: id(i, 0, k) }, kind: SupportKind::Fixed });
+            sid += 1;
+        }
+    }
+    m.loads.push(Load { case: 0, id: sid, at: Target::Body, kind: LoadKind::Gravity { gx: 0.0, gy: -9.81, gz: 0.0 } });
+    sid += 1;
+    for j in 1..=ny {
+        m.loads.push(Load { case: 0, id: sid, at: Target::Node { id: id(0, j, 0) }, kind: LoadKind::Force { fx: 5e3, fy: 0.0, fz: 0.0 } });
+        sid += 1;
+    }
+    m.next = sid;
+    m
+}
+
+/// Typical and large solves, timed.
+pub fn timings() -> Vec<Timing> {
+    let mut out = vec![];
+    let mut time = |name: &str, budget_ms: f64, f: &mut dyn FnMut() -> usize| {
+        crate::engine::chol::peak_reset();
+        let t0 = std::time::Instant::now();
+        let unknowns = f();
+        out.push(Timing { name: name.into(), unknowns, ms: t0.elapsed().as_secs_f64() * 1e3, budget_ms, factor_mb: crate::engine::chol::peak_mb() });
+    };
+    let portal = crate::examples::get("portal").unwrap();
+    time("Portal frame example: solve", 1000.0, &mut || frame::solve(&portal).unwrap().stats.equations);
+    let platform = crate::examples::get("platform").unwrap();
+    time("Steel platform (3D) example: solve", 1000.0, &mut || crate::space::solve(&platform).unwrap().stats.equations);
+    let bracket = crate::examples::get("bracket").unwrap();
+    time("L-bracket example: mesh and solve", 1000.0, &mut || plane::solve(&bracket).unwrap().stats.equations);
+    let mut fine = bracket.clone();
+    fine.mesh.size = 0.0006;
+    time("L-bracket, fine mesh: mesh and solve", 10_000.0, &mut || plane::solve(&fine).unwrap().stats.equations);
+    let b3 = crate::examples::get("bracket3d").unwrap();
+    time("L-bracket in 3D example: mesh and solve", 1000.0, &mut || crate::solid::solve(&b3).unwrap().stats.equations);
+    let mut b3f = b3.clone();
+    b3f.mesh.size = 0.003;
+    b3f.thickness = 0.015;
+    b3f.mesh.layers = 0;
+    time("L-bracket in 3D, 15 deep, fine mesh: mesh and solve", 10_000.0, &mut || crate::solid::solve(&b3f).unwrap().stats.equations);
+    time("L-bracket in 3D example: 6 natural frequencies", 3000.0, &mut || crate::solid::modes(&b3, 6).unwrap().equations);
+    let f3 = crate::examples::get("fin3d").unwrap();
+    time("Heat sink in 3D example: mesh and solve", 1000.0, &mut || crate::solid::heat(&f3).unwrap().stats.equations);
+    let v3 = crate::examples::get("vessel3d").unwrap();
+    time("Vessel in 3D (revolved) example: mesh and solve", 2000.0, &mut || crate::solid::solve(&v3).unwrap().stats.equations);
+    let tall = building(10, 12, 8);
+    time("3D building frame, 10 × 8 bays, 12 storeys: solve", 10_000.0, &mut || crate::space::solve(&tall).unwrap().stats.equations);
+    time("3D building frame, 10 × 8 bays, 12 storeys: 6 natural frequencies", 10_000.0, &mut || crate::space::modes(&tall, 6).unwrap().equations);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -3825,102 +3923,4 @@ mod tests {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} has no rows");
         }
     }
-}
-
-/// How long a solve took (0.2.6): typical and large models, against the speed budgets in
-/// docs/MEMORY.md. Times depend on the machine; the record says which one ran them.
-#[derive(Clone, Debug, Serialize)]
-pub struct Timing {
-    pub name: String,
-    pub unknowns: usize,
-    pub ms: f64,
-    pub budget_ms: f64,
-    /// The largest sparse factor the solve made, in megabytes (0.11.0).
-    pub factor_mb: f64,
-}
-
-/// A building frame of `nx` × `nz` bays and `ny` storeys (3 m bays, 3 m storeys), fixed at the
-/// ground, gravity and a push along x at every floor node. Built directly (not edit by edit).
-pub fn building(nx: usize, ny: usize, nz: usize) -> Model {
-    use crate::model::{Member, Node};
-    let mut m = Model::new(Analysis::Space);
-    let id = |i: usize, j: usize, k: usize| (100 + (j * (nz + 1) + k) * (nx + 1) + i) as u32;
-    for j in 0..=ny {
-        for k in 0..=nz {
-            for i in 0..=nx {
-                m.nodes.push(Node { id: id(i, j, k), x: 3.0 * i as f64, y: 3.0 * j as f64, z: 3.0 * k as f64 });
-            }
-        }
-    }
-    let mut next = 100 + ((ny + 1) * (nz + 1) * (nx + 1)) as u32;
-    let mut member = |m: &mut Model, a: u32, b: u32| {
-        m.members.push(Member { id: next, a, b, kind: MemberKind::Beam, section: 2, material: 1, roll: 0.0, hinge: [false; 2], only: Default::default(), offset: [0.0; 2] });
-        next += 1;
-    };
-    for j in 0..=ny {
-        for k in 0..=nz {
-            for i in 0..=nx {
-                if j > 0 {
-                    member(&mut m, id(i, j - 1, k), id(i, j, k));
-                    if i < nx {
-                        member(&mut m, id(i, j, k), id(i + 1, j, k));
-                    }
-                    if k < nz {
-                        member(&mut m, id(i, j, k), id(i, j, k + 1));
-                    }
-                }
-            }
-        }
-    }
-    let mut sid = next;
-    for k in 0..=nz {
-        for i in 0..=nx {
-            m.supports.push(Support { id: sid, at: Target::Node { id: id(i, 0, k) }, kind: SupportKind::Fixed });
-            sid += 1;
-        }
-    }
-    m.loads.push(Load { case: 0, id: sid, at: Target::Body, kind: LoadKind::Gravity { gx: 0.0, gy: -9.81, gz: 0.0 } });
-    sid += 1;
-    for j in 1..=ny {
-        m.loads.push(Load { case: 0, id: sid, at: Target::Node { id: id(0, j, 0) }, kind: LoadKind::Force { fx: 5e3, fy: 0.0, fz: 0.0 } });
-        sid += 1;
-    }
-    m.next = sid;
-    m
-}
-
-/// Typical and large solves, timed.
-pub fn timings() -> Vec<Timing> {
-    let mut out = vec![];
-    let mut time = |name: &str, budget_ms: f64, f: &mut dyn FnMut() -> usize| {
-        crate::engine::chol::peak_reset();
-        let t0 = std::time::Instant::now();
-        let unknowns = f();
-        out.push(Timing { name: name.into(), unknowns, ms: t0.elapsed().as_secs_f64() * 1e3, budget_ms, factor_mb: crate::engine::chol::peak_mb() });
-    };
-    let portal = crate::examples::get("portal").unwrap();
-    time("Portal frame example: solve", 1000.0, &mut || frame::solve(&portal).unwrap().stats.equations);
-    let platform = crate::examples::get("platform").unwrap();
-    time("Steel platform (3D) example: solve", 1000.0, &mut || crate::space::solve(&platform).unwrap().stats.equations);
-    let bracket = crate::examples::get("bracket").unwrap();
-    time("L-bracket example: mesh and solve", 1000.0, &mut || plane::solve(&bracket).unwrap().stats.equations);
-    let mut fine = bracket.clone();
-    fine.mesh.size = 0.0006;
-    time("L-bracket, fine mesh: mesh and solve", 10_000.0, &mut || plane::solve(&fine).unwrap().stats.equations);
-    let b3 = crate::examples::get("bracket3d").unwrap();
-    time("L-bracket in 3D example: mesh and solve", 1000.0, &mut || crate::solid::solve(&b3).unwrap().stats.equations);
-    let mut b3f = b3.clone();
-    b3f.mesh.size = 0.003;
-    b3f.thickness = 0.015;
-    b3f.mesh.layers = 0;
-    time("L-bracket in 3D, 15 deep, fine mesh: mesh and solve", 10_000.0, &mut || crate::solid::solve(&b3f).unwrap().stats.equations);
-    time("L-bracket in 3D example: 6 natural frequencies", 3000.0, &mut || crate::solid::modes(&b3, 6).unwrap().equations);
-    let f3 = crate::examples::get("fin3d").unwrap();
-    time("Heat sink in 3D example: mesh and solve", 1000.0, &mut || crate::solid::heat(&f3).unwrap().stats.equations);
-    let v3 = crate::examples::get("vessel3d").unwrap();
-    time("Vessel in 3D (revolved) example: mesh and solve", 2000.0, &mut || crate::solid::solve(&v3).unwrap().stats.equations);
-    let tall = building(10, 12, 8);
-    time("3D building frame, 10 × 8 bays, 12 storeys: solve", 10_000.0, &mut || crate::space::solve(&tall).unwrap().stats.equations);
-    time("3D building frame, 10 × 8 bays, 12 storeys: 6 natural frequencies", 10_000.0, &mut || crate::space::modes(&tall, 6).unwrap().equations);
-    out
 }
