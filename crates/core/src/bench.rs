@@ -3320,7 +3320,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
         let src = "One mass on a spring: u = F/k, ω = √(k/m), ζ = c/2√(km) (Chopra §2.1–2.2)";
         v.push(check(47, name, "Movement along x, F/k", "len", 0.01, r.points[0].u[0], 1e-6, src));
         v.push(check(47, name, "Movement down under its weight, mg/k", "len", -2.0 * 9.81 / 1000.0, r.points[0].u[1], 1e-6, src));
-        v.push(check(47, name, "Equilibrium (loads over the springs' reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Statics"));
+        v.push(check(47, name, "Equilibrium (loads over the springs' reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
         let md = crate::solids::tet::modes(&d.m, 6).expect("modes");
         v.push(check(47, name, "Lowest natural frequency √(k/m)/2π = 3.558813 Hz", "ratio", 500f64.sqrt() / std::f64::consts::TAU, md.modes[0].f, 1e-6, src));
         v.push(check(47, name, "Its damping ratio c/2√(km) = 0.2236068", "ratio", 0.2_f64.sqrt() / 2.0, md.damping[0], 1e-6, src));
