@@ -222,7 +222,7 @@ fn build(id: &str, d: &mut Doc) -> Result<(), String> {
             let mut ops = vec![sup(node(d, 0.0, 0.0), SupportKind::Fixed), sup(node(d, 6.0, 0.0), SupportKind::Fixed)];
             for k in 1..=3 {
                 for x in [0.0, 6.0] {
-                    ops.push(load(node(d, x, 3.5 * k as f64), LoadKind::Mass { m: 20_000.0 }));
+                    ops.push(load(node(d, x, 3.5 * k as f64), LoadKind::mass(20_000.0)));
                 }
             }
             let sa = 7.36;
@@ -322,7 +322,7 @@ fn build(id: &str, d: &mut Doc) -> Result<(), String> {
                 for z in zs {
                     ops.push(sup(at(d, [x, 0.0, z]), SupportKind::Fixed));
                     for k in 1..=3 {
-                        ops.push(load(at(d, [x, 3.5 * k as f64, z]), LoadKind::Mass { m: 10_000.0 }));
+                        ops.push(load(at(d, [x, 3.5 * k as f64, z]), LoadKind::mass(10_000.0)));
                     }
                 }
             }

@@ -103,7 +103,7 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
             run(&mut c, "solid.extrude", json!({"distance": 60.0, "direction": "positive"}))?;
             material(&mut m, "al-6061-t6", 0.5e9)?;
             places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Fixed)));
-            places.push((Pick::Plane(1, 0.06), Put::Support(SupportKind::Hold { x: true, y: false, z: true })));
+            places.push((Pick::Plane(1, 0.06), Put::Support(SupportKind::hold(true, false, true))));
             // Crushed 6 mm (a tenth of its length) in 24 increments: the peak at the squash load
             // σy A, then the force falls as the wall folds. Further on, the folds press on each
             // other, which needs contact (0.8).

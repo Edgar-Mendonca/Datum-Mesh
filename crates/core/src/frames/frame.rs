@@ -871,7 +871,7 @@ pub fn buckling(m: &Model, count: usize) -> Result<FrameBuckling, String> {
 pub(crate) fn point_masses(m: &Model, per: usize, dims: usize) -> Vec<(usize, usize, f64)> {
     let mut out = vec![];
     for l in &m.loads {
-        if let (LoadKind::Mass { m: mass }, Target::Node { id }) = (&l.kind, &l.at) {
+        if let (LoadKind::Mass { m: mass, .. }, Target::Node { id }) = (&l.kind, &l.at) {
             if let Some(i) = m.nodes.iter().position(|n| n.id == *id) {
                 for d in 0..dims {
                     out.push((per * i + d, per * i + d, *mass));

@@ -813,7 +813,7 @@ fn revolved() -> Vec<Check> {
     let mut out = vec![];
     let e = 200e9;
     let face = |d: &mut Doc, front: bool, kind: SupportKind| { add_id(d, Item::Support(Support { id: 0, at: Target::End { front }, kind })); };
-    let line = |d: &mut Doc, shape: u32, edge: u32, at: f64, h: [bool; 3]| { add_id(d, Item::Support(Support { id: 0, at: Target::Line { shape, edge, at }, kind: SupportKind::Hold { x: h[0], y: h[1], z: h[2] } })); };
+    let line = |d: &mut Doc, shape: u32, edge: u32, at: f64, h: [bool; 3]| { add_id(d, Item::Support(Support { id: 0, at: Target::Line { shape, edge, at }, kind: SupportKind::hold(h[0], h[1], h[2]) })); };
     // A closed-end thick cylinder: the wall's section revolved, a slice of it held on its lower
     // face and pulled on its upper by the end cap's load. Lamé, with the uniform axial stress of
     // closed ends.
@@ -889,8 +889,8 @@ fn le10() -> Vec<Check> {
     edge_support(&mut d, s, 0, SupportKind::Symmetry);
     edge_support(&mut d, s, n as u32 + 1, SupportKind::Symmetry);
     for e in 1..=n as u32 {
-        add_id(&mut d, Item::Support(Support { id: 0, at: Target::Edge { shape: s, edge: e }, kind: SupportKind::Hold { x: true, y: true, z: false } }));
-        add_id(&mut d, Item::Support(Support { id: 0, at: Target::Line { shape: s, edge: e, at: 0.5 }, kind: SupportKind::Hold { x: false, y: false, z: true } }));
+        add_id(&mut d, Item::Support(Support { id: 0, at: Target::Edge { shape: s, edge: e }, kind: SupportKind::hold(true, true, false) }));
+        add_id(&mut d, Item::Support(Support { id: 0, at: Target::Line { shape: s, edge: e, at: 0.5 }, kind: SupportKind::hold(false, false, true) }));
     }
     add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::End { front: true }, kind: LoadKind::Pressure { p: 1e6 } }));
     d.m.mesh.size = size;
@@ -1421,7 +1421,7 @@ fn dynamics() -> Vec<Check> {
         member(&mut d, [0.0, 0.0], [0.0, l], MemberKind::Beam);
         support(&mut d, 0.0, 0.0, SupportKind::Fixed);
         let top = node(&d, 0.0, l);
-        load(&mut d, Target::Node { id: top }, LoadKind::Mass { m: mass });
+        load(&mut d, Target::Node { id: top }, LoadKind::mass(mass));
         if let Some(k) = extra {
             add(&mut d, Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Node { id: top }, kind: k }) });
         }
@@ -1490,7 +1490,7 @@ fn dynamics() -> Vec<Check> {
         for y in [hs, 2.0 * hs] {
             for x in [0.0, bw] {
                 let id = node(&d, x, y);
-                load(&mut d, Target::Node { id }, LoadKind::Mass { m: mf / 2.0 });
+                load(&mut d, Target::Node { id }, LoadKind::mass(mf / 2.0));
             }
         }
         for st in steps {
@@ -3208,6 +3208,300 @@ fn spec_rows() -> Vec<Check> {
     out
 }
 
+/// Benchmark 47 (0.11.1): the setup essentials. Reference points with rigid and distributing
+/// couplings (Bathe §4.2.2, Hughes §1.13: the nodal forces of a distributing coupling, the
+/// movements of a rigid one, a reference point moved off the face), springs, dashpots and point
+/// masses (Chopra ch. 2: one mass on a spring, its frequency, damping ratio and step response),
+/// named sets that keep their faces through a new mesh, a taller solid and a split face
+/// (Kripac 1997), and meshed solids loaded and held through reference points against beam
+/// theory, with the equilibrium check.
+pub(crate) fn setup_essentials() -> Vec<Check> {
+    use crate::engine::mpc::{Elim, Row};
+    use crate::model::{Coupling, NamedSet, RefPoint, Spring};
+    use crate::solids::refs::{mass6, rigid_rows, Spread};
+    use crate::solids::tet::{grid, TetMesh};
+    let mut v = vec![];
+    // Four points (±1, ±1, 0) m, a quarter each: J = diag(1, 1, 2) m²; F = (0, 0, 100) N and
+    // M = (0, 0, 40) N·m at the centre give f_i = (−5y, 5x, 25) N.
+    {
+        let pts: Vec<([f64; 3], f64)> = [[1.0, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]].iter().map(|p| ([p[0], p[1], 0.0], 0.25)).collect();
+        let sp = Spread::of_points(&pts);
+        let name = "Distributing coupling on four points (±1, ±1, 0) m, F = (0, 0, 100) N, M = (0, 0, 40) N·m";
+        let src = "Weighted least-squares coupling: f_i = w_i[F + (H⁻¹M) × ρ_i] (Bathe §4.2.2; work equivalence)";
+        v.push(check(47, name, "H = Σ w(|ρ|² I − ρρᵀ): its zz term", "ratio", 2.0, sp.j[2][2], 1e-12, src));
+        let f = sp.forces([0.0; 3], [0.0, 0.0, 100.0], [0.0, 0.0, 40.0]).expect("spread");
+        let err = pts.iter().zip(&f).map(|(p, fi)| { let want = [-5.0 * p.0[1], 5.0 * p.0[0], 25.0]; (0..3).map(|k| (fi[k] - want[k]).abs()).fold(0.0, f64::max) }).fold(0.0, f64::max);
+        v.push(check(47, name, "Nodal forces (−5y, 5x, 25) N: largest difference over 25 N", "ratio", 1.0, 1.0 + err / 25.0, 1e-12, src));
+        let mz: f64 = pts.iter().zip(&f).map(|(p, fi)| p.0[0] * fi[1] - p.0[1] * fi[0]).sum();
+        v.push(check(47, name, "Their moment about z, 40 N·m", "moment", 40.0, mz, 1e-12, src));
+        v.push(check(47, name, "Their sum along z, 100 N", "force", 100.0, f.iter().map(|x| x[2]).sum::<f64>(), 1e-12, src));
+        // A rigid turn θz = 0.01 rad of the points: the coupling's fit gives back u_R = 0, θ = 0.01.
+        let u: Vec<f64> = pts.iter().flat_map(|p| [-0.01 * p.0[1], 0.01 * p.0[0], 0.0]).collect();
+        let rows = sp.rows([0.0; 3], 12).expect("rows");
+        let d: Vec<f64> = rows.iter().map(|r| -r.terms.iter().filter(|t| t.0 < 12).map(|&(j, c)| c * u[j]).sum::<f64>()).collect();
+        v.push(check(47, name, "A rigid turn of 0.01 rad fitted back: θz", "rad", 0.01, d[5], 1e-12, "The least-squares fit reproduces rigid motions"));
+        v.push(check(47, name, "…and the point stays where it was (|u_R| + |θx| + |θy| over 0.01)", "ratio", 1.0, 1.0 + (d[0].abs() + d[1].abs() + d[2].abs() + d[3].abs() + d[4].abs()) / 0.01, 1e-12, "The least-squares fit reproduces rigid motions"));
+        // A rigid coupling turned 0.01 rad about z moves node i by (−0.01y, 0.01x, 0).
+        let mut rws: Vec<Row> = vec![];
+        for (q, p) in pts.iter().enumerate() {
+            rws.extend(rigid_rows(q, p.0, [0.0; 3], 12));
+        }
+        let mut held = vec![false; 18];
+        let mut fixed = vec![0.0; 18];
+        for k in 12..18 {
+            held[k] = true;
+        }
+        fixed[17] = 0.01;
+        let e = Elim::new(18, &rws, &held, &fixed).expect("rigid");
+        let mut dd = fixed.clone();
+        e.expand(&mut dd);
+        let err = (0..12).map(|i| (dd[i] - u[i]).abs()).fold(0.0, f64::max);
+        v.push(check(47, "Rigid coupling of the same points turned θz = 0.01 rad", "Node movements (−0.01y, 0.01x, 0): largest difference over 0.01 m", "ratio", 1.0, 1.0 + err / 0.01, 1e-12, "u_i = u_R + θ_R × (X_i − X_R)"));
+    }
+    // Springs and masses by their matrices: two points 1 m apart along x with k = 1000 N/m
+    // between them, stretched 2 mm; a rotational spring of 100 N·m/rad turned 0.02 rad; a 2 kg
+    // mass 1 m along x from its point.
+    let block = |n: usize, size: f64, at: [f64; 3]| grid([n, n, n], 2, |q| [at[0] + size * q[0], at[1] + size * q[1], at[2] + size * q[2]]).expect("grid");
+    let solid = |ms: TetMesh, rho: f64| {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0].rho = rho;
+        d.m.volume = Some(Box::new(ms));
+        d
+    };
+    let face_at = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+    let point = |d: &mut Doc, at: [f64; 3], on: Target, coupling: Coupling| add_id(d, Item::Ref(RefPoint { id: 0, name: String::new(), at, on, coupling }));
+    {
+        let mut ms = block(1, 0.01, [0.0; 3]);
+        let mut b = block(1, 0.01, [1.0, 0.0, 0.0]);
+        let off = ms.nodes.len() as u32;
+        ms.nodes.append(&mut b.nodes);
+        ms.tets.extend(b.tets.iter().map(|t| t.iter().map(|q| q + off).collect()));
+        let ms = TetMesh { faces: vec![], ..ms }.finish(vec![]).expect("two blocks");
+        let mut d = solid(ms, 7850.0);
+        let fa = face_at(&d, &|q| q[0].abs() < 1e-9);
+        let fb = face_at(&d, &|q| (q[0] - 1.0).abs() < 1e-9);
+        let a = point(&mut d, [0.0, 0.005, 0.005], fa, Coupling::Rigid);
+        let b = point(&mut d, [1.0, 0.005, 0.005], fb, Coupling::Rigid);
+        add_id(&mut d, Item::Spring(Spring { id: 0, name: String::new(), a, b, k: [1000.0, 0.0, 0.0, 0.0, 0.0, 0.0], c: [0.0; 6] }));
+        add_id(&mut d, Item::Spring(Spring { id: 0, name: String::new(), a, b: 0, k: [0.0, 0.0, 0.0, 0.0, 0.0, 100.0], c: [0.0; 6] }));
+        let ms = d.m.volume.as_deref().unwrap();
+        let ex = crate::solids::refs::build(&d.m, ms, [0.0; 3]).expect("springs");
+        let nb = 3 * ms.nodes.len();
+        let mut u = vec![0.0; nb + 12];
+        u[nb + 6] = 0.002;
+        u[nb + 5] = 0.02;
+        let mut f = vec![0.0; u.len()];
+        for &(i, j, w) in &ex.k {
+            f[i] += w * u[j];
+        }
+        let energy = 0.5 * u.iter().zip(&f).map(|(a, b)| a * b).sum::<f64>();
+        let src = "K = k Bᵀ B, B = [−n, n]; Ψ = ½ k δ² (Hughes §7; Chopra ch. 2)";
+        v.push(check(47, "Spring k = 1000 N/m between two points 1 m apart, stretched 2 mm", "Force on the far point, −kδ", "force", -2.0, -f[nb + 6], 1e-12, src));
+        v.push(check(47, "Spring k = 1000 N/m between two points 1 m apart, stretched 2 mm", "…and on the near point, +kδ", "force", 2.0, -f[nb], 1e-12, src));
+        v.push(check(47, "Rotational spring 100 N·m/rad to the ground, turned 0.02 rad", "Moment kθ", "moment", 2.0, f[nb + 5], 1e-12, src));
+        v.push(check(47, "Both springs together", "Energy ½kδ² + ½kθ² (0.002 + 0.02 J)", "ratio", 0.022, energy, 1e-12, src));
+        let mm = mass6(2.0, [0.0; 3], [1.0, 0.0, 0.0]);
+        v.push(check(47, "Point mass 2 kg, its centre 1 m along x from the point", "Inertia it adds about y, m|r|²", "ratio", 2.0, mm[4][4], 1e-12, "M_R = [[mI, −m[r]×], [m[r]×, I_c + m(|r|²I − rrᵀ)]]"));
+        v.push(check(47, "Point mass 2 kg, its centre 1 m along x from the point", "…about x, none (its centre is on x)", "ratio", 1.0, 1.0 + mm[3][3], 1e-12, "M_R = [[mI, −m[r]×], [m[r]×, I_c + m(|r|²I − rrᵀ)]]"));
+    }
+    // One mass on a spring: a light, stiff 10 mm cube whose base is tied rigidly to a reference
+    // point with 2 kg (and 2 kg·m² about each axis), on springs of 1000 N/m (and N·m/rad) to the
+    // ground and dashpots of 20 N·s/m (and N·m·s/rad).
+    {
+        let mut d = solid(block(2, 0.01, [0.0; 3]), 1e-6);
+        let base = face_at(&d, &|q| q[1].abs() < 1e-9);
+        let rp = point(&mut d, [0.005, 0.0, 0.005], base, Coupling::Rigid);
+        add_id(&mut d, Item::Spring(Spring { id: 0, name: String::new(), a: rp, b: 0, k: [1000.0; 6], c: [20.0; 6] }));
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: rp }, kind: LoadKind::Mass { m: 2.0, inertia: [2.0; 3], offset: [0.0; 3] } }));
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: rp }, kind: LoadKind::Force { fx: 10.0, fy: 0.0, fz: 0.0 } }));
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Gravity { gx: 0.0, gy: -9.81, gz: 0.0 } }));
+        let r = crate::solids::tet::solve(&d.m).expect("mass on a spring");
+        let name = "2 kg on a 1000 N/m spring through a reference point, 10 N along x and gravity";
+        let src = "One mass on a spring: u = F/k, ω = √(k/m), ζ = c/2√(km) (Chopra §2.1–2.2)";
+        v.push(check(47, name, "Movement along x, F/k", "len", 0.01, r.points[0].u[0], 1e-6, src));
+        v.push(check(47, name, "Movement down under its weight, mg/k", "len", -2.0 * 9.81 / 1000.0, r.points[0].u[1], 1e-6, src));
+        v.push(check(47, name, "Equilibrium (loads over the springs' reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Statics"));
+        let md = crate::solids::tet::modes(&d.m, 6).expect("modes");
+        v.push(check(47, name, "Lowest natural frequency √(k/m)/2π = 3.558813 Hz", "ratio", 500f64.sqrt() / std::f64::consts::TAU, md.modes[0].f, 1e-6, src));
+        v.push(check(47, name, "Its damping ratio c/2√(km) = 0.2236068", "ratio", 0.2_f64.sqrt() / 2.0, md.damping[0], 1e-6, src));
+    }
+    // The same mass's step response through the Newmark integrator with the dashpot: u(t) =
+    // (F/k)[1 − e^(−ζωt)(cos ω_d t + ζ/√(1−ζ²) sin ω_d t)], e^(−5t), ω_d = √475 rad/s.
+    {
+        struct One(crate::sparse::System, Vec<(usize, usize, f64)>, Vec<(usize, usize, f64)>);
+        impl crate::engine::dynamics::Structure for One {
+            type Out = ();
+            fn k(&self) -> &crate::sparse::System {
+                &self.0
+            }
+            fn held(&self) -> &[bool] {
+                &[false]
+            }
+            fn mass(&self) -> &[(usize, usize, f64)] {
+                &self.1
+            }
+            fn dashpots(&self) -> &[(usize, usize, f64)] {
+                &self.2
+            }
+            fn ground(&self, _: [f64; 3]) -> Vec<f64> {
+                vec![1.0]
+            }
+            fn node(&self, _: usize) -> [usize; 3] {
+                [0, usize::MAX, usize::MAX]
+            }
+            fn results(&self, _: &[f64], _: &[f64], _: f64) {}
+        }
+        let mut k = crate::sparse::System::new(1);
+        k.add(0, 0, 1000.0);
+        let s = One(k, vec![(0, 0, 2.0)], vec![(0, 0, 20.0)]);
+        let (wn, z, f0): (f64, f64, f64) = (500f64.sqrt(), 0.2f64.sqrt() / 2.0, 10.0);
+        let wd = wn * (1.0 - z * z).sqrt();
+        let exact = |t: f64| f0 / 1000.0 * (1.0 - (-z * wn * t).exp() * ((wd * t).cos() + z / (1.0 - z * z).sqrt() * (wd * t).sin()));
+        let dt = std::f64::consts::TAU / wd / 2000.0;
+        let (mut peak, mut err) = (0.0f64, 0.0f64);
+        crate::engine::dynamics::history(&s, (0.0, 0.0), dt, 4000, &|_| vec![f0], &mut |_, t, u, _, _, _| {
+            peak = peak.max(u[0]);
+            err = err.max((u[0] - exact(t)).abs());
+        })
+        .expect("history");
+        let name = "2 kg, 1000 N/m, dashpot 20 N·s/m: a 10 N step load, Newmark (average acceleration), T/2000";
+        let src = "Damped step response (Chopra §4.3): ω_d = √475 rad/s, envelope e^(−5t)";
+        v.push(check(47, name, "First peak (F/k)(1 + e^(−ζπ/√(1−ζ²)))", "len", f0 / 1000.0 * (1.0 + (-z * std::f64::consts::PI / (1.0 - z * z).sqrt()).exp()), peak, 1e-5, src));
+        v.push(check(47, name, "Largest difference from u(t) over two periods, over F/k", "ratio", 1.0, 1.0 + err / (f0 / 1000.0), 1e-5, src));
+    }
+    // A 1 m steel cantilever (0.1 m square, 10-node tetrahedra), loaded and held through
+    // reference points.
+    let (l, h, e, nu) = (1.0, 0.1, 200e9, 0.3);
+    let g = e / (2.0 * (1.0 + nu));
+    let bar = || {
+        let mut d = solid(grid([40, 5, 5], 2, |q| [l * q[0], h * q[1], h * q[2]]).unwrap(), 0.0);
+        d.m.materials[0].e = e;
+        d.m.materials[0].nu = nu;
+        d
+    };
+    let near = |r: &crate::solid::SolidResults, k: &str, p: [f64; 3]| {
+        let i = r.volume.nodes.iter().enumerate().min_by(|a, b| crate::model::dist3(*a.1, p).total_cmp(&crate::model::dist3(*b.1, p))).unwrap().0;
+        r.volume.v[r.fields.iter().position(|f| f.key == k).unwrap()][i]
+    };
+    let ii = h.powi(4) / 12.0;
+    let pf = 10e3;
+    {
+        // 10 kN at a reference point 0.5 m beyond the tip, distributing onto the tip face: as
+        // benchmark 35's remote load.
+        let mut d = bar();
+        let root = face_at(&d, &|q| q[0].abs() < 1e-9);
+        add_id(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+        let tip = face_at(&d, &|q| (q[0] - l).abs() < 1e-9);
+        let rp = point(&mut d, [1.5 * l, h / 2.0, h / 2.0], tip, Coupling::Distributing);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: rp }, kind: LoadKind::Force { fx: 0.0, fy: -pf, fz: 0.0 } }));
+        let r = crate::solids::tet::solve(&d.m).expect("distributing");
+        let want = pf * l.powi(3) / (3.0 * e * ii) + 0.5 * pf * l * l * l / (2.0 * e * ii) + pf * l / (5.0 / 6.0 * g * h * h);
+        let name = "Cantilever, 10 kN at a reference point 0.5 m beyond the tip, distributing coupling";
+        v.push(check(47, name, "Tip deflection PL³/3EI + (Pa)L²/2EI + PL/κGA", "len", -want, near(&r, "uy", [l, h / 2.0, h / 2.0]), 0.01, "Timoshenko beam theory (a fixed root is a little stiffer)"));
+        v.push(check(47, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+    }
+    {
+        // Held at the root through a rigid coupling to a fixed reference point (the same as a
+        // fixed face), 10 kN on the tip: the point takes the force and the moment PL.
+        let mut d = bar();
+        let root = face_at(&d, &|q| q[0].abs() < 1e-9);
+        let rp = point(&mut d, [0.0, h / 2.0, h / 2.0], root, Coupling::Rigid);
+        let sid = add_id(&mut d, Item::Support(Support { id: 0, at: Target::Ref { id: rp }, kind: SupportKind::Fixed }));
+        let tip = face_at(&d, &|q| (q[0] - l).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: tip.clone(), kind: LoadKind::Traction { fx: 0.0, fy: -pf, fz: 0.0, total: true } }));
+        let r = crate::solids::tet::solve(&d.m).expect("held by a point");
+        let mut d2 = bar();
+        let root2 = face_at(&d2, &|q| q[0].abs() < 1e-9);
+        add_id(&mut d2, Item::Support(Support { id: 0, at: root2, kind: SupportKind::Fixed }));
+        add_id(&mut d2, Item::Load(Load { case: 0, id: 0, at: tip, kind: LoadKind::Traction { fx: 0.0, fy: -pf, fz: 0.0, total: true } }));
+        let r2 = crate::solids::tet::solve(&d2.m).expect("fixed face");
+        let name = "Cantilever held at the root by a fixed reference point, rigid coupling; 10 kN on the tip";
+        let rr = r.reactions.iter().find(|x| x.support == sid).expect("reaction");
+        v.push(check(47, name, "Tip deflection, the same as with the root face fixed", "len", near(&r2, "uy", [l, h / 2.0, h / 2.0]), near(&r, "uy", [l, h / 2.0, h / 2.0]), 1e-9, "A rigid coupling to a fixed point holds every node of the face"));
+        v.push(check(47, name, "Reaction force at the point, P", "force", pf, rr.f[1], 1e-9, "Statics"));
+        v.push(check(47, name, "Reaction moment at the point, PL", "moment", pf * l, rr.m[2], 1e-9, "Statics"));
+        v.push(check(47, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+        // The tip rigid, loaded at its centre through a rigid coupling: a little stiffer than a free tip.
+        let mut d3 = bar();
+        let root3 = face_at(&d3, &|q| q[0].abs() < 1e-9);
+        add_id(&mut d3, Item::Support(Support { id: 0, at: root3, kind: SupportKind::Fixed }));
+        let tip3 = face_at(&d3, &|q| (q[0] - l).abs() < 1e-9);
+        let rp3 = point(&mut d3, [l, h / 2.0, h / 2.0], tip3, Coupling::Rigid);
+        add_id(&mut d3, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: rp3 }, kind: LoadKind::Force { fx: 0.0, fy: -pf, fz: 0.0 } }));
+        let r3 = crate::solids::tet::solve(&d3.m).expect("rigid tip");
+        let want = pf * l.powi(3) / (3.0 * e * ii) + pf * l / (5.0 / 6.0 * g * h * h);
+        let name = "Cantilever, 10 kN at a reference point on the tip, rigid coupling";
+        v.push(check(47, name, "The point's movement PL³/3EI + PL/κGA", "len", -want, r3.points[0].u[1], 0.01, "Timoshenko beam theory (the rigid tip and fixed root are a little stiffer)"));
+        v.push(check(47, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r3.imbalance, 1e-8, "Statics"));
+    }
+    {
+        // A plate x ∈ [−1, 1], y ∈ [−0.5, 0.5], 0.1 m thick below z = 0, 100 Pa on its top: 200 N
+        // down. Held by a fixed reference point at (1, 0, 0) tied rigidly to its base, the point
+        // takes 200 N up and the moment (X̄ − X_R) × F reversed: (0, 200, 0) N·m.
+        let mut d = solid(grid([4, 2, 1], 2, |q| [-1.0 + 2.0 * q[0], -0.5 + q[1], -0.1 + 0.1 * q[2]]).unwrap(), 0.0);
+        let bottom = face_at(&d, &|q| (q[2] + 0.1).abs() < 1e-9);
+        let top = face_at(&d, &|q| q[2].abs() < 1e-9);
+        let rp = point(&mut d, [1.0, 0.0, 0.0], bottom, Coupling::Rigid);
+        let sid = add_id(&mut d, Item::Support(Support { id: 0, at: Target::Ref { id: rp }, kind: SupportKind::Fixed }));
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: top, kind: LoadKind::Pressure { p: 100.0 } }));
+        let r = crate::solids::tet::solve(&d.m).expect("plate on a point");
+        let rr = r.reactions.iter().find(|x| x.support == sid).expect("reaction");
+        let name = "Plate 2 × 1 m, 100 Pa on top, held by a reference point at (1, 0, 0)";
+        let src = "Resultant pA at the centre; moment moved: M_R2 = M_R1 + (X_R1 − X_R2) × F";
+        v.push(check(47, name, "Reaction force pA = 200 N", "force", 200.0, rr.f[2], 1e-10, src));
+        v.push(check(47, name, "Reaction moment about y at the point, 200 N·m", "moment", 200.0, rr.m[1], 1e-10, src));
+        v.push(check(47, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Statics"));
+    }
+    // Sets by name: an extrusion of a 2 × 1 m rectangle, its faces named as the geometry engine
+    // names them; a set holding the top face carries 200 N whatever the mesh, the height, or a
+    // split of the top; a set whose face is gone is reported.
+    {
+        let named = |n: usize, hh: f64, split: bool| {
+            let mut ms = grid([2 * n, n, n], 2, |q| [2.0 * q[0], hh * q[1], q[2]]).unwrap();
+            let names = [("Body1/F2:bottom", 1, 0.0), ("Body1/F2:top", 1, hh), ("Body1/F2:side:l1", 0, 0.0), ("Body1/F2:side:l2", 0, 2.0), ("Body1/F2:side:l3", 2, 0.0), ("Body1/F2:side:l4", 2, 1.0)];
+            for (nm, c, x) in names {
+                let f = ms.face_where(|q| (q[c] - x).abs() < 1e-9).expect("face") as usize;
+                ms.faces[f].name = nm.into();
+            }
+            if split {
+                // The top split at x = 1 into two pieces, named as the engine names pieces.
+                let f = ms.faces.iter().position(|x| x.name == "Body1/F2:top").unwrap();
+                let all = std::mem::take(&mut ms.faces[f].facets);
+                let (a, b): (Vec<_>, Vec<_>) = all.into_iter().partition(|&(e, k)| ms.facet(e as usize, k as usize)[..3].iter().all(|&i| ms.nodes[i as usize][0] <= 1.0 + 1e-9));
+                ms.faces[f] = crate::solids::tet::FaceSet { name: "Body1/F2:top#[F2:side:l1]".into(), facets: a };
+                ms.faces.push(crate::solids::tet::FaceSet { name: "Body1/F2:top#[F2:side:l2]".into(), facets: b });
+            }
+            ms
+        };
+        let with = |ms: TetMesh, kind: LoadKind| {
+            let mut d = solid(ms, 0.0);
+            let set = add_id(&mut d, Item::Set(NamedSet { name: "Top".into(), faces: vec!["Body1/F2:top".into()], ..Default::default() }));
+            let bottom = face_at(&d, &|q| q[1].abs() < 1e-9);
+            add_id(&mut d, Item::Support(Support { id: 0, at: bottom, kind: SupportKind::Fixed }));
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Set { id: set }, kind }));
+            d
+        };
+        let total = LoadKind::Traction { fx: 0.0, fy: -200.0, fz: 0.0, total: true };
+        let src = "Persistent naming by history (Kripac 1997): the set follows the face's name; a total stays a total";
+        let down = |m: &Model| -crate::solve_for(m, None).map(|r| if let crate::Results::Solid(r) = r { r.applied[1] } else { 0.0 }).unwrap_or(f64::NAN);
+        v.push(check(47, "A set on the top face of a 2 × 1 × 1 m extrusion, 200 N in all", "Force carried", "force", 200.0, down(&with(named(2, 1.0, false), total.clone()).m), 1e-12, src));
+        v.push(check(47, "…meshed again, finer (other nodes and elements)", "Force carried", "force", 200.0, down(&with(named(3, 1.0, false), total.clone()).m), 1e-12, src));
+        v.push(check(47, "…made 3 m tall (the top 2 m higher)", "Force carried", "force", 200.0, down(&with(named(2, 3.0, false), total.clone()).m), 1e-12, src));
+        v.push(check(47, "…its top split in two (the set covers both pieces, one total, not two)", "Force carried", "force", 200.0, down(&with(named(2, 1.0, true), total).m), 1e-12, src));
+        v.push(check(47, "…100 Pa on the split top's set (2 m²)", "Force carried, pA", "force", 200.0, down(&with(named(2, 1.0, true), LoadKind::Pressure { p: 100.0 }).m), 1e-12, src));
+        let mut d = with(named(2, 1.0, true), LoadKind::Pressure { p: 100.0 });
+        d.m.loads.last_mut().unwrap().at = Target::Face { face: d.m.volume.as_ref().unwrap().faces.iter().position(|f| f.name.ends_with("[F2:side:l1]")).unwrap() as u32 };
+        v.push(check(47, "…100 Pa on one piece of the split top (1 m²)", "Force carried, pA", "force", 100.0, down(&d.m), 1e-12, src));
+        // The top gone (the face renamed away): the set is reported and the solve refuses.
+        let mut ms = named(2, 1.0, false);
+        ms.faces.iter_mut().find(|f| f.name == "Body1/F2:top").unwrap().name = "Body1/F9:end".into();
+        let d = with(ms, LoadKind::Pressure { p: 100.0 });
+        let refused = crate::solve_for(&d.m, None).is_err() && crate::sets::unresolved(&d.m).len() == 1;
+        v.push(check(47, "…the top face gone: the set's face is reported, nothing moved to another face", "Reported and refused (1 = yes)", "ratio", 1.0, if refused { 1.0 } else { 0.0 }, 0.0, src));
+    }
+    v
+}
+
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
     v.extend(simply_supported());
@@ -3255,6 +3549,7 @@ pub fn run() -> Vec<Check> {
     v.extend(two_materials());
     v.extend(resultant());
     v.extend(timoshenko());
+    v.extend(setup_essentials());
     v
 }
 
@@ -3618,6 +3913,10 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Newton's rate on the frames, from their residuals", why: "Their tangent is checked directly (benchmark 41); their iterations reach the rounding floor too soon for the rate to show in the residuals." },
         Gap { what: "Shear deformation under large deflection, buckling and vibration", why: "From 0.10.24 beams may take shear deformation (Timoshenko, benchmark 46) in the linear solve, P-Δ and the envelope; the corotational large-deflection beams, the geometric stiffness for buckling and the masses for vibration are still Euler–Bernoulli." },
         Gap { what: "Yielding with large movements in 3D", why: "The 3D large-deformation plastic step measures strain by Green's tensor with a small-strain J2 return, and has no treatment for the volume-keeping flow (no B-bar or F-bar): fair to moderate strains, stiff and approximate past them. The 3D tube crush (a modelled 60 mm tube crushed 15 mm) reaches its squash load within 0.1 % and follows the fold to 97 % of the crush (0.10.25), where its elements are nearly turned inside out." },
+        Gap { what: "Reference points, springs and point masses beyond the linear solve", why: "The couplings are for small rotations (u_i = u_R + θ_R × r_i, benchmark 47); finite-rotation couplings, the two-point spring's turning axis and geometric stiffness, and the gyroscopic terms of rotating point masses are not built, and nonlinear, explicit-dynamics and contact solves refuse reference points (0.11.1)." },
+        Gap { what: "Dashpots in time on meshed solids", why: "Dashpots give each natural mode its damping ratio φᵀCφ / 2ωφᵀMφ (exact for one mass), and the Newmark integrator carries them (both checked on one mass, benchmark 47); meshed solids have no implicit time history yet, so a solid's damped response in time is not computed. For several modes the ratio leaves out the coupling of modes by the dampers." },
+        Gap { what: "Sets through every kind of edit", why: "Sets follow the geometry engine's lasting face names: a new mesh, a taller extrusion and a split top keep their faces and their total load (benchmark 47 on named meshes; datum-cad's tests through Gmsh when it is installed). A face merged from two, or renamed by an edit whose history the engine does not follow, is reported as missing, not matched by its shape: there is no geometric fallback matching yet." },
+        Gap { what: "Couplings on some directions only", why: "A coupling ties all six directions of its point, with the faces' areas as weights; choosing directions, and other weights, are not offered (0.11.1)." },
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
     ]
 }
@@ -3854,6 +4153,13 @@ mod tests {
     #[test]
     fn explicit_on_its_own() {
         for r in super::explicit() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn setup_essentials_on_their_own() {
+        for r in super::setup_essentials() {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
     }

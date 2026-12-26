@@ -54,6 +54,19 @@ pub struct Volume {
 pub struct SolidReaction {
     pub support: u32,
     pub f: [f64; 3],
+    /// 0.11.1: the moment a support of a reference point (or a spring to the ground) takes
+    /// about the point (N·m).
+    #[serde(skip_serializing_if = "crate::model::is_zero3")]
+    pub m: [f64; 3],
+}
+
+/// 0.11.1: how a reference point moved: along x, y, z (m) and turned about them (rad).
+#[derive(Clone, Debug, Serialize)]
+pub struct PointOut {
+    pub id: u32,
+    pub at: [f64; 3],
+    pub u: [f64; 3],
+    pub turn: [f64; 3],
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -95,6 +108,9 @@ pub struct SolidResults {
     /// Explicit dynamics (0.9.0): the solid's motion in time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history: Option<History>,
+    /// 0.11.1: the reference points' movements.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub points: Vec<PointOut>,
 }
 
 /// Explicit dynamics (0.9.0): through time, the largest movement and the energies. The results
@@ -342,6 +358,12 @@ impl Tally {
             self.sum[3 + k] += m[k];
         }
         self.scale += f[0].abs() + f[1].abs() + f[2].abs();
+    }
+    /// 0.11.1: a moment (a reference point's), added to the moments.
+    pub(super) fn turn(&mut self, m: [f64; 3]) {
+        for k in 0..3 {
+            self.sum[3 + k] += m[k];
+        }
     }
 }
 
@@ -647,10 +669,10 @@ fn build(m: &Model, sw: &Swept) -> Result<Built, String> {
         match (&s.kind, &s.at) {
             (SupportKind::Temperature { .. }, _) => continue,
             (SupportKind::Fixed | SupportKind::Pinned | SupportKind::Hold { .. }, Target::Line { .. }) => {
-                let h = if let SupportKind::Hold { x, y, z } = s.kind { [x, y, z] } else { [true; 3] };
+                let h = if let SupportKind::Hold { x, y, z, .. } = s.kind { [x, y, z] } else { [true; 3] };
                 nodes.extend(line_nodes(sw, &s.at).into_iter().map(|n| (n, h)));
             }
-            (SupportKind::Hold { x, y, z }, Target::Edge { .. } | Target::End { .. }) => {
+            (SupportKind::Hold { x, y, z, .. }, Target::Edge { .. } | Target::End { .. }) => {
                 let mut ns: Vec<usize> = faces(sw, &s.at).iter().flat_map(|f| face_points(sw, f)).flat_map(|(_, _, ns)| ns.into_iter().map(|(n, _)| n)).collect();
                 ns.sort_unstable();
                 ns.dedup();
@@ -782,7 +804,7 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
                 }
             }
         }
-        reactions.push(SolidReaction { support: *sid, f: r });
+        reactions.push(SolidReaction { support: *sid, f: r, m: [0.0; 3] });
     }
     // Stresses at each element's nodes, averaged over the elements that share a node (by volume).
     let refs = node_ref(o);
@@ -906,6 +928,7 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
         large,
         contact: vec![],
         history: None,
+        points: vec![],
     })
 }
 
@@ -1024,6 +1047,9 @@ pub struct SolidModes {
     /// 0.10.14: each mode's residual ‖Kφ − λMφ‖/‖Kφ‖.
     #[serde(default)]
     pub residuals: Vec<f64>,
+    /// 0.11.1: each mode's damping ratio from the dashpots, φᵀCφ / (2ω φᵀMφ) (none: no dashpots).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub damping: Vec<f64>,
 }
 
 /// The lowest natural frequencies of a 3D solid, with consistent masses (density × volume).
@@ -1070,7 +1096,7 @@ pub fn modes(m: &Model, count: usize) -> Result<SolidModes, String> {
     let (surface, ids) = surface(&sw);
     let modes = found.into_iter().map(|md| SolidMode { f: md.f, disp: ids.iter().map(|&n| [md.shape[3 * n], md.shape[3 * n + 1], md.shape[3 * n + 2]]).collect() }).collect();
     let warnings = crate::modal::note("natural frequencies", iterations, &residuals).into_iter().collect();
-    Ok(SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
+    Ok(SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals, damping: vec![] })
 }
 
 // ---------- heat conduction (0.3.4) ----------

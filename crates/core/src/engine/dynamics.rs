@@ -28,6 +28,11 @@ pub trait Structure {
     /// Results for movements `u` under the nodal loads `f` (inertia and damping forces in them),
     /// with the members' own loads times `p`.
     fn results(&self, u: &[f64], f: &[f64], p: f64) -> Self::Out;
+    /// 0.11.1: dashpots' damping entries (N·s/m), both halves, added to the Rayleigh damping:
+    /// C = αM + βK + C_d.
+    fn dashpots(&self) -> &[(usize, usize, f64)] {
+        &[]
+    }
 }
 
 /// M x.
@@ -178,7 +183,7 @@ pub fn history<S: Structure>(s: &S, damping: (f64, f64), dt: f64, steps: usize, 
     // K̂ = (1 + c1 β) K + (c0 + c1 α) M.
     let mut kh = System::new(n);
     kh.k = s.k().k.iter().map(|&(i, j, v)| (i, j, v * (1.0 + c1 * beta))).collect();
-    let plus: Vec<(usize, usize, f64)> = s.mass().iter().map(|&(i, j, v)| (i, j, v * (c0 + c1 * alpha))).collect();
+    let plus: Vec<(usize, usize, f64)> = s.mass().iter().map(|&(i, j, v)| (i, j, v * (c0 + c1 * alpha))).chain(s.dashpots().iter().map(|&(i, j, v)| (i, j, v * c1))).collect();
     let fac = kh.factor(held, &plus)?;
     let mut u = vec![0.0; n];
     let mut v = vec![0.0; n];
@@ -206,8 +211,8 @@ pub fn history<S: Structure>(s: &S, damping: (f64, f64), dt: f64, steps: usize, 
     };
     each(0, 0.0, &u, &v, &a, &f0);
     let cmul = |x: &[f64]| -> Vec<f64> {
-        let (mx, kx) = (mul(s.mass(), x), s.k().mul(x));
-        (0..n).map(|i| alpha * mx[i] + beta * kx[i]).collect()
+        let (mx, kx, cx) = (mul(s.mass(), x), s.k().mul(x), mul(s.dashpots(), x));
+        (0..n).map(|i| alpha * mx[i] + beta * kx[i] + cx[i]).collect()
     };
     let every = (steps / 200).max(1);
     for step in 1..=steps {
@@ -224,8 +229,8 @@ pub fn history<S: Structure>(s: &S, damping: (f64, f64), dt: f64, steps: usize, 
         // One step of refinement with the same factors: stiff parts (rigid end zones, rigid
         // floors' links) cost digits that the balance check would show.
         for _ in 0..2 {
-            let (ku, mu) = (s.k().mul(&un), mul(s.mass(), &un));
-            let res: Vec<f64> = (0..n).map(|i| if held[i] { 0.0 } else { rhs[i] - (1.0 + c1 * beta) * ku[i] - (c0 + c1 * alpha) * mu[i] }).collect();
+            let (ku, mu, cu) = (s.k().mul(&un), mul(s.mass(), &un), mul(s.dashpots(), &un));
+            let res: Vec<f64> = (0..n).map(|i| if held[i] { 0.0 } else { rhs[i] - (1.0 + c1 * beta) * ku[i] - (c0 + c1 * alpha) * mu[i] - c1 * cu[i] }).collect();
             let fix = fac.solve(&res);
             for i in 0..n {
                 un[i] += fix[i];

@@ -496,7 +496,7 @@ mod tests {
                 if let (Target::Edge { shape, edge }, 0) = (&at, r.below(4)) {
                     at = Target::Line { shape: *shape, edge: *edge, at: r.f(0.0, 1.0) };
                 }
-                let kind = [SupportKind::Fixed, SupportKind::Fixed, SupportKind::Roller, SupportKind::Symmetry, SupportKind::Pinned, SupportKind::Hold { x: r.below(2) == 0, y: r.below(2) == 0, z: true }][r.below(6)].clone();
+                let kind = [SupportKind::Fixed, SupportKind::Fixed, SupportKind::Roller, SupportKind::Symmetry, SupportKind::Pinned, SupportKind::hold(r.below(2) == 0, r.below(2) == 0, true)][r.below(6)].clone();
                 let _ = d.apply(Op::Add { item: Item::Support(Support { id: 0, at, kind }) });
             }
             for _ in 0..1 + r.below(3) {
@@ -833,7 +833,7 @@ mod tests {
                 }
                 for _ in 0..1 + r.below(2) {
                     let at = target(&mut r);
-                    let _ = d.apply(Op::Add { item: Item::Support(Support { id: 0, at, kind: [SupportKind::Fixed, SupportKind::Symmetry, SupportKind::Hold { x: true, y: r.below(2) == 0, z: true }][r.below(3)].clone() }) });
+                    let _ = d.apply(Op::Add { item: Item::Support(Support { id: 0, at, kind: [SupportKind::Fixed, SupportKind::Symmetry, SupportKind::hold(true, r.below(2) == 0, true)][r.below(3)].clone() }) });
                 }
                 let Ok(md) = crate::solid::modes(&d.m, 3) else { continue };
                 vibrated += 1;
@@ -997,5 +997,58 @@ mod tests {
         let m: Model = serde_json::from_str(r#"{"format":1,"name":"Untitled frame","notes":"","analysis":"space","units":"SI","grid":0.5,"thickness":0.01,"revolve":0.0,"t_ref":293.15,"nodes":[{"id":3,"x":0.0,"y":0.0,"z":2.0},{"id":4,"x":2.0,"y":0.0,"z":2.0},{"id":6,"x":0.0,"y":1.0,"z":1.0},{"id":8,"x":1.0,"y":2.0,"z":0.0},{"id":10,"x":2.0,"y":2.0,"z":1.0},{"id":12,"x":0.0,"y":1.0,"z":2.0},{"id":14,"x":2.0,"y":1.0,"z":2.0},{"id":16,"x":1.0,"y":2.0,"z":2.0}],"members":[{"id":5,"a":3,"b":4,"kind":"beam","section":2,"material":1,"roll":-0.6030660000000001,"hinge":[false,false]},{"id":7,"a":3,"b":6,"kind":"beam","section":2,"material":1,"roll":0.14378400000000013,"hinge":[false,false]},{"id":9,"a":4,"b":8,"kind":"beam","section":2,"material":1,"roll":1.1267579999999997,"hinge":[false,false]},{"id":11,"a":3,"b":10,"kind":"truss","section":2,"material":1,"roll":-0.9882300000000002,"hinge":[true,false]},{"id":13,"a":8,"b":12,"kind":"truss","section":2,"material":1,"roll":0.06904200000000005,"hinge":[false,true]},{"id":15,"a":10,"b":14,"kind":"beam","section":2,"material":1,"roll":1.7808659999999996,"hinge":[false,false]},{"id":17,"a":12,"b":16,"kind":"truss","section":2,"material":1,"roll":-2.818206,"hinge":[false,false]}],"shapes":[],"sections":[{"id":2,"name":"I 300 \u00d7 150","shape":{"kind":"i","h":0.3,"b":0.15,"tw":0.0071,"tf":0.0107,"r":0.0}}],"materials":[{"id":1,"name":"Structural steel S355","e":210000000000.0,"nu":0.3,"rho":7850.0,"fy":355000000.0,"k":50.0,"alpha":1.2e-05,"source":"EN 1993-1-1 \u00a73.2 (E, \u03bd, \u03b1, density); EN 10025-2 (yield)"}],"supports":[{"id":18,"at":{"on":"node","id":3},"kind":{"kind":"fixed"}},{"id":19,"at":{"on":"node","id":10},"kind":{"kind":"spring","kx":1000000.0,"ky":1000000.0,"kr":100000.0,"kz":1000000.0,"krx":100000.0,"kry":100000.0}},{"id":20,"at":{"on":"node","id":16},"kind":{"kind":"fixed"}}],"loads":[{"id":21,"at":{"on":"node","id":16},"kind":{"kind":"force","fx":724.704,"fy":805.0999999999999,"fz":846.5820000000001},"case":0},{"id":22,"at":{"on":"member","id":15},"kind":{"kind":"dist","w1":-749.02,"w2":-871.108,"dir":"y"},"case":0},{"id":23,"at":{"on":"member","id":15},"kind":{"kind":"concentrated","f":730.576,"dir":"z","at":0.533836},"case":0},{"id":24,"at":{"on":"body"},"kind":{"kind":"gravity","gx":0.0,"gy":-9.81,"gz":1.83292},"case":0}],"mesh":{"size":0.0,"order":2,"min_angle":25.0,"refine":[],"layers":0},"cases":[],"combos":[],"steps":[],"contacts":[],"next":25}"#).unwrap();
         let Err(e) = crate::space::solve(&m) else { panic!("a mechanism") };
         assert!(e.contains("can move without resistance"), "{e}");
+    }
+
+    /// 0.11.1: sets, reference points and springs. Random edits on a meshed solid (good and bad
+    /// values, missing ids) never panic, a refused edit changes nothing, every model stays valid
+    /// and round-trips through its file; deleting a point takes its springs, supports and loads.
+    #[test]
+    fn random_setup_edits_keep_the_model_valid() {
+        use crate::model::{Coupling, NamedSet, RefPoint, Spring};
+        let mut r = Rng(0x5e7_0b0b_cafe);
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        let mut ms = crate::solids::tet::grid([3, 2, 2], 1, |q| [q[0], 0.5 * q[1], 0.5 * q[2]]).unwrap();
+        for (i, f) in ms.faces.iter_mut().enumerate() {
+            f.name = format!("Body1/F2:f{i}");
+        }
+        d.m.volume = Some(Box::new(ms));
+        let nf = d.m.volume.as_ref().unwrap().faces.len();
+        for _ in 0..400 {
+            let refs: Vec<u32> = d.m.refs.iter().map(|x| x.id).collect();
+            let sets: Vec<u32> = d.m.sets.iter().map(|x| x.id).collect();
+            let pick = |r: &mut Rng, v: &[u32]| if v.is_empty() || r.below(6) == 0 { r.below(500) as u32 } else { v[r.below(v.len())] };
+            let face = |r: &mut Rng| Target::Face { face: r.below(nf + 1) as u32 };
+            let op = match r.below(9) {
+                0 => Op::Add { item: Item::Set(NamedSet { name: ["", "A", "B", "a"][r.below(4)].into(), faces: (0..r.below(3)).map(|k| if r.below(5) == 0 { String::new() } else { format!("Body1/F2:f{}", (k + r.below(nf)) % nf) }).collect(), ..Default::default() }) },
+                1 => { let on = if r.below(2) == 0 { face(&mut r) } else { Target::Set { id: pick(&mut r, &sets) } }; Op::Add { item: Item::Ref(RefPoint { id: 0, name: String::new(), at: [r.f(-1.0, 2.0), if r.below(20) == 0 { f64::NAN } else { 0.2 }, 0.1], on, coupling: if r.below(2) == 0 { Coupling::Rigid } else { Coupling::Distributing } }) } }
+                2 => { let (a, b) = (pick(&mut r, &refs), if r.below(2) == 0 { 0 } else { pick(&mut r, &refs) }); Op::Add { item: Item::Spring(Spring { id: 0, name: String::new(), a, b, k: [r.f(-10.0, 1e6), r.f(0.0, 1e3), 0.0, 0.0, 0.0, r.f(0.0, 10.0)], c: [r.f(0.0, 5.0), 0.0, 0.0, 0.0, 0.0, 0.0] }) } }
+                3 => Op::Add { item: Item::Support(Support { id: 0, at: Target::Ref { id: pick(&mut r, &refs) }, kind: [SupportKind::Fixed, SupportKind::Pinned, SupportKind::Roller, SupportKind::Hold { x: false, y: false, z: false, rx: r.below(2) == 0, ry: false, rz: true }][r.below(4)].clone() }) },
+                4 => Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: pick(&mut r, &refs) }, kind: [LoadKind::Force { fx: 1.0, fy: 2.0, fz: 3.0 }, LoadKind::Moment { m: 1.0, mx: 0.0, my: 0.0 }, LoadKind::Mass { m: r.f(-1.0, 5.0), inertia: [r.f(-0.1, 1.0), 0.0, 0.0], offset: [0.1, 0.0, 0.0] }, LoadKind::Pressure { p: 1.0 }][r.below(4)].clone() }) },
+                5 => Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Set { id: pick(&mut r, &sets) }, kind: [LoadKind::Pressure { p: 1e3 }, LoadKind::Traction { fx: 0.0, fy: -1.0, fz: 0.0, total: true }, LoadKind::Force { fx: 1.0, fy: 0.0, fz: 0.0 }][r.below(3)].clone() }) },
+                6 => Op::Add { item: Item::Support(Support { id: 0, at: Target::Set { id: pick(&mut r, &sets) }, kind: SupportKind::Fixed }) },
+                7 => match d.m.refs.first().cloned() {
+                    Some(mut x) => {
+                        x.at[0] = if r.below(4) == 0 { f64::INFINITY } else { r.f(-1.0, 1.0) };
+                        Op::Set { item: Item::Ref(x) }
+                    }
+                    None => Op::Delete { ids: vec![pick(&mut r, &sets)] },
+                },
+                _ => Op::Delete { ids: vec![pick(&mut r, &refs), pick(&mut r, &sets)] },
+            };
+            let before = d.m.clone();
+            match d.apply(op) {
+                Ok(_) => d.m.check().expect("valid after an edit"),
+                Err(e) => {
+                    assert!(!e.is_empty());
+                    assert_eq!(d.m, before, "a refused edit changed nothing");
+                }
+            }
+            let (back, warn) = model::from_json(&model::to_json(&d.m)).unwrap();
+            assert_eq!(back, d.m, "round-trips: {warn:?}");
+            assert!(d.m.springs.iter().all(|s| d.m.refs.iter().any(|x| x.id == s.a)), "springs go with their points");
+            let gone = |t: &Target| matches!(t, Target::Ref { id } if !d.m.refs.iter().any(|x| x.id == *id));
+            assert!(!d.m.loads.iter().any(|l| gone(&l.at)) && !d.m.supports.iter().any(|s| gone(&s.at)), "what was on a deleted point goes with it");
+        }
+        assert!(!d.m.refs.is_empty() || !d.m.sets.is_empty(), "some edits were taken");
     }
 }

@@ -700,23 +700,6 @@ fn node_ref(order: u8) -> Vec<[f64; 3]> {
 
 /// Integration points on a facet: point, outward normal times the area element, and the facet's
 /// nodes with their shape function values.
-/// The solution of the 3 × 3 system `a x = b`, or None when `a` is (nearly) singular.
-fn solve3(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
-    let det = |m: &[[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
-    let d = det(&a);
-    let scale = a.iter().flatten().map(|v| v.abs()).fold(0.0, f64::max);
-    if !(d.abs() > 1e-12 * scale.powi(3)) {
-        return None;
-    }
-    Some(std::array::from_fn(|k| {
-        let mut m = a;
-        for (row, bv) in m.iter_mut().zip(b) {
-            row[k] = bv;
-        }
-        det(&m) / d
-    }))
-}
-
 pub(super) fn facet_points(m: &TetMesh, e: usize, k: usize) -> Vec<([f64; 3], [f64; 3], Vec<(usize, f64)>)> {
     let f = m.facet(e, k);
     let o = if m.order == 2 { 2 } else { 1 };
@@ -757,11 +740,18 @@ struct Built {
     el_props: Vec<[f64; 4]>,
     /// Faces moved by set amounts (0.7.4): the movement of each held unknown (m), zero elsewhere.
     presc: Vec<f64>,
+    /// 0.11.1: reference points, springs and point masses (their unknowns follow the nodes'),
+    /// the couplings solved for their slaves, and the supports on the points (id, point, held).
+    extra: Option<super::refs::Extra>,
+    elim: Option<crate::engine::mpc::Elim>,
+    ref_sups: Vec<(u32, usize, [bool; 6])>,
 }
 
 fn build(m: &Model) -> Result<Built, String> {
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     let nn = ms.nodes.len();
+    // 0.11.1: six unknowns for each reference point after the nodes' three.
+    let n = 3 * nn + 6 * m.refs.len();
     // Each element's elastic constants, yield stress and density (λ, μ, fy, ρ).
     let mut cache: HashMap<u32, [f64; 4]> = HashMap::new();
     let mut el_props = Vec::with_capacity(ms.tets.len());
@@ -778,7 +768,7 @@ fn build(m: &Model) -> Result<Built, String> {
         };
         el_props.push(p);
     }
-    let mut sys = System::lower(3 * nn);
+    let mut sys = System::lower(n);
     let mut warnings = vec![];
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, gz }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy, *gz]) } else { None }).fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
     let rule = rule(ms.order);
@@ -824,11 +814,11 @@ fn build(m: &Model) -> Result<Built, String> {
             }
         }
     }
-    // Loads on faces.
-    let face = |at: &Target| if let Target::Face { face } = at { ms.faces.get(*face as usize) } else { None };
-    let points = |fs: &FaceSet| fs.facets.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).collect::<Vec<_>>();
+    // Loads on faces (0.11.1: or on a set of faces, all of them as one).
+    let face = |at: &Target| facets_on(m, ms, at);
+    let points = |fs: &[(u32, u8)]| fs.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).collect::<Vec<_>>();
     for l in &m.loads {
-        match (&l.kind, face(&l.at)) {
+        match (&l.kind, face(&l.at).as_deref()) {
             (LoadKind::Pressure { .. } | LoadKind::Traction { .. }, Some(fs)) => {
                 let pts = points(fs);
                 let area: f64 = pts.iter().map(|(_, nv, _)| dot(*nv, *nv).sqrt()).sum();
@@ -851,48 +841,21 @@ fn build(m: &Model) -> Result<Built, String> {
             }
             // A remote force and moment (0.7.7): a distributing coupling, the traction linear over
             // the face, t = F/A + a × r with r from the face's centre c and a = J⁻¹ M_c, where
-            // J = ∫ (|r|² I − r rᵀ) dA, so that ∫ t dA = F and ∫ r × t dA = M_c exactly.
+            // J = ∫ (|r|² I − r rᵀ) dA, so that ∫ t dA = F and ∫ r × t dA = M_c exactly; at the
+            // nodes f_i = ∫ N_i t dA (0.11.1: the spread shared with reference points, `refs`).
             (LoadKind::Remote { at, f, m: mo }, Some(fs)) => {
-                let pts = points(fs);
-                let area: f64 = pts.iter().map(|(_, nv, _)| dot(*nv, *nv).sqrt()).sum();
-                if area <= 0.0 {
+                let sp = super::refs::Spread::of_facets(ms, fs);
+                if sp.area <= 0.0 {
                     warnings.push("A remote load is on a face with no area; it was left out.".into());
                     continue;
                 }
-                let mut c = [0.0; 3];
-                for (x, nv, _) in &pts {
-                    let da = dot(*nv, *nv).sqrt();
-                    for k in 0..3 {
-                        c[k] += x[k] * da / area;
-                    }
-                }
-                let mut jm = [[0.0; 3]; 3];
-                for (x, nv, _) in &pts {
-                    let da = dot(*nv, *nv).sqrt();
-                    let r = [x[0] - c[0], x[1] - c[1], x[2] - c[2]];
-                    let rr = dot(r, r);
-                    for i in 0..3 {
-                        for j in 0..3 {
-                            jm[i][j] += da * (if i == j { rr } else { 0.0 } - r[i] * r[j]);
-                        }
-                    }
-                }
-                let arm = [at[0] - c[0], at[1] - c[1], at[2] - c[2]];
-                let mf = cross(arm, *f);
-                let mc = [mo[0] + mf[0], mo[1] + mf[1], mo[2] + mf[2]];
-                let Some(a) = solve3(jm, mc) else {
+                let Some(fi) = sp.forces(*at, *f, *mo) else {
                     warnings.push("A remote load's face is too small to carry a moment; it was left out.".into());
                     continue;
                 };
-                for (x, nv, ns) in pts {
-                    let da = dot(nv, nv).sqrt();
-                    let r = [x[0] - c[0], x[1] - c[1], x[2] - c[2]];
-                    let ar = cross(a, r);
-                    let tr: [f64; 3] = std::array::from_fn(|k| (f[k] / area + ar[k]) * da);
-                    for (q, s) in ns {
-                        for k in 0..3 {
-                            sys.f[3 * q + k] += s * tr[k];
-                        }
+                for (q, v) in sp.nodes.iter().zip(fi) {
+                    for k in 0..3 {
+                        sys.f[3 * q + k] += v[k];
                     }
                 }
             }
@@ -901,14 +864,30 @@ fn build(m: &Model) -> Result<Built, String> {
             (LoadKind::Velocity { .. }, _) => {}
             // A face moved by a set amount (0.7.4): its nodes held there (set below).
             (LoadKind::Settlement { .. }, Some(_)) => {}
+            // 0.11.1: loads on reference points (below).
+            (_, None) if matches!(l.at, Target::Ref { .. }) => {}
             _ => warnings.push("A load that does not act on a meshed solid (only pressure, face forces, remote forces, gravity and moved faces do) was left out.".into()),
+        }
+    }
+    // 0.11.1: reference points (their couplings, springs, masses and loads).
+    let extra = if m.refs.is_empty() { None } else { Some(super::refs::build(m, ms, g)?) };
+    if let Some(ex) = &extra {
+        for (f, v) in sys.f.iter_mut().zip(&ex.f) {
+            *f += v;
         }
     }
     let mut applied = Tally::default();
     for q in 0..nn {
         applied.add(ms.nodes[q], [sys.f[3 * q], sys.f[3 * q + 1], sys.f[3 * q + 2]]);
     }
-    if applied.scale == 0.0 && !m.loads.iter().any(|l| matches!(l.kind, LoadKind::Settlement { .. })) {
+    if let Some(ex) = &extra {
+        for (i, at) in ex.at.iter().enumerate() {
+            let b = super::refs::base(nn, i);
+            applied.add(*at, [sys.f[b], sys.f[b + 1], sys.f[b + 2]]);
+            applied.turn([sys.f[b + 3], sys.f[b + 4], sys.f[b + 5]]);
+        }
+    }
+    if applied.scale == 0.0 && applied.sum[3..].iter().all(|v| *v == 0.0) && !m.loads.iter().any(|l| matches!(l.kind, LoadKind::Settlement { .. })) {
         warnings.push("The model has no loads, so nothing moves. Add a pressure, a face force or gravity.".into());
     }
     // Supports on faces: held movements, or stiff springs along the normal of sloping faces.
@@ -924,16 +903,37 @@ fn build(m: &Model) -> Result<Built, String> {
     let kpen = 1e7 * diag_mean;
     // Parts tied where they touch (0.6.0), by a penalty far stiffer than the elements.
     tie(&mut sys, ms, 3, 1e4 * diag_mean);
-    let mut held = vec![false; 3 * nn];
+    if let Some(ex) = &extra {
+        for &(i, j, v) in &ex.k {
+            sys.add(i, j, v);
+        }
+    }
+    let mut held = vec![false; n];
     let mut sup_nodes: Vec<(u32, Vec<(usize, [bool; 3])>)> = vec![];
     let mut penalties: Vec<(u32, usize, [f64; 3])> = vec![];
+    let mut ref_sups: Vec<(u32, usize, [bool; 6])> = vec![];
     for s in &m.supports {
+        if let Target::Ref { id } = s.at {
+            let Some(i) = super::refs::index(m, id) else { continue };
+            let h = match s.kind {
+                SupportKind::Fixed => [true; 6],
+                SupportKind::Pinned => [true, true, true, false, false, false],
+                SupportKind::Hold { x, y, z, rx, ry, rz } => [x, y, z, rx, ry, rz],
+                _ => [false; 6],
+            };
+            let b = super::refs::base(nn, i);
+            for k in 0..6 {
+                held[b + k] |= h[k];
+            }
+            ref_sups.push((s.id, i, h));
+            continue;
+        }
         let Some(fs) = face(&s.at) else {
             warnings.push("A support that is not on a face of the imported mesh was left out.".into());
             continue;
         };
         let mut nrm: std::collections::BTreeMap<usize, [f64; 3]> = std::collections::BTreeMap::new();
-        for (_, nv, ns) in points(fs) {
+        for (_, nv, ns) in points(&fs) {
             for (q, w) in ns {
                 let v = nrm.entry(q).or_insert([0.0; 3]);
                 for c in 0..3 {
@@ -945,7 +945,7 @@ fn build(m: &Model) -> Result<Built, String> {
         for (q, v) in nrm {
             match s.kind {
                 SupportKind::Fixed | SupportKind::Pinned => nodes.push((q, [true; 3])),
-                SupportKind::Hold { x, y, z } => nodes.push((q, [x, y, z])),
+                SupportKind::Hold { x, y, z, .. } => nodes.push((q, [x, y, z])),
                 SupportKind::Roller | SupportKind::Symmetry => {
                     let l = dot(v, v).sqrt().max(1e-300);
                     let nv = v.map(|c| c / l);
@@ -976,11 +976,11 @@ fn build(m: &Model) -> Result<Built, String> {
         }
     }
     // Faces moved by set amounts (0.7.4): every node on them held and moved by that much.
-    let mut presc = vec![0.0; 3 * nn];
+    let mut presc = vec![0.0; n];
     for l in &m.loads {
         if let (LoadKind::Settlement { dx, dy, dz }, Some(fs)) = (&l.kind, face(&l.at)) {
             let mut nodes = vec![];
-            for (_, _, ns) in points(fs) {
+            for (_, _, ns) in points(&fs) {
                 for (q, _) in ns {
                     nodes.push(q);
                 }
@@ -1001,7 +1001,24 @@ fn build(m: &Model) -> Result<Built, String> {
             sup_nodes.push((l.id, nodes.into_iter().map(|q| (q, dirs)).collect()));
         }
     }
-    Ok(Built { sys, held, sup_nodes, penalties, kpen, applied, warnings, el_props, presc })
+    // 0.11.1: the couplings solved for their slaves, with the supports and moved faces known.
+    let elim = match &extra {
+        Some(ex) => {
+            let e = crate::engine::mpc::Elim::new(n, &ex.rows, &held, &presc)?;
+            if e.redundant > 0 {
+                warnings.push(format!("{} coupling constraints repeat others (a node on two coupled faces, or held by a support too) and were left out.", e.redundant));
+            }
+            Some(e)
+        }
+        None => None,
+    };
+    Ok(Built { sys, held, sup_nodes, penalties, kpen, applied, warnings, el_props, presc, extra, elim, ref_sups })
+}
+
+/// The facets a load or support acts on: a face's, or (0.11.1) every face of a set.
+pub(crate) fn facets_on(m: &Model, ms: &TetMesh, at: &Target) -> Option<Vec<(u32, u8)>> {
+    let faces = crate::sets::faces_of(m, ms, at)?;
+    Some(faces.iter().flat_map(|&f| ms.faces[f].facets.iter().copied()).collect())
 }
 
 /// Solve a 3D solid given as an imported tetrahedral mesh.
@@ -1165,8 +1182,8 @@ fn integrate(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], el_props: &[[
         }
     }
     for l in &m.loads {
-        if let (LoadKind::Velocity { v: w }, Target::Face { face }) = (&l.kind, &l.at) {
-            for &(e, k) in &ms.faces.get(*face as usize).ok_or("A starting velocity is on a face the mesh no longer has.")?.facets {
+        if let (LoadKind::Velocity { v: w }, Target::Face { .. } | Target::Set { .. }) = (&l.kind, &l.at) {
+            for (e, k) in facets_on(m, ms, &l.at).ok_or("A starting velocity is on a face the mesh no longer has.")? {
                 for q in ms.facet(e as usize, k as usize) {
                     for c in 0..3 {
                         v[3 * q as usize + c] = w[c];
@@ -1264,8 +1281,11 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
     }
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     let nn = ms.nodes.len();
-    let Built { mut sys, held, sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, presc } = build(m)?;
+    let Built { mut sys, held, sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, presc, extra, elim, ref_sups } = build(m)?;
     let large = nl.is_some_and(|x| matches!(x.1, Nl::Large | Nl::LargePlastic));
+    if extra.is_some() && (nl.is_some() || !m.contacts.is_empty()) {
+        return Err("Reference points, springs and point masses are solved by linear static steps and natural frequencies in this release: remove the other steps (Solve › Steps) and any contact, or the reference points.".into());
+    }
     if presc.iter().any(|v| *v != 0.0) && nl.is_some_and(|x| x.1 != Nl::LargePlastic) {
         return Err("A moved face is solved linearly or with a 'Large deformation with yielding' step; change the step (Solve › Steps).".into());
     }
@@ -1331,7 +1351,11 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
             contact = Some((fnode, outs, cp));
             (u, st)
         }
-        None => sys.solve(&held, &presc).map_err(|e| format!("{e} A 3D solid needs holding so it cannot turn about any axis: a fixed face, or rollers on three faces at angles to each other."))?,
+        None => match &elim {
+            Some(e) => e.solve(&sys, &held, &presc),
+            None => sys.solve(&held, &presc),
+        }
+        .map_err(|e| format!("{e} A 3D solid needs holding so it cannot turn about any axis: a fixed face, rollers on three faces at angles to each other, or a support or spring on a reference point."))?,
     };
     if stats.residual > 1e-8 {
         warnings.push(format!("The supports barely hold the solid (solved only to {:.0e}): it can probably turn or slide.", stats.residual));
@@ -1342,6 +1366,12 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
         Some(p) => p.kint.clone(),
         None => sys.mul(&u),
     };
+    // 0.11.1: with couplings the supports take Tᵀ(K u − f) (the constraint forces carried
+    // through to the unknowns that are not slaves).
+    if let Some(e) = &elim {
+        let r: Vec<f64> = ku.iter().zip(&sys.f).map(|(k, f)| k - f).collect();
+        ku = e.reduce_vec(&r).iter().zip(&sys.f).map(|(r, f)| r + f).collect();
+    }
     // The supports take what the elements and the contact springs do not.
     if let Some((fnode, _, _)) = &contact {
         for (k, f) in ku.iter_mut().zip(fnode) {
@@ -1349,7 +1379,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
         }
     }
     let pos = |q: usize| { let x = ms.nodes[q]; if large { [x[0] + u[3 * q], x[1] + u[3 * q + 1], x[2] + u[3 * q + 2]] } else { x } };
-    let mut taken = vec![false; 3 * nn];
+    let mut taken = vec![false; sys.n];
     let mut reactions = vec![];
     let mut reacted = Tally::default();
     for (sid, nodes) in &sup_nodes {
@@ -1377,7 +1407,34 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
                 }
             }
         }
-        reactions.push(SolidReaction { support: *sid, f: r });
+        reactions.push(SolidReaction { support: *sid, f: r, m: [0.0; 3] });
+    }
+    // 0.11.1: supports of reference points, and springs to the ground, at the points.
+    let mut points = vec![];
+    if let Some(ex) = &extra {
+        for &(sid, i, h) in &ref_sups {
+            let b = super::refs::base(nn, i);
+            let mut r = [0.0; 6];
+            for k in 0..6 {
+                if h[k] && !taken[b + k] {
+                    taken[b + k] = true;
+                    r[k] = ku[b + k] - sys.f[b + k];
+                }
+            }
+            let (f, mo) = ([r[0], r[1], r[2]], [r[3], r[4], r[5]]);
+            reacted.add(ex.at[i], f);
+            reacted.turn(mo);
+            reactions.push(SolidReaction { support: sid, f, m: mo });
+        }
+        for (sid, i, f, mo) in super::refs::ground_forces(m, nn, &u) {
+            reacted.add(ex.at[i], f);
+            reacted.turn(mo);
+            reactions.push(SolidReaction { support: sid, f, m: mo });
+        }
+        for (i, r) in m.refs.iter().enumerate() {
+            let b = super::refs::base(nn, i);
+            points.push(super::solid::PointOut { id: r.id, at: r.at, u: [u[b], u[b + 1], u[b + 2]], turn: [u[b + 3], u[b + 4], u[b + 5]] });
+        }
     }
     // Stresses at each element's nodes, averaged by element volume.
     let refs = node_ref(ms.order);
@@ -1494,6 +1551,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
         large,
         contact: contact.map(|c| c.1).unwrap_or_default(),
         history: dynamic.map(|d| d.1),
+        points,
     })
 }
 
@@ -1546,13 +1604,49 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
             }
         }
     }
-    let (found, iterations) = crate::modal::lowest(&b.sys, &mass, &b.held, count)?;
+    // 0.11.1: the point masses, and the couplings eliminated from K and M alike (Tᵀ K T, Tᵀ M T).
+    if let Some(ex) = &b.extra {
+        mass.extend(ex.m.iter().copied());
+    }
+    let (found, iterations) = match &b.elim {
+        Some(e) => {
+            let (k, mr, held) = (e.reduce(&b.sys)?, e.reduce_full(&mass), e.held(&b.held));
+            let (mut found, it) = crate::modal::lowest(&k, &mr, &held, count)?;
+            for md in found.iter_mut() {
+                e.expand(&mut md.shape);
+                // Scaled again so the largest movement of a node is 1.
+                let big = md.shape[..3 * ms.nodes.len()].iter().fold(0.0f64, |a, v| a.max(v.abs()));
+                if big > 0.0 {
+                    md.shape.iter_mut().for_each(|v| *v /= big);
+                }
+            }
+            (found, it)
+        }
+        None => crate::modal::lowest(&b.sys, &mass, &b.held, count)?,
+    };
     let residuals: Vec<f64> = found.iter().map(|md| md.residual).collect();
     let mut warnings = b.warnings;
     warnings.extend(crate::modal::note("natural frequencies", iterations, &residuals));
+    // 0.11.1: each mode's damping ratio from the dashpots, ζ = φᵀCφ / (2ω φᵀMφ) (exact for one
+    // mass; for several, the modal estimate that leaves out the coupling between modes).
+    let damping: Vec<f64> = match &b.extra {
+        Some(ex) if !ex.c.is_empty() => found
+            .iter()
+            .map(|md| {
+                let quad = |t: &[(usize, usize, f64)]| t.iter().map(|&(i, j, v)| md.shape[i] * v * md.shape[j]).sum::<f64>();
+                let w = md.lambda.max(0.0).sqrt();
+                if w > 0.0 { quad(&ex.c) / (2.0 * w * quad(&mass)) } else { 0.0 }
+            })
+            .collect(),
+        _ => vec![],
+    };
     let (surface, ids) = surface(ms);
     let modes = found.into_iter().map(|md| super::solid::SolidMode { f: md.f, disp: ids.iter().map(|&n| [md.shape[3 * n], md.shape[3 * n + 1], md.shape[3 * n + 2]]).collect() }).collect();
-    Ok(super::solid::SolidModes { surface, modes, equations: b.held.iter().filter(|h| !**h).count(), iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals })
+    let free = match &b.elim {
+        Some(e) => e.held(&b.held).iter().filter(|h| !**h).count(),
+        None => b.held.iter().filter(|h| !**h).count(),
+    };
+    Ok(super::solid::SolidModes { surface, modes, equations: free, iterations, ms: t0.elapsed().as_secs_f64() * 1e3, warnings, residuals, damping })
 }
 
 /// Steady heat conduction in an imported mesh (0.5.6): fixed temperatures on faces, heat flux
@@ -1622,15 +1716,15 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
         let mean = dg.iter().sum::<f64>() / nn.max(1) as f64;
         tie(&mut sys, ms, 1, 1e4 * mean);
     }
-    let face = |at: &Target| if let Target::Face { face } = at { ms.faces.get(*face as usize) } else { None };
-    let points = |fs: &FaceSet| fs.facets.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).collect::<Vec<_>>();
+    let face = |at: &Target| facets_on(m, ms, at);
+    let points = |fs: &[(u32, u8)]| fs.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).collect::<Vec<_>>();
     let mut fload: Vec<(u32, f64)> = gen.iter().zip(&fgen).map(|((id, _), q)| (*id, *q)).collect();
     let mut conv: Vec<(u32, f64, f64, Vec<(f64, Vec<(usize, f64)>)>)> = vec![];
     for l in &m.loads {
         match (&l.kind, face(&l.at)) {
             (LoadKind::Flux { q }, Some(fs)) => {
                 let mut total = 0.0;
-                for (_, nv, ns) in points(fs) {
+                for (_, nv, ns) in points(&fs) {
                     let da = dot(nv, nv).sqrt();
                     for (n, w) in ns {
                         sys.f[n] += w * q * da;
@@ -1641,7 +1735,7 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
             }
             (LoadKind::Convection { h, t_inf }, Some(fs)) => {
                 let mut pts = vec![];
-                for (_, nv, ns) in points(fs) {
+                for (_, nv, ns) in points(&fs) {
                     let da = dot(nv, nv).sqrt();
                     for &(a, sa) in &ns {
                         sys.f[a] += sa * h * t_inf * da;
@@ -1667,7 +1761,7 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
             warnings.push("A support that is not a fixed temperature on a face does not act in heat conduction; it was left out.".into());
             continue;
         };
-        let mut nodes: Vec<usize> = fs.facets.iter().flat_map(|&(e, k)| ms.facet(e as usize, k as usize)).map(|q| q as usize).collect();
+        let mut nodes: Vec<usize> = fs.iter().flat_map(|&(e, k)| ms.facet(e as usize, k as usize)).map(|q| q as usize).collect();
         nodes.sort_unstable();
         nodes.dedup();
         let own: Vec<usize> = nodes.into_iter().filter(|&n| !held[n]).collect();

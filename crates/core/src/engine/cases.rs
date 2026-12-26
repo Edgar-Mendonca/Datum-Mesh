@@ -31,7 +31,7 @@ fn scaled(k: &LoadKind, f: f64) -> Option<LoadKind> {
         Flux { q } => Flux { q: q * f },
         Heat { q } => Heat { q: q * f },
         // A mass is the structure's, not a load: never scaled.
-        Mass { m } => Mass { m },
+        Mass { m, inertia, offset } => Mass { m, inertia, offset },
         Settlement { dx, dy, dz } => Settlement { dx: dx * f, dy: dy * f, dz: dz * f },
         // A starting velocity is how the solid moves, not a load to scale.
         Velocity { v } => Velocity { v },

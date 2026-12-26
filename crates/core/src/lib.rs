@@ -17,6 +17,7 @@ pub mod link;
 mod hardening;
 pub mod model;
 pub mod progress;
+pub mod sets;
 pub mod sketch;
 pub mod solids;
 pub mod steps;
@@ -61,9 +62,22 @@ pub enum Modes {
     Solid(solid::SolidModes),
 }
 
+/// 0.11.1: reference points and springs are solved on meshed solids only; sets on frames are
+/// turned into what they hold.
+fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, String> {
+    if !m.refs.is_empty() && (m.volume.is_none() || !m.parts.is_empty()) {
+        return Err("Reference points, springs and point masses act on meshed solids: mesh the solid (step 4) first.".into());
+    }
+    Ok(match sets::expand(m) {
+        Some(x) => std::borrow::Cow::Owned(x),
+        None => std::borrow::Cow::Borrowed(m),
+    })
+}
+
 /// The lowest `count` natural frequencies and mode shapes of the model.
 pub fn modes(m: &model::Model, count: usize) -> Result<Modes, String> {
     let count = count.clamp(1, 30);
+    let m = &*prepared(m)?;
     match m.analysis {
         model::Analysis::Frame => frame::modes(m, count).map(Modes::Frame),
         model::Analysis::Space => space::modes(m, count).map(Modes::Space),
@@ -80,6 +94,7 @@ pub fn modes(m: &model::Model, count: usize) -> Result<Modes, String> {
 /// times λ buckles it.
 pub fn buckling(m: &model::Model, count: usize) -> Result<Modes, String> {
     let count = count.clamp(1, 30);
+    let m = &*prepared(m)?;
     match m.analysis {
         model::Analysis::Frame => frame::buckling(m, count).map(Modes::Buckle),
         model::Analysis::Space => space::buckling(m, count).map(Modes::Buckle3),
@@ -102,6 +117,7 @@ pub fn buckling_for(m: &model::Model, count: usize, which: Option<cases::Which>)
 
 /// Solve the model as its analysis says: frames, plane stress or strain, or heat conduction.
 pub fn solve(m: &model::Model) -> Result<Results, String> {
+    let m = &*prepared(m)?;
     match m.analysis {
         model::Analysis::Frame if m.members.iter().any(|b| b.only != model::Only::Both) => frames::only::frame(m).map(Results::Frame),
         model::Analysis::Frame => frame::solve(m).map(Results::Frame),

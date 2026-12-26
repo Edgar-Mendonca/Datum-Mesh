@@ -6,5 +6,6 @@ pub mod chol;
 pub mod dynamics;
 pub mod frames;
 pub mod modal;
+pub mod mpc;
 pub mod path;
 pub mod sparse;

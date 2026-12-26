@@ -23,6 +23,9 @@ pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
             lost.join("; ")
         ));
     }
+    // 0.11.1: a frame's sets are what they hold (each node, each member).
+    let expanded = crate::sets::expand(m);
+    let m = expanded.as_ref().unwrap_or(m);
     if let Some(st) = m.steps.iter().find(|s| s.kind == StepKind::Explicit) {
         // Explicit dynamics (0.9.0): meshed solids, a step on its own.
         if m.steps.len() > 1 {

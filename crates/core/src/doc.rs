@@ -28,6 +28,10 @@ pub enum Item {
     Contact(crate::model::Contact),
     /// Design members (0.10.4).
     DesignMember(crate::model::DesignMember),
+    /// 0.11.1: named sets, reference points, springs and dashpots.
+    Set(crate::model::NamedSet),
+    Ref(crate::model::RefPoint),
+    Spring(crate::model::Spring),
 }
 
 /// The model-wide settings, edited together.
@@ -395,6 +399,27 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                     m.contacts.retain(|c| !((c.a == x.a && c.b == x.b) || (c.a == x.b && c.b == x.a)));
                     m.contacts.push(x);
                 }
+                Item::Set(mut x) => {
+                    x.id = id;
+                    if x.name.trim().is_empty() {
+                        x.name = (1..).map(|k| format!("Set-{k}")).find(|n| !m.sets.iter().any(|s| s.name.eq_ignore_ascii_case(n))).unwrap_or_default();
+                    }
+                    m.sets.push(x);
+                }
+                Item::Ref(mut x) => {
+                    x.id = id;
+                    if x.name.trim().is_empty() {
+                        x.name = format!("RP{}", m.refs.len() + 1);
+                    }
+                    m.refs.push(x);
+                }
+                Item::Spring(mut x) => {
+                    x.id = id;
+                    if x.name.trim().is_empty() {
+                        x.name = format!("Spring {}", m.springs.len() + 1);
+                    }
+                    m.springs.push(x);
+                }
                 Item::Part(mut x) => {
                     x.id = id;
                     if x.name.trim().is_empty() {
@@ -432,6 +457,9 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 Item::Part(x) => put(&mut m.parts, |y| y.id, x)?,
                 Item::Contact(x) => put(&mut m.contacts, |y| y.id, x)?,
                 Item::DesignMember(x) => put(&mut m.design_members, |y| y.id, x)?,
+                Item::Set(x) => put(&mut m.sets, |y| y.id, x)?,
+                Item::Ref(x) => put(&mut m.refs, |y| y.id, x)?,
+                Item::Spring(x) => put(&mut m.springs, |y| y.id, x)?,
             }
         }
         Op::AddMember { from, to, kind, section, material, z } => {
@@ -823,6 +851,9 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             m.supports.retain(|x| !set.contains(&x.id));
             m.contacts.retain(|x| !set.contains(&x.id));
             m.design_members.retain(|x| !set.contains(&x.id));
+            m.sets.retain(|x| !set.contains(&x.id));
+            m.refs.retain(|x| !set.contains(&x.id));
+            m.springs.retain(|x| !set.contains(&x.id));
             // A deleted load case takes its loads with it, and leaves the combinations.
             let gone: Vec<u32> = m.cases.iter().filter(|c| set.contains(&c.id)).map(|c| c.id).collect();
             if !gone.is_empty() {
@@ -1646,6 +1677,20 @@ fn prune(m: &mut Model) {
     m.members.retain(|mb| nodes.contains(&mb.a) && nodes.contains(&mb.b));
     let members: HashSet<u32> = m.members.iter().map(|n| n.id).collect();
     let edges: std::collections::HashMap<u32, usize> = m.shapes.iter().map(|s| (s.id, s.geom.edges())).collect();
+    // 0.11.1: a set keeps the nodes and members still there; a reference point goes with its face
+    // or set (a face that went missing keeps it, to repair), a spring with its points.
+    for st in m.sets.iter_mut() {
+        st.nodes.retain(|n| nodes.contains(n));
+        st.members.retain(|b| members.contains(b));
+    }
+    let (sets, faces) = (m.sets.iter().map(|x| x.id).collect::<HashSet<u32>>(), m.volume.as_ref().map_or(0, |v| v.faces.len()));
+    m.refs.retain(|r| match r.on {
+        Target::Face { face } => (face as usize) < faces,
+        Target::Set { id } => sets.contains(&id),
+        _ => true,
+    });
+    let refs: HashSet<u32> = m.refs.iter().map(|x| x.id).collect();
+    m.springs.retain(|s| refs.contains(&s.a) && (s.b == 0 || refs.contains(&s.b)));
     let alive = |t: &Target| match t {
         Target::Node { id } => nodes.contains(id),
         Target::Member { id } => members.contains(id),
@@ -1655,6 +1700,8 @@ fn prune(m: &mut Model) {
         Target::Face { face } => m.volume.as_ref().is_some_and(|v| (*face as usize) < v.faces.len()),
         Target::PartEnd { part, .. } => m.parts.iter().any(|p| p.id == *part),
         Target::Missing { .. } => true,
+        Target::Set { id } => sets.contains(id),
+        Target::Ref { id } => refs.contains(id),
     };
     m.supports.retain(|s| alive(&s.at));
     m.loads.retain(|s| alive(&s.at));

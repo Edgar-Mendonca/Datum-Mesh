@@ -201,6 +201,10 @@ fn is_zero(v: &f64) -> bool {
     *v == 0.0
 }
 
+pub(crate) fn is_zero3(v: &[f64; 3]) -> bool {
+    v.iter().all(|x| *x == 0.0)
+}
+
 impl Default for Material {
     fn default() -> Self {
         Material::steel(0)
@@ -465,6 +469,12 @@ pub enum Target {
     /// (`Body1/F3:side`). What was on it is kept, to be put on a face again or deleted; a solve
     /// refuses until then, and a new mesh puts it back if a face of that name comes back.
     Missing { name: String },
+    /// 0.11.1: a named set (`Model::sets`): its faces by their lasting names on a meshed solid,
+    /// or its nodes and members on a frame.
+    Set { id: u32 },
+    /// 0.11.1: a reference point (`Model::refs`), with six movements (three along, three turns),
+    /// tied to its faces by a coupling.
+    Ref { id: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -498,7 +508,25 @@ pub enum SupportKind {
     /// Heat: a fixed temperature (K).
     Temperature { t: f64 },
     /// 3D solids (0.3.2): hold the movements along the chosen global directions, the others free.
-    Hold { x: bool, y: bool, z: bool },
+    /// 0.11.1: on a reference point also its turns about x, y and z.
+    Hold {
+        x: bool,
+        y: bool,
+        z: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rx: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        ry: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        rz: bool,
+    },
+}
+
+impl SupportKind {
+    /// Held along the chosen global directions (3D solids).
+    pub fn hold(x: bool, y: bool, z: bool) -> SupportKind {
+        SupportKind::Hold { x, y, z, rx: false, ry: false, rz: false }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -590,7 +618,16 @@ pub enum LoadKind {
     Heat { q: f64 },
     /// Frames (0.4.2): a mass at a node (kg), for natural frequencies and dynamics. It is in
     /// every load case and is not scaled by combinations; it adds no weight to a static solve.
-    Mass { m: f64 },
+    /// 0.11.1: on a reference point of a meshed solid, a point mass whose centre is `offset` (m)
+    /// from the point, with its own rotary inertia about its centre (kg·m², about x, y, z). On a
+    /// solid it weighs m·g under gravity.
+    Mass {
+        m: f64,
+        #[serde(default, skip_serializing_if = "is_zero3")]
+        inertia: [f64; 3],
+        #[serde(default, skip_serializing_if = "is_zero3")]
+        offset: [f64; 3],
+    },
     /// Frames (0.4.3): a support that moves by (dx, dy, dz) (m), the node held at that place in
     /// the directions its support holds.
     Settlement {
@@ -618,6 +655,13 @@ pub enum LoadKind {
         #[serde(default)]
         m: [f64; 3],
     },
+}
+
+impl LoadKind {
+    /// A point mass (kg) at a node, with no inertia of its own.
+    pub fn mass(m: f64) -> LoadKind {
+        LoadKind::Mass { m, inertia: [0.0; 3], offset: [0.0; 3] }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -889,6 +933,71 @@ pub struct Contact {
     pub friction: f64,
 }
 
+/// A named set (0.11.1): faces of a meshed solid kept by their lasting names (`Body1/F2:top`),
+/// so the set finds its faces again after every new mesh or change of the design, or nodes and
+/// members of a frame by id. A face split by an edit is covered by every piece of it (the pieces'
+/// names start with the old name and `#`); a name no face has is reported, never moved to another
+/// face (Kripac 1997; Capoyleas, Chen and Hoffmann 1996: names follow how a face was made).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NamedSet {
+    pub id: u32,
+    pub name: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub faces: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub nodes: Vec<u32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub members: Vec<u32>,
+}
+
+/// How a reference point is tied to its faces (0.11.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Coupling {
+    /// Kinematic: every node of the faces moves with the point as one rigid body,
+    /// u_i = u_R + θ_R × (X_i − X_R).
+    #[default]
+    Rigid,
+    /// Distributing: the point moves as the faces do on average (the weighted least-squares
+    /// rigid fit to their movements); its force and moment are spread over the faces, which stay
+    /// free to deform.
+    Distributing,
+}
+
+/// A reference point (0.11.1): a point at `at` (m) with six movements, tied to the faces of
+/// `on` (a face, or a set of faces) by a coupling. Supports, forces, moments, point masses and
+/// springs go on it (`Target::Ref`); its reactions are reported at it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RefPoint {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    pub at: [f64; 3],
+    pub on: Target,
+    #[serde(default)]
+    pub coupling: Coupling,
+}
+
+/// A spring and dashpot (0.11.1) from reference point `a` to the ground (`b` = 0) or to
+/// reference point `b`. To the ground: stiffness `k` (N/m along x, y, z; N·m/rad about x, y, z)
+/// and damping `c` (N·s/m; N·m·s/rad) in each direction. Between two points apart, it pulls along
+/// the line between them: `k[0]` and `c[0]` only; between two points at one place (a bushing),
+/// in each direction. Small movements (the line's direction is fixed).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Spring {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    pub a: u32,
+    #[serde(default)]
+    pub b: u32,
+    #[serde(default)]
+    pub k: [f64; 6],
+    #[serde(default)]
+    pub c: [f64; 6],
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Refine {
     pub at: Target,
@@ -997,6 +1106,15 @@ pub struct Model {
     /// results are looked at: they change nothing that is solved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub display_groups: Vec<DisplayGroup>,
+    /// 0.11.1: named sets of faces (by name), nodes or members.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sets: Vec<NamedSet>,
+    /// 0.11.1: reference points tied to faces of a meshed solid.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refs: Vec<RefPoint>,
+    /// 0.11.1: springs and dashpots on reference points.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub springs: Vec<Spring>,
     /// The next free id (ids are unique across every kind of item).
     pub next: u32,
 }
@@ -1035,6 +1153,9 @@ impl Default for Model {
             body_mats: vec![],
             design_members: vec![],
             display_groups: vec![],
+            sets: vec![],
+            refs: vec![],
+            springs: vec![],
             next: 1,
         }
     }
@@ -1077,6 +1198,9 @@ impl Model {
             .chain(self.steps.iter().map(|x| x.id))
             .chain(self.parts.iter().map(|x| x.id))
             .chain(self.loads.iter().map(|x| x.id))
+            .chain(self.sets.iter().map(|x| x.id))
+            .chain(self.refs.iter().map(|x| x.id))
+            .chain(self.springs.iter().map(|x| x.id))
             .max()
             .unwrap_or(0)
     }
@@ -1130,7 +1254,7 @@ impl Model {
         let fin = |v: f64, what: &str| if v.is_finite() { Ok(()) } else { Err(format!("{what} must be a number.")) };
         let pos = |v: f64, what: &str| if v.is_finite() && v > 0.0 { Ok(()) } else { Err(format!("{what} must be greater than zero.")) };
         let mut ids = std::collections::HashSet::new();
-        for id in self.nodes.iter().map(|x| x.id).chain(self.members.iter().map(|x| x.id)).chain(self.shapes.iter().map(|x| x.id)).chain(self.sections.iter().map(|x| x.id)).chain(self.materials.iter().map(|x| x.id)).chain(self.supports.iter().map(|x| x.id)).chain(self.loads.iter().map(|x| x.id)).chain(self.cases.iter().map(|x| x.id)).chain(self.combos.iter().map(|x| x.id)).chain(self.steps.iter().map(|x| x.id)).chain(self.parts.iter().map(|x| x.id)) {
+        for id in self.nodes.iter().map(|x| x.id).chain(self.members.iter().map(|x| x.id)).chain(self.shapes.iter().map(|x| x.id)).chain(self.sections.iter().map(|x| x.id)).chain(self.materials.iter().map(|x| x.id)).chain(self.supports.iter().map(|x| x.id)).chain(self.loads.iter().map(|x| x.id)).chain(self.cases.iter().map(|x| x.id)).chain(self.combos.iter().map(|x| x.id)).chain(self.steps.iter().map(|x| x.id)).chain(self.parts.iter().map(|x| x.id)).chain(self.sets.iter().map(|x| x.id)).chain(self.refs.iter().map(|x| x.id)).chain(self.springs.iter().map(|x| x.id)) {
             if id == 0 || !ids.insert(id) {
                 return Err("Two items share an id.".into());
             }
@@ -1227,6 +1351,59 @@ impl Model {
             self.target_ok(&c.b)?;
             if !(c.friction.is_finite() && c.friction >= 0.0 && c.friction <= 5.0) {
                 return Err("A friction coefficient is between 0 and 5.".into());
+            }
+        }
+        // 0.11.1: named sets, reference points and springs.
+        let mut names = std::collections::HashSet::new();
+        for st in &self.sets {
+            if st.name.trim().is_empty() || !names.insert(st.name.trim().to_lowercase()) {
+                return Err("Each set needs a name of its own.".into());
+            }
+            if !(self.analysis.is_frame() || self.analysis.is_solid()) {
+                return Err("Sets are for frames and 3D solids in this release.".into());
+            }
+            if !st.faces.is_empty() && !self.analysis.is_solid() {
+                return Err("Sets of faces belong to 3D solids.".into());
+            }
+            if (!st.nodes.is_empty() || !st.members.is_empty()) && !self.analysis.is_frame() {
+                return Err("Sets of nodes and members belong to frames.".into());
+            }
+            if st.faces.iter().any(|f| f.trim().is_empty()) {
+                return Err("A face in a set needs its name.".into());
+            }
+            if st.nodes.iter().any(|n| self.node(*n).is_none()) || st.members.iter().any(|b| !self.members.iter().any(|x| x.id == *b)) {
+                return Err("A set holds a node or member that does not exist.".into());
+            }
+        }
+        for r in &self.refs {
+            if self.analysis != Analysis::Solid {
+                return Err("Reference points belong to 3D solids.".into());
+            }
+            if !r.at.iter().all(|v| v.is_finite()) {
+                return Err("A reference point needs numbers for where it is.".into());
+            }
+            match &r.on {
+                Target::Face { .. } | Target::Missing { .. } => {}
+                Target::Set { id } if self.sets.iter().any(|x| x.id == *id && x.nodes.is_empty() && x.members.is_empty()) => {}
+                _ => return Err("A reference point is tied to a face, or to a set of faces.".into()),
+            }
+            self.target_ok(&r.on)?;
+        }
+        for sp in &self.springs {
+            let (Some(a), b) = (self.refs.iter().find(|r| r.id == sp.a), self.refs.iter().find(|r| r.id == sp.b)) else { return Err("A spring starts at a reference point that does not exist.".into()) };
+            if sp.b != 0 && (b.is_none() || sp.b == sp.a) {
+                return Err("A spring joins a reference point to the ground or to another reference point.".into());
+            }
+            if !sp.k.iter().chain(&sp.c).all(|v| v.is_finite() && *v >= 0.0) {
+                return Err("Spring stiffnesses and damping must be zero or more.".into());
+            }
+            if sp.k.iter().chain(&sp.c).all(|v| *v == 0.0) {
+                return Err("A spring needs a stiffness or a damping.".into());
+            }
+            if let Some(b) = b {
+                if dist3(a.at, b.at) > crate::doc::SAME && sp.k[1..].iter().chain(&sp.c[1..]).any(|v| *v != 0.0) {
+                    return Err("A spring between two points apart acts along the line between them: give only its stiffness and damping along the line.".into());
+                }
             }
         }
         if self.units != "SI" && self.units != "US" {
@@ -1332,14 +1509,20 @@ impl Model {
                 }
                 (SupportKind::Temperature { t }, _) => fin(*t, "A temperature")?,
                 (SupportKind::Roller | SupportKind::Symmetry, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => {}
-                (SupportKind::Hold { x, y, z }, _) => {
+                (SupportKind::Roller | SupportKind::Symmetry, Target::Set { .. }) if self.analysis.is_solid() => {}
+                (SupportKind::Hold { x, y, z, rx, ry, rz }, at) => {
                     if self.analysis != Analysis::Solid {
                         return Err("Holding chosen directions is for 3D solids.".into());
                     }
-                    if !(*x || *y || *z) {
+                    if !(*x || *y || *z || *rx || *ry || *rz) {
                         return Err("A hold needs at least one direction held.".into());
                     }
+                    if (*rx || *ry || *rz) && !matches!(at, Target::Ref { .. }) {
+                        return Err("A solid's nodes do not turn: hold turns on a reference point.".into());
+                    }
                 }
+                (SupportKind::Fixed | SupportKind::Pinned, Target::Ref { .. }) => {}
+                (_, Target::Ref { .. }) => return Err("A reference point is fixed, pinned or held in chosen directions; give it a spring with Spring or Damper.".into()),
                 (SupportKind::Roller | SupportKind::Symmetry, Target::Line { .. }) => return Err("Roller and symmetry supports go on faces; a line takes fixed, pinned or held directions.".into()),
                 (SupportKind::Roller | SupportKind::Symmetry, _) => return Err("Roller and symmetry supports go on edges.".into()),
                 (_, Target::Member { .. } | Target::Body) => return Err("Supports go on nodes, edges or points.".into()),
@@ -1365,9 +1548,22 @@ impl Model {
         for l in &self.loads {
             self.target_ok(&l.at)?;
             let ok = match (&l.kind, &l.at) {
-                (LoadKind::Force { fx, fy, fz }, Target::Node { .. } | Target::Point { .. }) => fx.is_finite() && fy.is_finite() && fz.is_finite(),
-                (LoadKind::Moment { m, mx, my }, Target::Node { .. }) => m.is_finite() && mx.is_finite() && my.is_finite(),
+                (LoadKind::Force { fx, fy, fz }, Target::Node { .. } | Target::Point { .. } | Target::Ref { .. }) => fx.is_finite() && fy.is_finite() && fz.is_finite(),
+                (LoadKind::Moment { m, mx, my }, Target::Node { .. } | Target::Ref { .. }) => m.is_finite() && mx.is_finite() && my.is_finite(),
                 (LoadKind::Dist { w1, w2, .. }, Target::Member { .. }) => w1.is_finite() && w2.is_finite(),
+                // 0.11.1: on a frame's set, a load acts on every node (or member) of it.
+                (LoadKind::Force { fx, fy, fz }, Target::Set { .. }) if self.analysis.is_frame() => fx.is_finite() && fy.is_finite() && fz.is_finite(),
+                (LoadKind::Moment { m, mx, my }, Target::Set { .. }) if self.analysis.is_frame() => m.is_finite() && mx.is_finite() && my.is_finite(),
+                (LoadKind::Dist { w1, w2, .. }, Target::Set { .. }) if self.analysis.is_frame() => w1.is_finite() && w2.is_finite(),
+                (LoadKind::Mass { m, inertia, offset }, Target::Set { .. }) if self.analysis.is_frame() => m.is_finite() && *m >= 0.0 && is_zero3(inertia) && is_zero3(offset),
+                (LoadKind::Pressure { p }, Target::Set { .. }) if self.analysis.is_solid() => p.is_finite(),
+                (LoadKind::Traction { fx, fy, fz, .. }, Target::Set { .. }) if self.analysis.is_solid() => fx.is_finite() && fy.is_finite() && fz.is_finite(),
+                (LoadKind::Flux { q }, Target::Set { .. }) if self.analysis.is_solid() => q.is_finite(),
+                (LoadKind::Convection { h, t_inf }, Target::Set { .. }) if self.analysis.is_solid() => h.is_finite() && *h >= 0.0 && t_inf.is_finite(),
+                (LoadKind::Settlement { dx, dy, dz }, Target::Set { .. }) if self.analysis.is_solid() => dx.is_finite() && dy.is_finite() && dz.is_finite(),
+                (LoadKind::Remote { at, f, m }, Target::Set { .. }) if self.analysis.is_solid() => at.iter().chain(f).chain(m).all(|x| x.is_finite()),
+                (LoadKind::Velocity { v }, Target::Set { .. }) if self.analysis.is_solid() => v.iter().all(|x| x.is_finite()),
+                (LoadKind::Mass { m, inertia, offset }, Target::Ref { .. }) => m.is_finite() && *m >= 0.0 && inertia.iter().all(|v| v.is_finite() && *v >= 0.0) && offset.iter().all(|v| v.is_finite()),
                 (LoadKind::Patch { w1, w2, from, to, .. }, Target::Member { id }) => w1.is_finite() && w2.is_finite() && *from >= 0.0 && to > from && self.member_length(*id).is_some_and(|l| *to <= l * (1.0 + 1e-9)),
                 (LoadKind::Concentrated { f, at, .. }, Target::Member { id }) => f.is_finite() && *at >= 0.0 && self.member_length(*id).is_some_and(|l| *at <= l * (1.0 + 1e-9)),
                 (LoadKind::Pressure { p }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Plate { .. } | Target::Face { .. } | Target::Missing { .. }) => p.is_finite(),
@@ -1377,7 +1573,7 @@ impl Model {
                 (LoadKind::Flux { q }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => q.is_finite(),
                 (LoadKind::Convection { h, t_inf }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => h.is_finite() && *h >= 0.0 && t_inf.is_finite(),
                 (LoadKind::Heat { q }, Target::Body) => q.is_finite(),
-                (LoadKind::Mass { m }, Target::Node { .. }) => m.is_finite() && *m >= 0.0,
+                (LoadKind::Mass { m, inertia, offset }, Target::Node { .. }) => m.is_finite() && *m >= 0.0 && is_zero3(inertia) && is_zero3(offset),
                 (LoadKind::Settlement { dx, dy, dz }, Target::Node { .. } | Target::Face { .. } | Target::Missing { .. } | Target::Edge { .. }) => dx.is_finite() && dy.is_finite() && dz.is_finite(),
                 (LoadKind::Warming { dt }, Target::Body) => dt.is_finite(),
                 (LoadKind::Remote { at, f, m }, Target::Face { .. } | Target::Missing { .. }) => at.iter().chain(f).chain(m).all(|x| x.is_finite()),
@@ -1422,6 +1618,8 @@ impl Model {
             // Kept to be repaired: the model holds it; a solve refuses it (steps::run).
             Target::Missing { .. } if self.analysis.is_solid() => Ok(()),
             Target::Missing { .. } => Err("Faces that went missing belong to 3D solids.".into()),
+            Target::Set { id } => self.sets.iter().any(|x| x.id == *id).then_some(()).ok_or_else(|| "That set does not exist.".into()),
+            Target::Ref { id } => self.refs.iter().any(|x| x.id == *id).then_some(()).ok_or_else(|| "That reference point does not exist.".into()),
         }
     }
 }
@@ -1463,6 +1661,9 @@ pub fn follow_faces(m: &mut Model, old: &[String], new: &[String]) -> (usize, us
     }
     for r in m.mesh.refine.iter_mut() {
         map(&mut r.at);
+    }
+    for r in m.refs.iter_mut() {
+        map(&mut r.on);
     }
     (lost, found)
 }
@@ -1517,6 +1718,13 @@ pub fn missing(m: &Model) -> Vec<String> {
             out.push(format!("a finer mesh size was on {}", face_words(&n)));
         }
     }
+    for r in &m.refs {
+        if let Some(n) = on(&r.on) {
+            out.push(format!("reference point {} was tied to {}", r.name, face_words(&n)));
+        }
+    }
+    // 0.11.1: faces of sets that no face of the mesh answers to (never moved to another face).
+    out.extend(crate::sets::unresolved(m));
     out
 }
 
@@ -1527,7 +1735,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     let mut v = migrate(v)?;
     let mut warn = vec![];
     // Read lists item by item so one bad item does not lose the rest.
-    let lists = ["nodes", "members", "shapes", "sections", "materials", "supports", "loads", "cases", "combos", "steps", "parts"];
+    let lists = ["nodes", "members", "shapes", "sections", "materials", "supports", "loads", "cases", "combos", "steps", "parts", "sets", "refs", "springs"];
     let mut keep: Vec<(String, Vec<Value>)> = vec![];
     if let Some(o) = v.as_object_mut() {
         for k in lists {
@@ -1574,6 +1782,9 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "combos" => m.combos = read(a, "combinations", &mut warn),
             "steps" => m.steps = read(a, "steps", &mut warn),
             "parts" => m.parts = read(a, "parts", &mut warn),
+            "sets" => m.sets = read(a, "sets", &mut warn),
+            "refs" => m.refs = read(a, "reference points", &mut warn),
+            "springs" => m.springs = read(a, "springs", &mut warn),
             _ => {}
         }
     }
@@ -1626,6 +1837,9 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
     m.combos.iter_mut().for_each(|x| fix(&mut x.id));
     m.steps.iter_mut().for_each(|x| fix(&mut x.id));
     m.parts.iter_mut().for_each(|x| fix(&mut x.id));
+    m.sets.iter_mut().for_each(|x| fix(&mut x.id));
+    m.refs.iter_mut().for_each(|x| fix(&mut x.id));
+    m.springs.iter_mut().for_each(|x| fix(&mut x.id));
     m.next = next;
     // Parts (0.6.0): a usable size and a material; shapes in a part that is gone join the model's
     // own solid.
@@ -1797,6 +2011,15 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
             v.material = mat0;
         }
     }
+    // 0.11.1: sets, reference points and springs that do not make sense are left out (a set
+    // first, so points tied to it can stay).
+    let mut names = std::collections::HashSet::new();
+    let bare = Model { supports: vec![], loads: vec![], refs: vec![], springs: vec![], contacts: vec![], sets: vec![], ..m.clone() };
+    m.sets.retain(|x| names.insert(x.name.trim().to_lowercase()) && Model { sets: vec![x.clone()], ..bare.clone() }.check().is_ok());
+    let bare = Model { sets: m.sets.clone(), ..bare };
+    m.refs.retain(|x| Model { refs: vec![x.clone()], ..bare.clone() }.check().is_ok());
+    let bare = Model { refs: m.refs.clone(), ..bare };
+    m.springs.retain(|x| Model { springs: vec![x.clone()], ..bare.clone() }.check().is_ok());
     // Supports and loads must point at something that still exists and make sense there.
     let base = Model { supports: vec![], loads: vec![], ..m.clone() };
     m.supports.retain(|s| Model { supports: vec![s.clone()], ..base.clone() }.check().is_ok());
