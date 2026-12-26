@@ -1075,10 +1075,11 @@ dependencies = [
 
 [[package]]
 name = "datum-core"
-version = "0.10.22"
+version = "0.11.0"
 dependencies = [
  "faer",
  "i_overlay",
+ "rayon",
  "serde",
  "serde_json",
  "spade",

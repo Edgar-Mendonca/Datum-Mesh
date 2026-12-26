@@ -101,7 +101,7 @@ fn picked_box(app: &SolveApp, d: &crate::dialogs::Dialog) -> Option<(Vec<Vec<Vec
     let (lo, hi) = all.iter().fold((first, first), |(lo, hi), p| (Vec2::new(lo.x.min(p.x), lo.y.min(p.y)), Vec2::new(hi.x.max(p.x), hi.y.max(p.y))));
     let size = [hi.x - lo.x, hi.y - lo.y];
     // A single point or a straight line along an axis has no area to take hold of.
-    (size[0] > 1e-9 && size[1] > 1e-9).then(|| (lines, [(lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0], size))
+    (size[0] > 1e-9 && size[1] > 1e-9).then_some((lines, [(lo.x + hi.x) / 2.0, (lo.y + hi.y) / 2.0], size))
 }
 
 /// Keep the Transform window's box up to date with what is picked.
