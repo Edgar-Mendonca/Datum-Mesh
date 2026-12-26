@@ -1,5 +1,36 @@
 # Changelog
 
+## 0.11.0 — 2026-12-26
+
+Speed: the first of the 0.11 releases. The same answers, in about half the time.
+
+- **Every timed solve is 1.7 to 2 times faster** than in 0.10.26, on the same machine (release build):
+
+  | Model | 0.10.26 | 0.11.0 |
+  | --- | --- | --- |
+  | L-bracket in 3D, mesh and solve | 629 ms | 309 ms |
+  | L-bracket in 3D, fine mesh (89 628 unknowns) | 5.2 s | 2.9 s |
+  | L-bracket in 3D, 6 natural frequencies | 1.3 s | 0.65 s |
+  | Vessel in 3D (revolved) | 982 ms | 559 ms |
+  | 3D building frame, 12 storeys | 190 ms | 101 ms |
+  | The same building, 6 natural frequencies | 2.7 s | 1.6 s |
+  | The 3D tube crush (29 increments, yielding, large movements) | 306 s | 174 s |
+
+- **What changed, in the engine's one shared solver:**
+  - The stiffness matrix is built straight into its sparse columns, the columns on every core. There is no longer a general sort of millions of entries.
+  - The fill-reducing ordering is kept for each matrix pattern, so Newton rounds, load cases and time steps on one mesh order it once. The crush's 448 factorisations now spend half a second on ordering.
+  - Past a limit point, where the stiffness is no longer positive, a symmetric indefinite factorisation uses the same ordering. It is checked against its residual, and the general LU (four to five times the work) is used only if that check fails.
+  - A large factor's memory is reused from one solve to the next within an analysis, and handed back at its end.
+  - Element matrices, and the stresses of yielding solids in each Newton round, are worked out on every core. They are added in a fixed order, so every result is the same whatever the number of cores.
+- **The verification record now gives each timed solve's largest factor in memory,** against a budget of 1 GB. The fine 3D bracket's is 518 MB.
+- **Tried and left out:**
+  - A nested-dissection ordering of our own halved the fill on a regular block of points. But it left 10 % more fill than minimum degree on real tetrahedral meshes, thin or chunky, so it is not used.
+  - An iterative solver: at these sizes the direct solver is faster. One would need a multigrid preconditioner to pay, and stays on the roadmap for much larger models.
+- **Checked:**
+  - All 372 checks of the verification record pass.
+  - The crush follows the same 29 increments to the same 57.33 kN peak.
+  - New tests: a grid solved and its ordering kept, an indefinite system solved, and the assembly benchmarks on their own.
+
 ## 0.10.26 — 2026-12-23
 
 The last of the 0.10.22 audit's open items: tetrahedron convergence, tiny strains and speed.

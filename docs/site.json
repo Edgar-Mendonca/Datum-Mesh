@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.0: every solve about twice as fast, with the same answers; each timed solve's speed and memory in the verification record",
     "The audit's open items closed: friction that holds, shear in deep beams, the 3D crush, tiny loads in large-deformation steps; tetrahedron convergence matched with CalculiX",
     "Yielding solids with large movements check every Newton step: the 3D tube crush follows its fold to 97 % of the crush (it stopped at 46 %)",
     "Shear deformation in beams (Timoshenko), for deep beams, checked against beam theory to 1e-9",
@@ -78,14 +79,25 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.x",
-      "title": "New modules",
+      "v": "0.11.1–0.11.4",
+      "title": "Faster, and proof on every result",
       "when": "Next",
       "items": [
-        "Materials: Johnson–Cook, kinematic hardening, more rubber models; setup on named faces; more analyses",
-        "Swept hexahedra, refinement by itself, a job queue and Python",
-        "A shared field solver, then heat and stress solved together",
-        "Current flow, electrostatics and Joule heating; acoustics; piezoelectrics"
+        "0.11.1 An accuracy card on every result, and meshes that refine by themselves",
+        "0.11.2 Materials: Johnson–Cook, kinematic hardening, more rubber models, orthotropic",
+        "0.11.3 Swept hexahedra, mixed elements, beams and plates joined to solids",
+        "0.11.4 Heat and stress solved together"
+      ]
+    },
+    {
+      "v": "0.11.5+",
+      "title": "More physics",
+      "when": "After",
+      "items": [
+        "Job queue and Python",
+        "Current flow, electrostatics and Joule heating; acoustics; piezoelectrics",
+        "Explicit dynamics; curved shells for solid parts",
+        "Export to a CalculiX input file"
       ]
     },
     {

@@ -3768,6 +3768,13 @@ mod tests {
     }
 
     #[test]
+    fn assemblies_on_their_own() {
+        for r in super::assembly() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
     fn plates_on_their_own() {
         for r in super::plates() {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
@@ -3828,6 +3835,8 @@ pub struct Timing {
     pub unknowns: usize,
     pub ms: f64,
     pub budget_ms: f64,
+    /// The largest sparse factor the solve made, in megabytes (0.11.0).
+    pub factor_mb: f64,
 }
 
 /// A building frame of `nx` × `nz` bays and `ny` storeys (3 m bays, 3 m storeys), fixed at the
@@ -3884,9 +3893,10 @@ pub fn building(nx: usize, ny: usize, nz: usize) -> Model {
 pub fn timings() -> Vec<Timing> {
     let mut out = vec![];
     let mut time = |name: &str, budget_ms: f64, f: &mut dyn FnMut() -> usize| {
+        crate::engine::chol::peak_reset();
         let t0 = std::time::Instant::now();
         let unknowns = f();
-        out.push(Timing { name: name.into(), unknowns, ms: t0.elapsed().as_secs_f64() * 1e3, budget_ms });
+        out.push(Timing { name: name.into(), unknowns, ms: t0.elapsed().as_secs_f64() * 1e3, budget_ms, factor_mb: crate::engine::chol::peak_mb() });
     };
     let portal = crate::examples::get("portal").unwrap();
     time("Portal frame example: solve", 1000.0, &mut || frame::solve(&portal).unwrap().stats.equations);

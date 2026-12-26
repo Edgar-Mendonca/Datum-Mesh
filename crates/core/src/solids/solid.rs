@@ -501,43 +501,57 @@ fn build(m: &Model, sw: &Swept) -> Result<Built, String> {
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, gz }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy, *gz]) } else { None }).fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
     let (rule_t, rule_z) = (tri_rule(o), gauss1(o));
     let ne = sw.ms.tris.len() * layers;
-    for k in 0..sw.ms.tris.len() {
+    // 0.11.0: element matrices worked out on every core, a few thousand at a time, then added in
+    // order (so the matrix, and every result, is the same whatever the number of cores).
+    let elem = |e: usize| -> Result<(Vec<usize>, Vec<f64>, Vec<f64>), String> {
+        let (k, l) = (e / layers, e % layers);
         let mt = mats.get(&sw.ms.mat[k]).ok_or("A shape's material is missing.")?;
         let (lam, mu) = (mt.e * mt.nu / ((1.0 + mt.nu) * (1.0 - 2.0 * mt.nu)), mt.e / (2.0 * (1.0 + mt.nu)));
-        for l in 0..layers {
-            let en = sw.element(k, l);
-            let xyz: Vec<[f64; 3]> = en.iter().map(|&n| sw.at(n)).collect();
-            let nd = en.len();
-            let mut ke = vec![0.0; 9 * nd * nd];
-            let mut fe = vec![0.0; 3 * nd];
-            for &(xi, eta, wt) in &rule_t {
-                for &(zeta, wz) in &rule_z {
-                    let (gd, n, det) = wedge(&xyz, o, xi, eta, zeta);
-                    if det <= 0.0 {
-                        return Err("The mesh has a folded element; try a different element size.".into());
-                    }
-                    let w = wt * wz * det;
-                    // Isotropic elasticity: K_ij,ab = λ ∂aNi ∂bNj + μ (∂bNi ∂aNj + δab ∇Ni·∇Nj).
-                    for i in 0..nd {
-                        for j in 0..=i {
-                            let dij = gd[i][0] * gd[j][0] + gd[i][1] * gd[j][1] + gd[i][2] * gd[j][2];
-                            for a in 0..3 {
-                                for b in 0..3 {
-                                    let v = lam * gd[i][a] * gd[j][b] + mu * (gd[i][b] * gd[j][a] + if a == b { dij } else { 0.0 });
-                                    ke[(3 * i + a) * 3 * nd + 3 * j + b] += v * w;
-                                }
-                            }
-                        }
-                    }
-                    if mt.rho > 0.0 && g != [0.0; 3] {
-                        for i in 0..nd {
-                            for c in 0..3 {
-                                fe[3 * i + c] += n[i] * mt.rho * g[c] * w;
+        let en = sw.element(k, l);
+        let xyz: Vec<[f64; 3]> = en.iter().map(|&n| sw.at(n)).collect();
+        let nd = en.len();
+        let mut ke = vec![0.0; 9 * nd * nd];
+        let mut fe = vec![0.0; 3 * nd];
+        for &(xi, eta, wt) in &rule_t {
+            for &(zeta, wz) in &rule_z {
+                let (gd, n, det) = wedge(&xyz, o, xi, eta, zeta);
+                if det <= 0.0 {
+                    return Err("The mesh has a folded element; try a different element size.".into());
+                }
+                let w = wt * wz * det;
+                // Isotropic elasticity: K_ij,ab = λ ∂aNi ∂bNj + μ (∂bNi ∂aNj + δab ∇Ni·∇Nj).
+                for i in 0..nd {
+                    for j in 0..=i {
+                        let dij = gd[i][0] * gd[j][0] + gd[i][1] * gd[j][1] + gd[i][2] * gd[j][2];
+                        for a in 0..3 {
+                            for b in 0..3 {
+                                let v = lam * gd[i][a] * gd[j][b] + mu * (gd[i][b] * gd[j][a] + if a == b { dij } else { 0.0 });
+                                ke[(3 * i + a) * 3 * nd + 3 * j + b] += v * w;
                             }
                         }
                     }
                 }
+                if mt.rho > 0.0 && g != [0.0; 3] {
+                    for i in 0..nd {
+                        for c in 0..3 {
+                            fe[3 * i + c] += n[i] * mt.rho * g[c] * w;
+                        }
+                    }
+                }
             }
+        }
+        Ok((en, ke, fe))
+    };
+    if ne > 0 {
+        let nd = sw.element(0, 0).len();
+        sys.k.reserve(ne * (3 * nd) * (3 * nd + 1) / 2);
+    }
+    use rayon::prelude::*;
+    for chunk in (0..ne).collect::<Vec<_>>().chunks(4096) {
+        let done: Vec<_> = chunk.par_iter().map(|&e| elem(e)).collect();
+        for r in done {
+            let (en, ke, fe) = r?;
+            let nd = en.len();
             for i in 0..nd {
                 for j in 0..=i {
                     for a in 0..3 {
@@ -1844,7 +1858,7 @@ pub(super) fn large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool], penalti
             ks.k = kt;
             let du = match ks.factor(held, &[]) {
                 Ok(f) => f.solve(&r),
-                Err(_) => match ks.solve_many(held, &[&r]) {
+                Err(_) => match ks.solve_indefinite(held, &[&r]) {
                     Ok((x, _)) => x.into_iter().next().unwrap_or_default(),
                     Err(_) => break,
                 },
@@ -2025,8 +2039,12 @@ pub(super) fn plastic_large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool],
         }
         let mut kt = vec![];
         let mut out = h.to_vec();
-        for (en, _, (g0, g1)) in &els {
+        // 0.11.0: each element's forces, tangent and states on every core, added in order after.
+        use rayon::prelude::*;
+        let per: Vec<Option<(Vec<f64>, Vec<f64>, Vec<State6>)>> = els.par_iter().map(|(en, _, (g0, g1))| {
             let nd = en.len();
+            let mut fl = vec![0.0; 3 * nd];
+            let mut sts = Vec::with_capacity(g1 - g0);
             let mut buf = if tangent { vec![0.0; 9 * nd * nd] } else { vec![] };
             for (k, p) in pts[*g0..*g1].iter().enumerate() {
                 let pi = g0 + k;
@@ -2036,12 +2054,12 @@ pub(super) fn plastic_large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool],
                 }
                 let e = green(&f);
                 let (s6, st) = p.mat.stress6(e, &h[pi]);
-                out[pi] = st;
+                sts.push(st);
                 let s = sym(s6);
                 let pk: M3 = std::array::from_fn(|a| std::array::from_fn(|j| (0..3).map(|i| f[a][i] * s[i][j]).sum::<f64>()));
-                for (i, &q) in en.iter().enumerate() {
+                for i in 0..nd {
                     for a in 0..3 {
-                        fi[3 * q + a] += p.w * (0..3).map(|c| pk[a][c] * p.g[i][c]).sum::<f64>();
+                        fl[3 * i + a] += p.w * (0..3).map(|c| pk[a][c] * p.g[i][c]).sum::<f64>();
                     }
                 }
                 if tangent {
@@ -2082,6 +2100,17 @@ pub(super) fn plastic_large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool],
                     }
                 }
             }
+            Some((fl, buf, sts))
+        }).collect();
+        for ((en, _, (g0, _)), r) in els.iter().zip(per) {
+            let (fl, buf, sts) = r?;
+            let nd = en.len();
+            for (i, &q) in en.iter().enumerate() {
+                for a in 0..3 {
+                    fi[3 * q + a] += fl[3 * i + a];
+                }
+            }
+            out[*g0..*g0 + sts.len()].copy_from_slice(&sts);
             if tangent {
                 for i in 0..3 * nd {
                     for j in 0..3 * nd {
@@ -2196,7 +2225,7 @@ pub(super) fn plastic_large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool],
             ks.k = kt;
             let du = match ks.factor(held, &[]) {
                 Ok(f) => f.solve(&r),
-                Err(_) => match ks.solve_many(held, &[&r]) {
+                Err(_) => match ks.solve_indefinite(held, &[&r]) {
                     Ok((x, _)) => x.into_iter().next().unwrap_or_default(),
                     Err(_) => break,
                 },

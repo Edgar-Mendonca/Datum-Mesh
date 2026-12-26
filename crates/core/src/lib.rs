@@ -89,7 +89,10 @@ pub fn buckling(m: &model::Model, count: usize) -> Result<Modes, String> {
 
 /// Solve one load case or combination (0.3.3; None: every load as it is).
 pub fn solve_for(m: &model::Model, which: Option<cases::Which>) -> Result<Results, String> {
-    steps::run(m, which)
+    let r = steps::run(m, which);
+    // The factor's memory kept between the solves of one analysis is handed back (0.11.0).
+    engine::chol::release();
+    r
 }
 
 /// Buckling under one load case or combination (0.3.3).

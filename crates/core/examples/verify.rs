@@ -35,9 +35,10 @@ fn main() {
         println!();
     }
     let t = datum_core::bench::timings();
-    println!("## Solve times\n\nOn the machine that wrote this record (times vary with the computer; the budgets are in docs/MEMORY.md).\n");
-    println!("| Model | Unknowns | Time | Budget | |\n| --- | --- | --- | --- | --- |");
+    println!("## Solve times\n\nOn the machine that wrote this record (times vary with the computer; the budgets are in docs/MEMORY.md). The factor is the largest sparse factorisation the solve kept in memory; its budget is 1 GB.\n");
+    println!("| Model | Unknowns | Time | Budget | Factor | |\n| --- | --- | --- | --- | --- | --- |");
     for x in &t {
-        println!("| {} | {} | {:.0} ms | {:.0} s | {} |", x.name, x.unknowns, x.ms, x.budget_ms / 1000.0, if x.ms <= x.budget_ms { "within" } else { "OVER" });
+        let ok = x.ms <= x.budget_ms && x.factor_mb <= 1000.0;
+        println!("| {} | {} | {:.0} ms | {:.0} s | {:.0} MB | {} |", x.name, x.unknowns, x.ms, x.budget_ms / 1000.0, x.factor_mb, if ok { "within" } else { "OVER" });
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "datum-core"
-version = "0.10.26"
+version = "0.11.0"
 license = "MIT"
 edition = "2021"
 description = "Datum Mesh engine: the model and its edits, sections, meshing, finite elements, solver, results and benchmarks."
@@ -10,6 +10,8 @@ serde.workspace = true
 serde_json.workspace = true
 # Sparse Cholesky (MIT), https://github.com/sarah-quinones/faer-rs
 faer = { version = "0.24", default-features = false, features = ["std", "sparse-linalg", "rayon"] }
+# Work on every core (MIT OR Apache-2.0), already used by faer: element stiffness, the matrix's columns
+rayon = "1.12"
 # Constrained Delaunay triangulation with refinement (MIT OR Apache-2.0), https://github.com/Stoeoef/spade
 spade = "2.15"
 i_overlay = "=9.0.1"

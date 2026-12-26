@@ -4,7 +4,7 @@
 
 use faer::sparse::{SparseColMat, Triplet};
 use faer::linalg::solvers::Solve;
-use faer::{Mat, Side};
+use faer::Mat;
 
 /// A symmetric system K u = f with n unknowns, built from (row, col, value) entries; repeated
 /// entries add up.
@@ -85,14 +85,12 @@ impl System {
                 rhs[map[i]] += self.f[i];
             }
         }
-        let mut tri = Vec::with_capacity(self.k.len());
+        // 0.11.0: the reduced lower triangle straight into compressed columns, and the right-hand
+        // side's share of prescribed values.
         let mut diag = vec![0.0f64; m];
         for &(i, j, v) in &self.k {
             match (map[i], map[j]) {
                 (a, b) if a != usize::MAX && b != usize::MAX => {
-                    if a >= b {
-                        tri.push(Triplet::new(a, b, v));
-                    }
                     if a == b {
                         diag[a] += v;
                     }
@@ -111,18 +109,19 @@ impl System {
         if !diag.iter().all(|d| *d > 0.0 && d.is_finite()) {
             return Err(mechanism());
         }
-        let a = SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &tri).map_err(|e| format!("Could not build the stiffness matrix: {e:?}"))?;
+        // Entries above the diagonal (of a fully stored system) are left out, as before.
+        let a = super::chol::lower_csc(m, self.k.iter().map(|&(i, j, v)| (map[i], map[j], v)).filter(|&(a, b, _)| a != usize::MAX && b != usize::MAX));
         let nonzeros = a.compute_nnz();
-        let llt = a.sp_cholesky(Side::Lower).map_err(|_| mechanism())?;
+        let llt = super::chol::Chol::new(&a)?.ok_or_else(mechanism)?;
         // Column 0 is the load; column 1 a probe load scaled by the diagonal, whose answer is about 1
         // in a compact model, larger in long chains of members, and enormous when rounding hid a zero
         // pivot (a mechanism).
-        let mut b = Mat::<f64>::zeros(m, 2);
+        let mut x = Mat::<f64>::zeros(m, 2);
         for i in 0..m {
-            b[(i, 0)] = rhs[i];
-            b[(i, 1)] = diag[i];
+            x[(i, 0)] = rhs[i];
+            x[(i, 1)] = diag[i];
         }
-        let x = llt.solve(&b);
+        llt.solve(x.as_mut());
         // A member split into n pieces answers about 3n⁴ (2.4e14 at 3 000); a singular matrix far more.
         if (0..m).any(|i| !(x[(i, 1)].abs() < 1e15)) {
             return Err(mechanism());
@@ -136,7 +135,9 @@ impl System {
             return Err(mechanism());
         }
         // Iterative refinement with the same factors: long chains of members lose digits to
-        // rounding (a cantilever in 1 000 pieces, 6e-5), and two steps win them back.
+        // rounding (a cantilever in 1 000 pieces, 6e-5), and two steps win them back. (0.11.0:
+        // stopping once the residual stopped falling lost the chain's last digits, whose error
+        // falls while its residual hardly moves; both steps stay.)
         for _ in 0..2 {
             let ku = self.mul(&u);
             let mut r = Mat::<f64>::zeros(m, 1);
@@ -145,10 +146,10 @@ impl System {
                     r[(map[i], 0)] = self.f[i] - ku[i];
                 }
             }
-            let dx = llt.solve(&r);
+            llt.solve(r.as_mut());
             for i in 0..self.n {
                 if map[i] != usize::MAX {
-                    u[i] += dx[(map[i], 0)];
+                    u[i] += r[(map[i], 0)];
                 }
             }
         }
@@ -172,6 +173,14 @@ impl System {
     /// factorisation when it is positive, else a sparse LU. Returns the answers and whether the
     /// matrix was positive definite (the structure is stable there). `f` is not read.
     pub fn solve_many(&self, held: &[bool], rhs: &[&[f64]]) -> Result<(Vec<Vec<f64>>, bool), String> {
+        self.solve_many_from(held, rhs, true)
+    }
+    /// As `solve_many`, for a matrix whose Cholesky factorisation the caller has just seen fail
+    /// (0.11.0): not tried again.
+    pub fn solve_indefinite(&self, held: &[bool], rhs: &[&[f64]]) -> Result<(Vec<Vec<f64>>, bool), String> {
+        self.solve_many_from(held, rhs, false)
+    }
+    fn solve_many_from(&self, held: &[bool], rhs: &[&[f64]], try_llt: bool) -> Result<(Vec<Vec<f64>>, bool), String> {
         let mut map = vec![usize::MAX; self.n];
         let mut m = 0;
         for i in 0..self.n {
@@ -184,25 +193,16 @@ impl System {
         if m == 0 {
             return Ok((out, true));
         }
-        let mut tri = Vec::with_capacity(self.k.len() * if self.half { 2 } else { 1 });
         let mut diag = vec![0.0f64; m];
         for &(i, j, v) in &self.k {
             let (a, b) = (map[i], map[j]);
-            if a == usize::MAX || b == usize::MAX {
-                continue;
-            }
-            tri.push(Triplet::new(a, b, v));
-            if self.half && a != b {
-                tri.push(Triplet::new(b, a, v));
-            }
-            if a == b {
+            if a != usize::MAX && a == b {
                 diag[a] += v;
             }
         }
         if !diag.iter().all(|d| d.is_finite()) {
             return Err(mechanism());
         }
-        let a = SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &tri).map_err(|e| format!("Could not build the stiffness matrix: {e:?}"))?;
         let mut b = Mat::<f64>::zeros(m, rhs.len() + 1);
         for (c, r) in rhs.iter().enumerate() {
             for i in 0..self.n {
@@ -216,18 +216,47 @@ impl System {
         for i in 0..m {
             b[(i, rhs.len())] = if diag[i].abs() > 0.0 { diag[i] } else { scale };
         }
-        // A general matrix: the symmetric part (A + Aᵀ)/2 for the stability check, LU to solve.
-        let lower: Vec<Triplet<usize, usize, f64>> = if self.general {
-            tri.iter().flat_map(|t| [Triplet::new(t.row, t.col, 0.5 * t.val), Triplet::new(t.col, t.row, 0.5 * t.val)]).filter(|t| t.row >= t.col).collect()
+        let reduced = || self.k.iter().map(|&(i, j, v)| (map[i], map[j], v)).filter(|&(a, b, _)| a != usize::MAX && b != usize::MAX);
+        // A general matrix is solved by LU, its symmetric part (A + Aᵀ)/2 judging stability.
+        let lu = |b: &Mat<f64>| -> Result<Mat<f64>, String> {
+            let tri: Vec<Triplet<usize, usize, f64>> = reduced().flat_map(|(a, c, v)| {
+                let twin = (self.half && a != c).then(|| Triplet::new(c, a, v));
+                std::iter::once(Triplet::new(a, c, v)).chain(twin)
+            }).collect();
+            let full = SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &tri).map_err(|e| format!("Could not build the stiffness matrix: {e:?}"))?;
+            Ok(full.sp_lu().map_err(|_| mechanism())?.solve(b))
+        };
+        // 0.11.0: the lower triangle once, straight into columns; Cholesky when it is positive
+        // definite (stable), else the symmetric indefinite factorisation on the same ordering,
+        // checked, and LU only when that check fails.
+        let lower = if self.general {
+            super::chol::lower_csc(m, reduced().flat_map(|(a, c, v)| [(a, c, 0.5 * v), (c, a, 0.5 * v)]))
         } else {
-            tri.iter().filter(|t| t.row >= t.col).copied().collect()
+            super::chol::lower_csc(m, reduced())
         };
         let pd = diag.iter().all(|d| *d > 0.0);
-        let llt = if pd { SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &lower).ok().and_then(|l| l.sp_cholesky(Side::Lower).ok()) } else { None };
-        let (x, stable) = match (llt, self.general) {
-            (Some(l), false) => (l.solve(&b), true),
-            (l, true) => (a.sp_lu().map_err(|_| mechanism())?.solve(&b), l.is_some()),
-            (None, false) => (a.sp_lu().map_err(|_| mechanism())?.solve(&b), false),
+        let llt = if pd && try_llt { super::chol::Chol::new(&lower)? } else { None };
+        let (x, stable) = if self.general {
+            (lu(&b)?, llt.is_some())
+        } else if let Some(l) = llt {
+            l.solve(b.as_mut());
+            (b, true)
+        } else {
+            let f = super::chol::Indef::new(&lower)?;
+            let mut x = b.clone();
+            f.solve(x.as_mut());
+            // Good when K x matches every right-hand side to 1e-8 of its size.
+            let good = (0..b.ncols()).all(|c| {
+                let xc: Vec<f64> = (0..m).map(|i| x[(i, c)]).collect();
+                let kx = super::chol::sym_mul(&lower, &xc);
+                let (mut r2, mut b2) = (0.0f64, 0.0f64);
+                for i in 0..m {
+                    r2 += (kx[i] - b[(i, c)]).powi(2);
+                    b2 += b[(i, c)].powi(2);
+                }
+                r2.is_finite() && r2 <= 1e-16 * b2.max(f64::MIN_POSITIVE)
+            });
+            (if good { x } else { lu(&b)? }, false)
         };
         if (0..m).any(|i| !(x[(i, rhs.len())].abs() < 1e15)) {
             return Err(mechanism());
@@ -251,7 +280,7 @@ impl System {
 pub struct Factor {
     n: usize,
     map: Vec<usize>,
-    llt: faer::sparse::linalg::solvers::Llt<usize, f64>,
+    llt: super::chol::Chol,
 }
 
 impl Factor {
@@ -264,7 +293,8 @@ impl Factor {
                 r[(self.map[i], 0)] = b[i];
             }
         }
-        let x = self.llt.solve(&r);
+        self.llt.solve(r.as_mut());
+        let x = r;
         (0..self.n).map(|i| if self.map[i] != usize::MAX { x[(self.map[i], 0)] } else { 0.0 }).collect()
     }
 }
@@ -281,19 +311,9 @@ impl System {
                 m += 1;
             }
         }
-        let mut tri = vec![];
-        for &(i, j, v) in self.k.iter().chain(plus.iter()) {
-            let (a, b) = (map[i], map[j]);
-            if a == usize::MAX || b == usize::MAX {
-                continue;
-            }
-            // The lower triangle (a half-stored K has only that; `plus` gives both halves).
-            if a >= b {
-                tri.push(Triplet::new(a, b, v));
-            }
-        }
-        let a = SparseColMat::<usize, f64>::try_new_from_triplets(m, m, &tri).map_err(|e| format!("Could not build the matrix: {e:?}"))?;
-        let llt = a.sp_cholesky(Side::Lower).map_err(|_| mechanism())?;
+        // The lower triangle (a half-stored K has only that; `plus` gives both halves).
+        let a = super::chol::lower_csc(m, self.k.iter().chain(plus.iter()).map(|&(i, j, v)| (map[i], map[j], v)).filter(|&(a, b, _)| a != usize::MAX && b != usize::MAX));
+        let llt = super::chol::Chol::new(&a)?.ok_or_else(mechanism)?;
         Ok(Factor { n: self.n, map, llt })
     }
 }
