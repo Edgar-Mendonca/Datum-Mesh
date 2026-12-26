@@ -4,16 +4,16 @@
 
 Speed: the first of the 0.11 releases. The same answers, in about half the time.
 
-- **Every timed solve is 1.7 to 2 times faster** than in 0.10.26, on the same machine (release build):
+- **Every timed solve is 1.6 to 2 times faster** than in 0.10.26, on the same machine (release build, from the two verification records):
 
   | Model | 0.10.26 | 0.11.0 |
   | --- | --- | --- |
-  | L-bracket in 3D, mesh and solve | 629 ms | 309 ms |
-  | L-bracket in 3D, fine mesh (89 628 unknowns) | 5.2 s | 2.9 s |
-  | L-bracket in 3D, 6 natural frequencies | 1.3 s | 0.65 s |
-  | Vessel in 3D (revolved) | 982 ms | 559 ms |
-  | 3D building frame, 12 storeys | 190 ms | 101 ms |
-  | The same building, 6 natural frequencies | 2.7 s | 1.6 s |
+  | L-bracket in 3D, mesh and solve | 629 ms | 340 ms |
+  | L-bracket in 3D, fine mesh (89 628 unknowns) | 5.2 s | 3.3 s |
+  | L-bracket in 3D, 6 natural frequencies | 1.3 s | 0.66 s |
+  | Vessel in 3D (revolved) | 982 ms | 619 ms |
+  | 3D building frame, 12 storeys | 190 ms | 97 ms |
+  | The same building, 6 natural frequencies | 2.7 s | 1.7 s |
   | The 3D tube crush (29 increments, yielding, large movements) | 306 s | 174 s |
 
 - **What changed, in the engine's one shared solver:**

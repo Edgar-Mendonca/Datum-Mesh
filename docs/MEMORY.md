@@ -439,7 +439,7 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
 | 0.10.24 | Shear deformation in beams (Timoshenko), a model setting, off by default; benchmark 46 | ✅ |
 | 0.10.25 | The 3D tube crush: a residual-checked line search in `plastic_large3` (97 % of the crush, was 46 %) | ✅ |
 | 0.10.26 | Tiny loads in large-deformation steps (Newton stops at the rounding floor); tetrahedron rates matched with CalculiX; speed profiled, no change | ✅ |
-| 0.11.0 | Speed (the user's plan, 2026-12-26): `engine/chol.rs` (columns built directly, ordering kept per pattern, factor memory reused, indefinite LBLᵀ before LU), elements and yielding-solid stresses on every core, factor memory in the record; 1.7–2× on every timed solve, crush 306 → 174 s. Iterative solver deferred | ✅ |
+| 0.11.0 | Speed (the user's plan, 2026-12-26): `engine/chol.rs` (columns built directly, ordering kept per pattern, factor memory reused, indefinite LBLᵀ before LU), elements and yielding-solid stresses on every core, factor memory in the record; 1.6–2× on every timed solve (record), crush 306 → 174 s. Iterative solver deferred | ✅ |
 | 0.11.1 | 🔜 Proof on every result: an accuracy card (equilibrium, error estimate for each element, a plain verdict), refinement by itself to a target error | ⬜ |
 | 0.11.2 | Materials: Johnson–Cook, kinematic hardening, Mooney–Rivlin and Yeoh, orthotropic; a library with a source for every value; setup on named faces | ⬜ |
 | 0.11.3 | Elements: swept hexahedra (8 and 20 nodes), mixed u–p elements for rubber and large yielding, beams and plates joined to solids | ⬜ |
@@ -697,7 +697,7 @@ From 0.7.0 `release.yml` builds `app/` (the version is read from `app/Cargo.toml
   - **Speed:** a callgrind profile of the bracket3d solve put about 20 % in assembly (`solid::build`), 5 % memset, 4 % `System::mul`, and the rest mostly faer's sparse Cholesky, AMD and sorting. Nothing was changed.
   - All the 0.10.22 audit's open items are now done.
 
-- **0.11.0 (2026-12-26).** The plan approved (0.11.0–0.11.4 and 0.11.5+ written into the roadmap), then speed. Profiled the fine 3D bracket (callgrind, phase timers): factorisation 2.0 s of 3.35 s, faer gave no speed-up from threads, 1.2 s of system time for fresh pages. Crush counters: ordering 0.5 s once kept (was redone 448 times), numeric 66 s, element work 35 s, LU fallback 87 s in 129 calls, replaced by the indefinite factorisation. A per-increment "stay indefinite" rule made the crush slower (194 s) and was reverted. The verification record has a factor-memory column (budget 1 GB). 372 of 372.
+- **0.11.0 (2026-12-26).** The plan approved (0.11.0–0.11.4 and 0.11.5+ written into the roadmap), then speed. Profiled the fine 3D bracket (callgrind, phase timers): factorisation 2.0 s of 3.35 s, faer gave no speed-up from threads, 1.2 s of system time for fresh pages. Crush counters: ordering 0.5 s once kept (was redone 448 times), numeric 66 s, element work 35 s, LU fallback 87 s in 129 calls, replaced by the indefinite factorisation. A per-increment "stay indefinite" rule made the crush slower (194 s) and was reverted. Refinement that stopped once the residual stopped falling broke the 1 000-piece cantilever (2.2e-6 against 1e-6): both steps stay. The verification record has a factor-memory column (budget 1 GB). 372 of 372.
 
 ## 5. Known limits (0.10.1)
 - Everything dimmed in the window is planned, not built: its dialog shows what it will ask, and nothing in it runs.
