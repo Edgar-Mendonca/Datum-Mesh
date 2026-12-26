@@ -1099,6 +1099,89 @@ mod tests {
         std::process::Command::new("gmsh").arg("--version").output().ok().filter(|o| o.status.success()).map(|_| "gmsh".into())
     }
 
+    /// 0.11.1: IGES, FreeCAD and Rhino files open the way STEP files do (as a component named
+    /// after the file), with their solids' volume, and mesh (when Gmsh is installed).
+    #[test]
+    fn iges_freecad_and_rhino_files_open_and_mesh() {
+        let dir = std::env::temp_dir().join(format!("datum-cad-formats-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // An IGES file written by the engine, and the engine's FreeCAD and Rhino fixtures (a 10 × 20 × 30 block).
+        let mut c = Cad::new();
+        run(&mut c, "solid.box", json!({"length": 10, "width": 20, "height": 5}));
+        let igs = dir.join("plate.igs");
+        run(&mut c, "file.export", json!({"path": igs.to_string_lossy()}));
+        let fc = dir.join("block.FCStd");
+        std::fs::write(&fc, include_bytes!("../../../geometry/crates/io/src/native_cad/fixtures/block.FCStd")).unwrap();
+        let rh = dir.join("block.3dm");
+        std::fs::write(&rh, include_bytes!("../../../geometry/crates/io/src/native_cad/fixtures/block.3dm")).unwrap();
+        for (path, vol) in [(&igs, 1000.0), (&fc, 6000.0), (&rh, 6000.0)] {
+            let mut d = Cad::new();
+            let r = run(&mut d, "file.insert_step", json!({"path": path.to_string_lossy()}));
+            assert!(r["component_name"].as_str().is_some_and(|n| !n.is_empty()), "{}: {r}", path.display());
+            let got = run(&mut d, "inspect.measure", json!({}))["total"]["volume_mm3"].as_f64().unwrap();
+            assert!((got - vol).abs() < 1e-6 * vol, "{}: volume {got} mm³, not {vol}", path.display());
+            if let Some(g) = gmsh() {
+                let work = dir.join("mesh");
+                let ms = d.mesh(4.0, &g, &work).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+                assert!(ms.tets.len() > 20 && ms.faces.len() >= 6, "{}: {} elements, {} faces", path.display(), ms.tets.len(), ms.faces.len());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 0.11.1: a named set on the top face of an extrusion keeps it through the design's edits
+    /// (meshed by Gmsh): a total force of 200 N on the set stays 200 N when the solid is made
+    /// taller and when its top is split in two, and the set follows the top 2 mm up.
+    #[test]
+    fn a_set_keeps_its_face_through_edits() {
+        use datum_core::model::{Analysis, Load, LoadKind, Model, NamedSet, Support, SupportKind, Target};
+        let Some(g) = gmsh() else {
+            eprintln!("Gmsh is not installed: a_set_keeps_its_face_through_edits did not run");
+            return;
+        };
+        let mut c = Cad::new();
+        run(&mut c, "sketch.create", json!({"plane": "XY"}));
+        run(&mut c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [20, 10]}));
+        run(&mut c, "sketch.finish", json!({}));
+        let ext = run(&mut c, "solid.extrude", json!({"distance": 10.0, "direction": "positive"}));
+        let work = std::env::temp_dir().join(format!("datum-cad-set-{}", std::process::id()));
+        let ms = c.mesh(3.0, &g, &work).expect("meshed");
+        // The top (y = 10 mm in the model's axes) by where it is, then kept by its name only.
+        let top = |ms: &datum_core::solids::tet::TetMesh, y: f64| ms.face_where(|q| (q[1] - y).abs() < 1e-9).map(|f| ms.faces[f as usize].name.clone());
+        let name = top(&ms, 0.01).expect("top face");
+        let solve = |ms: datum_core::solids::tet::TetMesh| {
+            let mut m = Model::new(Analysis::Solid);
+            let bottom = ms.face_where(|q| q[1].abs() < 1e-9).expect("bottom");
+            m.volume = Some(Box::new(ms));
+            m.sets.push(NamedSet { id: 3, name: "Top".into(), faces: vec![name.clone()], ..Default::default() });
+            m.supports.push(Support { id: 4, at: Target::Face { face: bottom }, kind: SupportKind::Fixed });
+            m.loads.push(Load { case: 0, id: 5, at: Target::Set { id: 3 }, kind: LoadKind::Traction { fx: 0.0, fy: -200.0, fz: 0.0, total: true } });
+            m.next = 6;
+            m.check().expect("valid");
+            let faces = datum_core::sets::faces_of(&m, m.volume.as_deref().unwrap(), &Target::Set { id: 3 }).unwrap();
+            let high = faces.iter().map(|&f| m.volume.as_ref().unwrap().face_centre(f)[1]).fold(f64::MIN, f64::max);
+            match datum_core::solve_for(&m, None).expect("solved") {
+                datum_core::Results::Solid(r) => (faces.len(), high, -r.applied[1]),
+                _ => panic!("not a solid's results"),
+            }
+        };
+        let (n, y, f) = solve(ms);
+        assert!(n == 1 && (y - 0.01).abs() < 1e-9 && (f - 200.0).abs() < 1e-9, "{n} faces at {y} m carry {f} N");
+        // Taller: the extrusion 12 mm.
+        let id = ext["feature"].clone();
+        run(&mut c, "timeline.edit", json!({"feature": id, "set": {"extent": {"distance": "12"}}}));
+        let ms = c.mesh(3.0, &g, &work).expect("meshed again");
+        assert_eq!(top(&ms, 0.012).as_deref(), Some(name.as_str()), "the top keeps its name");
+        let (n, y, f) = solve(ms);
+        assert!(n == 1 && (y - 0.012).abs() < 1e-9 && (f - 200.0).abs() < 1e-9, "taller: {n} faces at {y} m carry {f} N");
+        // The top split at x = 10 mm: both pieces, one total.
+        run(&mut c, "solid.split_face", json!({"faces": [[5, 5, 12]], "plane": {"origin": [10, 0, 0], "normal": [1, 0, 0]}}));
+        let ms = c.mesh(3.0, &g, &work).expect("meshed split");
+        let (n, y, f) = solve(ms);
+        let _ = std::fs::remove_dir_all(&work);
+        assert!(n == 2 && (y - 0.012).abs() < 1e-9 && (f - 200.0).abs() < 1e-9, "split: {n} faces at {y} m carry {f} N");
+    }
+
     /// 0.7.3: a solid modelled here, meshed by Gmsh and solved by datum-core: a 100 × 20 × 20 mm
     /// steel cantilever with an end load of 1 kN, against beam theory with shear (Timoshenko).
     #[test]
@@ -1174,7 +1257,7 @@ mod tests {
         v.material = 1;
         m.volume = Some(Box::new(v));
         m.supports.push(Support { id: 50, at: Target::Face { face: base as u32 }, kind: SupportKind::Fixed });
-        m.supports.push(Support { id: 51, at: Target::Face { face: top as u32 }, kind: SupportKind::Hold { x: true, y: false, z: true } });
+        m.supports.push(Support { id: 51, at: Target::Face { face: top as u32 }, kind: SupportKind::hold(true, false, true) });
         m.loads.push(Load { case: 0, id: 52, at: Target::Face { face: top as u32 }, kind: LoadKind::Settlement { dx: 0.0, dy: -0.015, dz: 0.0 } });
         m.steps.push(Step { kind: StepKind::LargePlastic, increments: 20, ..Default::default() });
         m.next = 60;

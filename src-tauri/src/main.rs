@@ -114,10 +114,23 @@ fn cad_run(st: State<CadSt>, app: State<St>, id: String, params: serde_json::Val
     c.scene()
 }
 
-/// A STEP file's solids brought into the design (0.7.6), as a component named after the file.
+/// A STEP file's solids brought into the design (0.7.6), as a component named after the file;
+/// 0.11.1: also IGES, FreeCAD (.FCStd) and Rhino (.3dm) files, read by the same command.
 #[tauri::command]
 async fn cad_import_step(app: AppHandle, st: State<'_, CadSt>, doc: State<'_, St>) -> R<Option<datum_cad::Scene>> {
-    let Some(path) = pick(&app, "STEP model", &["step", "stp"]) else { return Ok(None) };
+    let Some(path) = app
+        .dialog()
+        .file()
+        .add_filter("3D models (STEP, IGES, FreeCAD, Rhino)", &["step", "stp", "igs", "iges", "FCStd", "fcstd", "3dm"])
+        .add_filter("STEP", &["step", "stp"])
+        .add_filter("IGES", &["igs", "iges"])
+        .add_filter("FreeCAD", &["FCStd", "fcstd"])
+        .add_filter("Rhino", &["3dm"])
+        .blocking_pick_file()
+        .and_then(|f| f.into_path().ok())
+    else {
+        return Ok(None);
+    };
     let mut c = st.lock();
     c.run("file.insert_step", &serde_json::json!({ "path": path }))?;
     doc.lock().doc.mark_unsaved();
