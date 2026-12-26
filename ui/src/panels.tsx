@@ -6,6 +6,8 @@ import { selFeature, setSelFeature, editFeature, featureMenu, bodyMenu, kindIcon
 const DMInsp = lazy(() => import("./design").then(k => ({ default: k.DMInsp })));
 // The results tree (0.10.21: loaded when results are first shown, to keep startup small).
 const ResultsInsp = lazy(() => import("./resinsp").then(k => ({ default: k.ResultsInsp })));
+const SetupInsp = lazy(() => import("./setup").then(k => ({ default: k.SetupInsp })));
+const MassMore = lazy(() => import("./setup").then(k => ({ default: k.MassMore })));
 import { For, Show, JSX, createMemo, createSignal, createEffect, createRoot, lazy, Suspense } from "solid-js";
 import { Model, Node, Member, Shape, Support, Load, Contact, SupportKind, LoadKind, Target, Geom, Part, num, parseNum, isFrame, isSolidA } from "./api";
 import { toast, setBackstage, tab, setTab, model, sel, setSel, edgeSel, setEdgeSel, act, setTool, results, stale, setView, meshed, partRes, solidRes, caseOf, openMenu, setActivePart, isShown, toggleShown } from "./store";
@@ -25,7 +27,7 @@ export const [inspOpen, setInspOpen] = createSignal(false);
 export const [treeTab, setTreeTab] = createSignal<"model" | "results">("model");
 /** What the card shows with nothing picked: the model's settings, or the results summary. */
 export const [popWhat, setPopWhat] = createSignal<"model" | "results">("model");
-const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
+const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? [], m.sets ?? [], m.refs ?? [], m.springs ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
 /** 0.10.14: supports, loads and contacts on faces the solid no longer has (after a new mesh). */
 const repairs = () => {
   const m = model(); if (!m) return [] as { id: number; label: string; sub: string }[];
@@ -108,6 +110,8 @@ export const targetName = (m: Model, t: Target) => {
   if (t.on === "missing") return `Needs repair: was on ${m.volume?.source === "geometry" ? faceLabel(t.name) : t.name}`;
   if (t.on === "face") { const n = m.volume?.faces[t.face]?.name; return n ? (m.volume?.source === "geometry" ? faceLabel(n) : n) : `Face ${t.face + 1}`; }
   if (t.on === "plate") return `${m.shapes.find(s => s.id === t.shape)?.name ?? "Plate"}, whole face`;
+  if (t.on === "set") return `Set ${m.sets?.find(x => x.id === t.id)?.name ?? ""}`;
+  if (t.on === "ref") return m.refs?.find(x => x.id === t.id)?.name ?? "Reference point";
   if (t.on === "line") return `${m.shapes.find(s => s.id === t.shape)?.name ?? "Shape"}, edge ${t.edge + 1}, line at ${num(t.at * 100, 3)} %`;
   return "Whole model";
 };
@@ -120,6 +124,9 @@ export const itemName = (m: Model, id: number): string => {
   const l = m.loads.find(x => x.id === id); if (l) return `${loadName(l)} · ${targetName(m, l.at)}`;
   const c = (m.contacts ?? []).find(x => x.id === id); if (c) return `Contact · ${targetName(m, c.a)} on ${targetName(m, c.b)}`;
   const dm = (m.design_members ?? []).find(x => x.id === id); if (dm) return `Design member ${dm.name}`;
+  const st = (m.sets ?? []).find(x => x.id === id); if (st) return `Set ${st.name}`;
+  const rp = (m.refs ?? []).find(x => x.id === id); if (rp) return `Reference point ${rp.name} · ${targetName(m, rp.on)}`;
+  const sg = (m.springs ?? []).find(x => x.id === id); if (sg) return `${sg.name} · ${m.refs?.find(r => r.id === sg.a)?.name ?? ""} to ${sg.b ? m.refs?.find(r => r.id === sg.b)?.name ?? "" : "the ground"}`;
   return "";
 };
 
@@ -301,10 +308,15 @@ export const Tree = () => {
                 <For each={mm().loads.filter(l => caseOf(mm(), l) === c.id)}>{l => <Leaf id={l.id} icon={LOAD_ICON[l.kind.kind] ?? "force"} label={loadName(l)} sub={targetName(mm(), l.at)} />}</For></details>}</For></Show></Branch>
           <Show when={isSolidA(mm().analysis) && (cad()?.bodies.length ?? 0) > 1}><Branch t="Contacts" icon="pin" n={(mm().contacts ?? []).length} help="contact" add={() => import("./solidtools").then(k => k.contactDialog())} addText="Solids touching are joined; add contact to let them press and slide">
             <For each={mm().contacts ?? []}>{c => <Leaf id={c.id} icon="pin" label={c.friction > 0 ? `Contact, μ ${num(c.friction, 3)}` : "Contact, no friction"} sub={`${targetName(mm(), c.a)} on ${targetName(mm(), c.b)}`} />}</For></Branch></Show>
+          <Show when={mm().analysis === "solid" && mm().volume}><Branch t="Reference points" icon="pin" n={(mm().refs ?? []).length + (mm().springs ?? []).length} help="refpoints" add={() => setTool("ref:rigid")} addText="Click a face to tie a reference point to it (Loads › Reference Point)">
+            <For each={mm().refs ?? []}>{r => <Leaf id={r.id} icon="pin" label={r.name} sub={`${r.coupling === "rigid" ? "rigid" : "distributing"} · ${targetName(mm(), r.on)}`} />}</For>
+            <For each={mm().springs ?? []}>{x => <Leaf id={x.id} icon="spring" label={x.name} sub={itemName(mm(), x.id).split(" · ")[1]} />}</For></Branch></Show>
           <Show when={(mm().combos ?? []).length}><Branch t="Combinations" icon="table" n={mm().combos!.length} help="cases" open={false}><For each={mm().combos!}>{c => <Row2 icon="table" label={c.name} sub={c.parts.map(x => `${num(x.f, 3)} ${mm().cases?.find(k => k.id === x.case)?.name ?? ""}`).join(" + ")} />}</For></Branch></Show>
           </Step>
           <Step n={4} t={fs()[3].t} done={fs()[3].done} why={fs()[3].why}>
           <Show when={frame()}><Row2 icon="frame" label="Each member is one element" sub="no mesh needed" /></Show>
+          <Show when={mm().analysis !== "heat" && (frame() || mm().analysis === "solid" || mm().analysis === "solidheat")}><Branch t="Sets" icon="list" n={(mm().sets ?? []).length} help="sets" add={() => import("./setup").then(k => k.setsDialog())} addText="A named group of faces (or nodes and members) to load and hold together">
+            <For each={mm().sets ?? []}>{x => <Leaf id={x.id} icon="list" label={x.name} sub={x.faces?.length ? `${x.faces.length} faces` : `${(x.nodes ?? []).length} nodes, ${(x.members ?? []).length} members`} />}</For></Branch></Show>
           <Show when={!frame()}><Branch t="Mesh" icon="mesh" n={mm().mesh.refine.length || undefined} help="mesh">
             <Show when={mm().volume}>{v => <Row2 icon="solid" label={`${v().elements.toLocaleString()} ${v().order === 2 ? "10-node" : "4-node"} tetrahedra`} sub={geoMesh() ? (meshOld() ? "the solids changed: meshed again when you solve" : `${v().nodes.toLocaleString()} nodes, from the solids`) : `${v().nodes.toLocaleString()} nodes, imported`} />}</Show>
             <Show when={!mm().volume}><Row2 icon={mm().mesh.order === 2 ? "tri6" : "tri3"} label={mesh()} sub={mm().mesh.size > 0 ? fmt("len", mm().mesh.size) : "automatic size"} run={() => C.mesh()} /></Show>
@@ -503,7 +515,7 @@ const EdgeInsp = (p: { m: Model; e: { shape: number; edge: number } }) => {
 const SupportInsp = (p: { s: Support; m: Model }) => {
   const k = () => p.s.kind;
   const sol = () => isSolidA(p.m.analysis);
-  const kinds = (): string[] => p.m.analysis === "solidheat" ? ["temperature"] : p.s.at.on === "line" ? ["fixed", "hold"] : p.s.at.on === "end" ? ["fixed", "roller", "symmetry", "hold"] : p.s.at.on === "edge" ? (p.m.analysis === "heat" ? ["temperature"] : sol() ? ["fixed", "pinned", "roller", "symmetry", "hold"] : ["fixed", "pinned", "roller", "symmetry", "temperature"]) : p.m.analysis === "heat" ? ["temperature"] : isFrame(p.m.analysis) ? ["fixed", "pinned", "rollerx", "rollery", "spring"] : ["fixed", "pinned", "rollerx", "rollery"];
+  const kinds = (): string[] => p.s.at.on === "ref" ? ["fixed", "pinned", "hold"] : p.m.analysis === "solidheat" ? ["temperature"] : p.s.at.on === "line" ? ["fixed", "hold"] : p.s.at.on === "end" ? ["fixed", "roller", "symmetry", "hold"] : p.s.at.on === "edge" ? (p.m.analysis === "heat" ? ["temperature"] : sol() ? ["fixed", "pinned", "roller", "symmetry", "hold"] : ["fixed", "pinned", "roller", "symmetry", "temperature"]) : p.m.analysis === "heat" ? ["temperature"] : isFrame(p.m.analysis) ? ["fixed", "pinned", "rollerx", "rollery", "spring"] : ["fixed", "pinned", "rollerx", "rollery"];
   const put = (kind: SupportKind) => set("Support", { ...p.s, kind });
   return <>
     <Row label="On"><span>{targetName(p.m, p.s.at)}</span></Row>
@@ -517,7 +529,7 @@ const SupportInsp = (p: { s: Support; m: Model }) => {
     </>; }}</Show>
     <Show when={k().kind === "temperature"}><NumField label="Temperature" q="temp" v={(k() as any).t} set={t => put({ kind: "temperature", t })} /></Show>
     <Show when={k().kind === "hold"}>{_ => { const h = k() as Extract<SupportKind, { kind: "hold" }>; return <div class="cks">
-      {[0, 1, 2].map(k => { const a = (["x", "y", "z"] as const)[engineAxis(k)[0]]; return <label class="chk"><input type="checkbox" checked={h[a]} onChange={e => { const v = { ...h, [a]: e.currentTarget.checked }; if (v.x || v.y || v.z) put(v); else e.currentTarget.checked = true; }} />Hold {AX[k]}</label>; })}</div>; }}</Show>
+      {[0, 1, 2, ...(p.s.at.on === "ref" ? [3, 4, 5] : [])].map(k => { const a = (["x", "y", "z", "rx", "ry", "rz"] as const)[engineAxis(k % 3)[0] + (k > 2 ? 3 : 0)]; return <label class="chk"><input type="checkbox" checked={!!h[a]} onChange={e => { const v = { ...h, [a]: e.currentTarget.checked }; if (v.x || v.y || v.z || v.rx || v.ry || v.rz) put(v); else e.currentTarget.checked = true; }} />{k > 2 ? `Turn about ${AX[k % 3]}` : `Hold ${AX[k]}`}</label>; })}</div>; }}</Show>
     <Show when={sol() && (p.s.at.on === "edge" || p.s.at.on === "line")}>{_ => { const at = p.s.at as any; return <>
       <Row label="Where"><Choice v={at.on} set={v => set("Support", { ...p.s, at: v === "line" ? { on: "line", shape: at.shape, edge: at.edge, at: 0.5 } : { on: "edge", shape: at.shape, edge: at.edge }, kind: v === "line" && !["fixed", "hold"].includes(k().kind) ? defaultSupport("hold") : k() })} opts={[["edge", "The whole side face"], ["line", "A line along it"]]} /></Row>
       <Show when={at.on === "line"}><div class="iprow"><label>Line at<span class="unit">%</span></label><input class="mono" value={num(at.at * 100, 4)} onChange={numIn(v => v >= 0 && v <= 100 && set("Support", { ...p.s, at: { ...at, at: v / 100 } }), () => num(at.at * 100, 4))} /><span class="hint">of the way {p.m.revolve ? "round the turn" : "through the thickness"} (50 % is the middle; it goes to the nearest layer of nodes).</span></div></Show>
@@ -530,7 +542,7 @@ const LoadInsp = (p: { l: Load; m: Model }) => {
   const k = () => p.l.kind;
   const put = (kind: LoadKind) => set("Load", { ...p.l, kind });
   const f = <K extends LoadKind["kind"]>(_: K) => k() as Extract<LoadKind, { kind: K }>;
-  const sp = () => p.m.analysis === "space";
+  const sp = () => p.m.analysis === "space" || p.l.at.on === "ref";
   return <>
     <Row label="On"><span>{targetName(p.m, p.l.at)}</span></Row>
     <Repair id={p.l.id} at={p.l.at} />
@@ -597,7 +609,8 @@ const LoadInsp = (p: { l: Load; m: Model }) => {
       <Vec3 pre="F" q="force" v={f("remote").f} set={v => put({ ...f("remote"), f: v })} />
       <Vec3 pre="M" q="moment" v={f("remote").m} set={v => put({ ...f("remote"), m: v })} />
       <p class="hint">A force and a moment acting at a point off the face (a pin, a shaft's coupling, a load on a bracket's arm), carried onto the face so that it takes the force and the moment the force makes from that point. The face stays free to deform.</p></Show>
-    <Show when={k().kind === "mass"}><NumField label="Mass" q="mass" v={f("mass").m} min={0} set={m => m >= 0 && put({ kind: "mass", m })} hint="Moves with the node in every direction, for natural frequencies and dynamics. It is in every load case and adds no weight to a static solve (use loads for that)." /></Show>
+    <Show when={k().kind === "mass"}><NumField label="Mass" q="mass" v={f("mass").m} min={0} set={m => m >= 0 && put({ ...f("mass"), m })} hint={p.l.at.on === "ref" ? "Carried by the reference point: its inertia in natural frequencies, its weight under gravity." : "Moves with the node in every direction, for natural frequencies and dynamics. It is in every load case and adds no weight to a static solve (use loads for that)."} />
+      <Show when={p.l.at.on === "ref"}><Suspense><MassMore k={f("mass")} set={k => put(k as LoadKind)} /></Suspense></Show></Show>
   </>;
 };
 
@@ -682,7 +695,7 @@ export const Inspector = () => {
     const mm = m(), s = sel(); if (!mm || s.length !== 1) return null;
     const id = s[0];
     const f = <T extends { id: number }>(xs: T[]) => xs.find(x => x.id === id);
-    return { node: f(mm.nodes), member: f(mm.members), shape: f(mm.shapes), support: f(mm.supports), load: f(mm.loads), part: f(mm.parts ?? []), contact: f(mm.contacts ?? []), dm: f(mm.design_members ?? []) };
+    return { node: f(mm.nodes), member: f(mm.members), shape: f(mm.shapes), support: f(mm.supports), load: f(mm.loads), part: f(mm.parts ?? []), contact: f(mm.contacts ?? []), dm: f(mm.design_members ?? []), setup: !!(f(mm.sets ?? []) || f(mm.refs ?? []) || f(mm.springs ?? [])) };
   });
   const title = () => {
     const mm = m(); if (!mm) return "";
@@ -709,6 +722,7 @@ export const Inspector = () => {
           <Show when={one()?.part}>{p => <PartInsp p={p()} m={mm()} />}</Show>
           <Show when={one()?.contact}>{c => <ContactInsp c={c()} m={mm()} />}</Show>
           <Show when={one()?.dm}>{d => <Suspense><DMInsp d={d()} m={mm()} /></Suspense>}</Show>
+          <Show when={one()?.setup}><Suspense><SetupInsp id={sel()[0]} m={mm()} /></Suspense></Show>
           <Show when={!sel().length && edgeSel()}>{e => <EdgeInsp m={mm()} e={e()} />}</Show>
           <Show when={!sel().length && !edgeSel() && cad()?.features.some(x => x.id === selFeature())}><FeatureInsp id={selFeature()!} /></Show>
           <Show when={!sel().length && !edgeSel() && !cad()?.features.some(x => x.id === selFeature())}>

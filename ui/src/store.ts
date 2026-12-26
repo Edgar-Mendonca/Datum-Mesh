@@ -160,7 +160,7 @@ const withCase = (op: any): any => {
 
 // ---------- editing ----------
 /** An edit in words, for the bottom panel (0.9.1, the user: every step kept). */
-const ITEM: Record<string, string> = { Node: "a node", Member: "a member", Shape: "a shape", Section: "a section", Material: "a material", Support: "a support", Load: "a load", Case: "a load case", Combo: "a combination", Step: "an analysis step", Part: "a part", Contact: "a contact" };
+const ITEM: Record<string, string> = { Node: "a node", Member: "a member", Shape: "a shape", Section: "a section", Material: "a material", Support: "a support", Load: "a load", Case: "a load case", Combo: "a combination", Step: "an analysis step", Part: "a part", Contact: "a contact", Set: "a set", Ref: "a reference point", Spring: "a spring" };
 export const describeOp = (op: any): string => {
   if (!op || typeof op !== "object") return "Changed the model";
   if (op.Batch) return op.Batch.length === 1 ? describeOp(op.Batch[0]) : `${op.Batch.length} changes at once`;

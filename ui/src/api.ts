@@ -27,17 +27,26 @@ export interface Plate { plane: "xy" | "zy" | "xz"; depth: number; t: number }
 export interface Shape { id: number; name: string; hole: boolean; material: number; geom: Geom; plate?: Plate; part?: number }
 /** A part of an assembly (0.6.0): its sketch (shapes with this part) extruded by depth, or revolved by angle (rad) when above zero; turned about x, y, z (rad), then moved by at (m). */
 export interface Part { id: number; name: string; depth: number; angle: number; material: number; at: P3; turn: P3; size: number; /** Where the sweep starts (0.6.3): along z, or an angle when turned. */ from?: number }
-export type Target = { on: "face"; face: number } | { on: "node"; id: number } | { on: "member"; id: number } | { on: "edge"; shape: number; edge: number } | { on: "point"; x: number; y: number } | { on: "body" } | { on: "end"; front: boolean } | { on: "line"; shape: number; edge: number; at: number } | { on: "plate"; shape: number } | { on: "partend"; part: number; front: boolean } | { on: "missing"; name: string };
+export type Target = { on: "face"; face: number } | { on: "node"; id: number } | { on: "member"; id: number } | { on: "edge"; shape: number; edge: number } | { on: "point"; x: number; y: number } | { on: "body" } | { on: "end"; front: boolean } | { on: "line"; shape: number; edge: number; at: number } | { on: "plate"; shape: number } | { on: "partend"; part: number; front: boolean } | { on: "missing"; name: string } | { on: "set"; id: number } | { on: "ref"; id: number };
 export type SupportKind =
   | { kind: "fixed" } | { kind: "pinned" } | { kind: "rollerx" } | { kind: "rollery" } | { kind: "roller" } | { kind: "symmetry" }
-  | { kind: "spring"; kx: number; ky: number; kr: number; kz?: number; krx?: number; kry?: number } | { kind: "temperature"; t: number } | { kind: "hold"; x: boolean; y: boolean; z: boolean };
+  | { kind: "spring"; kx: number; ky: number; kr: number; kz?: number; krx?: number; kry?: number } | { kind: "temperature"; t: number } | { kind: "hold"; x: boolean; y: boolean; z: boolean; rx?: boolean; ry?: boolean; rz?: boolean };
 export interface Support { id: number; at: Target; kind: SupportKind }
 export type LoadKind =
   | { kind: "force"; fx: number; fy: number; fz?: number } | { kind: "moment"; m: number; mx?: number; my?: number } | { kind: "dist"; w1: number; w2: number; dir: "y" | "x" | "z" | "local" }
   | { kind: "patch"; w1: number; w2: number; dir: "y" | "x" | "z" | "local"; from: number; to: number; projected?: boolean } | { kind: "concentrated"; f: number; dir: "y" | "x" | "z" | "local"; at: number }
   | { kind: "pressure"; p: number } | { kind: "traction"; fx: number; fy: number; total: boolean; fz?: number } | { kind: "bearing"; fx: number; fy: number } | { kind: "gravity"; gx: number; gy: number; gz?: number }
-  | { kind: "warming"; dt: number } | { kind: "flux"; q: number } | { kind: "convection"; h: number; t_inf: number } | { kind: "heat"; q: number } | { kind: "mass"; m: number } | { kind: "settlement"; dx: number; dy: number; dz?: number } | { kind: "remote"; at: [number, number, number]; f: [number, number, number]; m: [number, number, number] } | { kind: "velocity"; v: [number, number, number] };
+  | { kind: "warming"; dt: number } | { kind: "flux"; q: number } | { kind: "convection"; h: number; t_inf: number } | { kind: "heat"; q: number } | { kind: "mass"; m: number; inertia?: P3; offset?: P3 } | { kind: "settlement"; dx: number; dy: number; dz?: number } | { kind: "remote"; at: [number, number, number]; f: [number, number, number]; m: [number, number, number] } | { kind: "velocity"; v: [number, number, number] };
 export interface Load { id: number; at: Target; kind: LoadKind; case?: number }
+/** 0.11.1: a named set (faces by their lasting names; a frame's nodes and members), a reference
+ * point tied to faces, and a spring and dashpot from a point to the ground (b = 0) or another point. */
+export interface NamedSet { id: number; name: string; faces?: string[]; nodes?: number[]; members?: number[] }
+export interface RefPoint { id: number; name: string; at: P3; on: Target; coupling: "rigid" | "distributing" }
+export interface Spring { id: number; name: string; a: number; b: number; k: number[]; c: number[] }
+/** A set's name matches its face, and every piece of it once split (`name#…`). */
+export const nameMatch = (stored: string, face: string) => face === stored || face.startsWith(stored + "#");
+/** The faces of the mesh a set holds. */
+export const setFaces = (m: Model, id: number) => { const s = (m.sets ?? []).find(x => x.id === id); return s && m.volume ? m.volume.faces.map((f, i) => (s.faces ?? []).some(n => nameMatch(n, f.name)) ? i : -1).filter(i => i >= 0) : []; };
 /** Contact between two faces of meshed solids (0.8.0): `a` kept out of `b`, Coulomb friction. */
 export interface Contact { id: number; a: Target; b: Target; friction: number }
 export interface ContactOut { id: number; force: P3; normal: number; friction: number; touching: number; sliding: number; nodes: number; max_pressure: number; max_overlap: number }
@@ -67,7 +76,7 @@ export interface MeshSettings { size: number; order: number; min_angle: number; 
 export interface VolPreview { order: number; elements: number; nodes: number; material: number; source: string; faces: { name: string; facets: number; area: number }[]; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][] }; tface: number[]; quality?: Quality }
 export interface Model {
   display_groups?: DisplayGroup[];
-  format: number; name: string; notes: string; analysis: Analysis; units: "SI" | "US"; grid: number; thickness: number; t_ref: number; revolve?: number; rigid_floors?: boolean; /** 0.10.24: shear deformation in beams (Timoshenko). */ shear?: boolean; study?: string; volume?: VolPreview; parts?: Part[]; contacts?: Contact[]; assembly?: VolPreview & { targets: (Target | null)[]; face_part: number[]; ties: number }; assembly_error?: string; /** Each part's exact volume, m³ (0.6.3). */ part_volume?: Record<string, number>; cases?: Case[]; combos?: Combo[]; combo_rule?: ComboRule; design_members?: DesignMember[]; check_settings?: { k: number; span_ratio: number; drift: number }; steps?: Step[]; /** 0.10.14: a material for a modelled solid, by its name. */ body_mats?: [string, number][];
+  format: number; name: string; notes: string; analysis: Analysis; units: "SI" | "US"; grid: number; thickness: number; t_ref: number; revolve?: number; rigid_floors?: boolean; /** 0.10.24: shear deformation in beams (Timoshenko). */ shear?: boolean; study?: string; volume?: VolPreview; parts?: Part[]; contacts?: Contact[]; assembly?: VolPreview & { targets: (Target | null)[]; face_part: number[]; ties: number }; assembly_error?: string; /** Each part's exact volume, m³ (0.6.3). */ part_volume?: Record<string, number>; cases?: Case[]; combos?: Combo[]; combo_rule?: ComboRule; design_members?: DesignMember[]; check_settings?: { k: number; span_ratio: number; drift: number }; steps?: Step[]; /** 0.10.14: a material for a modelled solid, by its name. */ body_mats?: [string, number][]; sets?: NamedSet[]; refs?: RefPoint[]; springs?: Spring[];
   nodes: Node[]; members: Member[]; shapes: Shape[]; sections: Section[]; materials: Material[]; supports: Support[]; loads: Load[];
   mesh: MeshSettings; next: number;
 }
@@ -141,7 +150,7 @@ export interface SolidHeatResults {
 export const solidDisp = (r: SolidResults | SolidHeatResults): P3[] => r.kind === "solid" ? r.disp : r.surface.nodes.map(() => [0, 0, 0] as P3);
 export interface SolidResults {
   kind: "solid"; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][] }; disp: P3[]; fields: Field3[]; contact?: ContactOut[]; history?: { t: number[]; umax: number[]; kinetic: number[]; strain: number[]; work: number[]; dt: number; dt_stable: number; steps: number; peak: number };
-  reactions: { support: number; f: P3 }[]; applied: number[]; reacted: number[]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[];
+  reactions: { support: number; f: P3; m?: P3 }[]; /** 0.11.1: the reference points' movements and turns. */ points?: { id: number; at: P3; u: P3; turn: P3 }[]; applied: number[]; reacted: number[]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[];
   elements: number; nodes: number; layers: number; order: number; size: number; quality: Quality;
   /** Every node, its movement and field values (in the order of `fields`), and tetrahedra: for the cutting plane. */
   volume?: { nodes: P3[]; disp: P3[]; tets: [number, number, number, number][]; v: number[][] };
@@ -190,7 +199,7 @@ export type ModeResults = { kind: "frame"; modes: FrameMode[]; equations: number
   | { kind: "buckle"; modes: FrameBuckle[]; bars: BarBuckle[]; warnings: string[]; equations: number; iterations: number; ms: number }
   | { kind: "space"; modes: SpaceMode[]; plates?: [P3[], [number, number, number][]]; equations: number; iterations: number; ms: number; warnings: string[] }
   | { kind: "buckle3"; modes: SpaceBuckle[]; bars: BarBuckle[]; warnings: string[]; equations: number; iterations: number; ms: number }
-  | { kind: "solid"; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][] }; modes: { f: number; disp: P3[] }[]; equations: number; iterations: number; ms: number; warnings: string[] };
+  | { kind: "solid"; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][] }; modes: { f: number; disp: P3[] }[]; equations: number; iterations: number; ms: number; warnings: string[]; /** 0.11.1: each mode's damping ratio from the dashpots. */ damping?: number[] };
 /** 3D frames (0.2.6): a mode or buckled shape with six movements per node and 3D member shapes. */
 export interface SpaceMode { f: number; disp: number[][]; members: { id: number; d: P3[] }[]; plate_disp?: P3[] }
 export interface SpaceBuckle { lambda: number; disp: number[][]; members: { id: number; d: P3[] }[] }

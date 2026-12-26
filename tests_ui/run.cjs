@@ -894,7 +894,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.tabs > button:text-is("Interactions")'); await p.waitForTimeout(100);
   check("Interactions: Contact needs two solids, so it is off for one (0.10.1)", await p.$eval('.ribbon button[title^="Let two touching solids"]', el => el.disabled) && (await p.$$(".ribbon .grp.planned")).length >= 1);
   const icoming = await p.$$eval(".ribbon .grp.planned button.rb.planned", els => els.map(e => e.textContent));
-  check("Interactions shows tie, coupling and contact pairs as planned buttons (0.10.1, 0.10.3)", ["Tie", "Coupling", "Find Contact Pairs"].every(x => icoming.some(t => t.startsWith(x))), JSON.stringify(icoming));
+  check("Interactions shows tie and contact pairs as planned buttons, and not Coupling, built in 0.11.1 (0.10.1, 0.10.3)", ["Tie", "Find Contact Pairs"].every(x => icoming.some(t => t.startsWith(x))) && !icoming.some(t => t.startsWith("Coupling")), JSON.stringify(icoming));
   await p.click('.tabs > button:text-is("Materials")'); await p.waitForTimeout(100);
   check("the bar above the view follows the tab: the materials on Materials (0.10.1)", (await p.$$('.ctxbar [data-ctx="materials"]')).length === 1 && (await p.$$('.ctxbar [data-ctx="steps"]')).length === 0);
   await p.click('.tabs > button:text-is("Analysis")'); await p.waitForTimeout(100);
@@ -1102,8 +1102,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => { window.__modesKey = null; });
   const emb = await p.textContent(".legend").catch(() => "");
   check("an imported mesh's natural frequencies are listed under the 3D view", emb.includes("Natural frequencies") && (await p.$$(".legend .modelist button")).length === fix.elbow_modes.modes.length, emb.slice(0, 160));
-  await stepHead(1); await p.click('.ribbon button[title="STEP options"]'); await p.waitForTimeout(150);
-  check("a 3D solid's Import offers STEP, mesh files and a DXF section (0.7.6)", (await p.textContent(".menu")).includes("STEP file") && (await p.textContent(".menu")).includes("Mesh file") && (await p.textContent(".menu")).includes("DXF section"));
+  await stepHead(1); await p.click('.ribbon button[title="Model File options"]'); await p.waitForTimeout(150);
+  check("a 3D solid's Import offers STEP, IGES, FreeCAD and Rhino files, mesh files and a DXF section (0.7.6; 0.11.1)", (await p.textContent(".menu")).includes("STEP, IGES, FreeCAD or Rhino file") && (await p.textContent(".menu")).includes("Mesh file") && (await p.textContent(".menu")).includes("DXF section"));
   await p.click('.menu button:has-text("millimetres")').catch(() => {}); await p.waitForTimeout(250);
   if (await p.$('.dlg button:has-text("Don\'t save")')) await p.click('.dlg button:has-text("Don\'t save")');
   await p.waitForTimeout(300);
@@ -2042,6 +2042,55 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.waitForTimeout(200);
   await p.click('.ribbon button:has-text("Remote Force")'); await p.waitForTimeout(100);
   check("Remote Force waits for a face", (await p.textContent("body")).includes("Click a face of the mesh"));
+  {
+    // 0.11.1: the setup essentials on a meshed solid: reference points, springs and dampers,
+    // point masses and named sets, each a tool or a dialog that sends its edit to the engine.
+    check("Supports & Loads on a meshed solid offers Reference Point, Distributing Point, Spring or Damper and Point Mass (0.11.1)", (await Promise.all(["Click a face: a point at its middle", "Click a face: a point whose force", "A spring and dashpot from", "A mass on a reference point"].map(t => p.$$(`.ribbon button[title^="${t}"]`)))).every(x => x.length === 1));
+    await p.click('.ribbon button:has-text("Reference Point")'); await p.waitForTimeout(100);
+    check("Reference Point waits for a face (0.11.1)", (await p.textContent("body")).includes("Click a face of the mesh"));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(80);
+    await p.click('.ribbon button:has-text("Spring or Damper")'); await p.waitForTimeout(200);
+    check("Spring or Damper without a reference point says to add one first (0.11.1)", (await p.textContent("body")).includes("A spring starts at a reference point"));
+    // The model with a reference point, a spring to the ground and a set, as the engine returns it.
+    await p.evaluate(mm => { const c = { m: mm, path: null, dirty: true, undo: true, redo: false, created: [], warnings: [] }; window.__cur = { ...c, m: { ...c.m, refs: [{ id: 801, name: "RP1", at: [0.01, 0.02, 0], on: { on: "face", face: 0 }, coupling: "rigid" }], springs: [{ id: 802, name: "Spring 1", a: 801, b: 0, k: [1e6, 1e6, 1e6, 0, 0, 0], c: [20, 20, 20, 0, 0, 0] }], sets: [{ id: 803, name: "Top", faces: [c.m.volume.faces[1].name] }], next: 900 } }; }, fix.cad.meshed_model);
+    await stepHead(4); await p.waitForTimeout(150);
+    check("the Mesh step of a meshed solid offers Sets (0.11.1)", (await p.$$('.ribbon button:has-text("Sets")')).length >= 1);
+    await p.click('.ribbon button[title^="Named groups of faces"]'); await p.waitForTimeout(200);
+    check("Sets opens its dialog with a name for the new set (0.11.1)", (await p.textContent(".dlg header")).includes("Sets") && !!(await p.$(".dlg input")));
+    await p.fill(".dlg input", "Bolt holes"); await p.click('.dlg footer .btn.pri'); await p.waitForTimeout(250);
+    const so = await lastOp();
+    check("New Set sends a set of faces with its name, then waits for faces (0.11.1)", so?.Add?.item?.Set?.name === "Bolt holes" && Array.isArray(so.Add.item.Set.faces) && (await p.textContent("body")).includes("Click a face of the mesh"), JSON.stringify(so));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(80);
+    await stepHead(3); await p.waitForTimeout(150);
+    check("the tree lists the reference point and the spring under Reference points (0.11.1)", (await p.textContent(".tree")).includes("Reference points") && (await p.textContent(".tree")).includes("RP1") && (await p.textContent(".tree")).includes("Spring 1"));
+    await p.click('.tree .ti:has(span:text-is("RP1"))'); await p.waitForSelector('.insp .iprow:has(label:text-is("Coupling")) select', { timeout: 5000 }).catch(() => null); await p.waitForTimeout(150);
+    check("a reference point's card shows its coupling and what to put on it (0.11.1)", (await p.textContent(".insp")).includes("Coupling") && (await p.$$('.insp button:has-text("Point Mass")')).length === 1);
+    await p.selectOption('.insp .iprow:has(label:text-is("Coupling")) select', "distributing"); await p.waitForTimeout(200);
+    const co = await lastOp();
+    check("changing the coupling sends the point with a distributing coupling (0.11.1)", co?.Set?.item?.Ref?.coupling === "distributing" && co.Set.item.Ref.id === 801, JSON.stringify(co));
+    await p.click('.tree .ti:has(span:text-is("RP1"))'); await p.waitForSelector('.insp button:has-text("Fix")', { timeout: 5000 }).catch(() => null);
+    await p.click('.insp button:has-text("Fix")'); await p.waitForTimeout(200);
+    const fo = await lastOp();
+    check("Fix on a reference point sends a fixed support on it (0.11.1)", fo?.Add?.item?.Support?.at?.on === "ref" && fo.Add.item.Support.at.id === 801 && fo.Add.item.Support.kind.kind === "fixed", JSON.stringify(fo));
+    await p.click('.tree .ti:has(span:text-is("RP1"))'); await p.waitForTimeout(200);
+    await p.click('.ribbon button:has-text("Point Mass")'); await p.waitForTimeout(200);
+    check("Point Mass asks for the point and the mass (0.11.1)", (await p.textContent(".dlg header")).includes("Point mass") && (await p.$$(".dlg select")).length === 1);
+    await p.click('.dlg footer .btn.pri'); await p.waitForTimeout(250);
+    const mo = await lastOp();
+    check("Point Mass sends a mass load on the reference point (0.11.1)", mo?.Add?.item?.Load?.kind?.kind === "mass" && mo.Add.item.Load.at.on === "ref" && mo.Add.item.Load.kind.m === 10, JSON.stringify(mo));
+    await p.click('.ribbon button:has-text("Spring or Damper")'); await p.waitForTimeout(200);
+    await p.fill('.dlg tr:has-text("Damping") input', "20"); await p.click('.dlg footer .btn.pri'); await p.waitForTimeout(250);
+    const sg = await lastOp();
+    check("Spring or Damper sends a spring and dashpot from the point to the ground (0.11.1)", sg?.Add?.item?.Spring?.a === 801 && sg.Add.item.Spring.b === 0 && sg.Add.item.Spring.k[0] === 1e6 && sg.Add.item.Spring.c[1] === 20, JSON.stringify(sg));
+    await p.click('.tree .ti:has(span:text-is("Spring 1"))'); await p.waitForTimeout(400);
+    check("a spring's card shows its stiffness and damping in each direction (0.11.1)", (await p.$$eval('.insp .iprow label', ls => [ls.filter(l => l.textContent.startsWith("k ")).length, ls.filter(l => l.textContent.startsWith("c ")).length].join())) === "6,6");
+    await p.click('.tree .ti:has(span:text-is("Top"))'); await p.waitForSelector('.insp button:has-text("Pick Faces")', { timeout: 5000 }).catch(() => null);
+    check("a set's card lists its faces by name and offers Pick Faces and loads on it (0.11.1)", (await p.$$('.insp button:has-text("Pick Faces")')).length === 1 && (await p.$$('.insp button:has-text("Pressure")')).length === 1);
+    await p.click('.insp button:has-text("Pressure")'); await p.waitForTimeout(200);
+    const po = await lastOp();
+    check("Pressure on a set sends a pressure on the set (0.11.1)", po?.Add?.item?.Load?.at?.on === "set" && po.Add.item.Load.at.id === 803 && po.Add.item.Load.kind.kind === "pressure", JSON.stringify(po));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(80);
+  }
   await stepHead(4); await p.waitForTimeout(200);
   check("the Mesh step of a modelled solid offers Finer Near a Face (0.7.7)", (await p.$$('.ribbon button:has-text("Finer Near a Face")')).length === 1);
   await p.keyboard.press("Escape");

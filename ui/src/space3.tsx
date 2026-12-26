@@ -92,7 +92,7 @@ export const PlaneBar = () => {
   // A solid made with the modelling tools has no section to draw on (0.7.2): always the 3D view.
   createEffect(() => { const m = model(); if (solid() && m && !m.volume && !m.parts?.length && !m.shapes.length && plane() !== "3d") setPlane("3d"); });
   const full = () => (model()?.revolve ?? 0) >= Math.PI * 2 - 1e-9;
-  const placing = () => model()?.analysis === "solidheat" ? ["sup:temperature", "load:flux", "load:convection"].includes(tool()) : (tool().startsWith("sup:") && !["sup:temperature", "sup:rollerx", "sup:rollery", "sup:spring"].includes(tool())) || ["load:pressure", "load:traction", "load:remote"].includes(tool());
+  const placing = () => model()?.analysis === "solidheat" ? ["sup:temperature", "load:flux", "load:convection"].includes(tool()) : (tool().startsWith("sup:") && !["sup:temperature", "sup:rollerx", "sup:rollery", "sup:spring"].includes(tool())) || ["load:pressure", "load:traction", "load:remote", "ref:rigid", "ref:distributing"].includes(tool()) || tool().startsWith("set:");
   return (<>
     <Show when={solid() && model()?.volume && (model()!.volume!.source !== "geometry" || showMesh())}>{(() => { const v = () => model()!.volume!; return <div class="planebar">
       <Show when={v().source === "geometry"} fallback={<><span class="seg"><button class="on" title="The imported mesh in 3D: turn it with the left button, pan with the right, zoom with the wheel">3D</button></span>

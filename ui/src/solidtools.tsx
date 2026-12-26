@@ -115,7 +115,7 @@ export const massDialog = async () => {
   </Dialog>);
 };
 
-/** A STEP file's solids into the design. */
+/** A STEP, IGES, FreeCAD or Rhino file's solids into the design (0.11.1: the last three too). */
 export const importStep = async () => {
   pick3(null);
   try {

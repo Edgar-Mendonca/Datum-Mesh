@@ -38,6 +38,15 @@ const PARTS: Kind[] = ["plane", "solid"];
 const FRAMES: Kind[] = ["frame", "space"];
 
 export const FEATS: Feat[] = [
+  { id: "sets", label: "Sets", icon: "list", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: ["plane"],
+    what: "Named groups of nodes, elements, faces or parts, to load, support or show together, in plane parts (meshed solids and frames have them from 0.11.1).",
+    fields: [{ k: "text", l: "Name", v: "Set-1" }, { k: "choice", l: "Of", o: ["Nodes", "Elements", "Faces", "Parts"] }, { k: "pick", l: "Members", what: "items in the view" }] },
+  { id: "coupling", label: "Coupling", icon: "pin", step: 3, tab: "interactions", group: "Interactions", v: "0.11", for: ["plane"],
+    what: "Join an edge to a reference point: rigidly (kinematic), or spreading the point's load over the edge (distributing), in plane parts (meshed solids have it from 0.11.1).",
+    fields: [{ k: "pick", l: "Reference point", what: "a reference point" }, { k: "pick", l: "Face", what: "faces" }, { k: "choice", l: "Kind", o: ["Kinematic (the face moves rigidly)", "Distributing (the load spread)"] }, { k: "table", l: "Directions joined", cols: ["x", "y", "z", "θx", "θy", "θz"], rows: [["✓", "✓", "✓", "✓", "✓", "✓"]] }] },
+  { id: "springel", label: "Spring or Damper", icon: "spring", step: 1, tab: "geometry", group: "Members", v: "0.11", for: [...FRAMES, "plane"],
+    what: "A spring (stiffness) or a damper (viscous) between two points, or from a point to the ground, in frames and plane parts (meshed solids have it on reference points from 0.11.1).",
+    fields: [{ k: "choice", l: "Kind", o: ["Spring", "Damper", "Spring and damper"] }, { k: "pick", l: "Between", what: "two points, or a point and the ground" }, { k: "num", l: "Stiffness", u: "kN/m" }, { k: "num", l: "Damping", u: "kN·s/m" }, { k: "choice", l: "Direction", o: ["Along the line", "x", "y", "z"] }] },
   // ---------- 1. Geometry ----------
   { id: "mate", label: "Place Against", icon: "move", step: 1, tab: "assembly", group: "Assembly", v: "0.11", for: SOLID,
     what: "Place a part against another: a face onto a face, two faces lined up, or held at a distance, instead of typing where it goes.",
@@ -45,9 +54,6 @@ export const FEATS: Feat[] = [
   { id: "cable", label: "Cable", icon: "truss", step: 1, tab: "geometry", group: "Members", v: "0.11", for: FRAMES,
     what: "A member that only pulls and sags under its own weight: stays, guys, hangers.",
     fields: [{ k: "pick", l: "From node to node", what: "two nodes" }, { k: "num", l: "Area", u: "mm²" }, { k: "num", l: "Pretension", u: "kN" }, { k: "num", l: "Sag at the middle", u: "mm" }] },
-  { id: "springel", label: "Spring or Damper", icon: "spring", step: 1, tab: "geometry", group: "Members", v: "0.11", for: STRUCT,
-    what: "A spring (stiffness) or a damper (viscous) between two points, or from a point to the ground.",
-    fields: [{ k: "choice", l: "Kind", o: ["Spring", "Damper", "Spring and damper"] }, { k: "pick", l: "Between", what: "two points, or a point and the ground" }, { k: "num", l: "Stiffness", u: "kN/m" }, { k: "num", l: "Damping", u: "kN·s/m" }, { k: "choice", l: "Direction", o: ["Along the line", "x", "y", "z"] }] },
   { id: "ortho", label: "Orthotropic", icon: "material", step: 2, tab: "properties", group: "Material models", v: "0.11", for: [...PARTS, "heat"],
     what: "A material stiffer one way than another: wood, rolled sheet, fibre layers; and heat conducted more one way.",
     fields: [{ k: "num", l: "E₁", u: "MPa" }, { k: "num", l: "E₂", u: "MPa" }, { k: "num", l: "E₃", u: "MPa" }, { k: "num", l: "ν₁₂" }, { k: "num", l: "ν₁₃" }, { k: "num", l: "ν₂₃" }, { k: "num", l: "G₁₂", u: "MPa" }, { k: "num", l: "G₁₃", u: "MPa" }, { k: "num", l: "G₂₃", u: "MPa" }, { k: "choice", l: "Directions", o: ["The model's axes", "A part's own axes", "Along a picked edge"] }] },
@@ -122,9 +128,6 @@ export const FEATS: Feat[] = [
   { id: "tie", label: "Tie", icon: "union", step: 3, tab: "interactions", group: "Interactions", v: "0.11", for: SOLID,
     what: "Glue two faces whose meshes do not match: they move together as one, without contact.",
     fields: [{ k: "pick", l: "Face of the first part", what: "a face" }, { k: "pick", l: "Face of the second part", what: "a face" }, { k: "num", l: "Gap it closes up to", u: "mm", v: "auto" }] },
-  { id: "coupling", label: "Coupling", icon: "pin", step: 3, tab: "interactions", group: "Interactions", v: "0.11", for: [...SOLID, "plane"],
-    what: "Join a face to a reference point: rigidly (kinematic), or spreading the point's load over the face (distributing).",
-    fields: [{ k: "pick", l: "Reference point", what: "a reference point" }, { k: "pick", l: "Face", what: "faces" }, { k: "choice", l: "Kind", o: ["Kinematic (the face moves rigidly)", "Distributing (the load spread)"] }, { k: "table", l: "Directions joined", cols: ["x", "y", "z", "θx", "θy", "θz"], rows: [["✓", "✓", "✓", "✓", "✓", "✓"]] }] },
   { id: "rigid", label: "Rigid Body", icon: "solid", step: 3, tab: "interactions", group: "Interactions", v: "0.11", for: SOLID,
     what: "A part that moves without changing shape, led by its reference point: a punch, a die, a wall.",
     fields: [{ k: "pick", l: "Part", what: "a part" }, { k: "pick", l: "Reference point", what: "a reference point" }] },
@@ -142,9 +145,6 @@ export const FEATS: Feat[] = [
   { id: "convergence", label: "Convergence Study", icon: "curve", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
     what: "Solve the same model at several element sizes and graph a result against the size: how fine is fine enough.",
     fields: [{ k: "table", l: "Element sizes", cols: ["Size (mm)"], rows: [["8"], ["4"], ["2"], ["1"]] }, { k: "pick", l: "Result at", what: "a point" }, { k: "choice", l: "Result", o: ["Von Mises stress", "Displacement"] }] },
-  { id: "sets", label: "Sets", icon: "list", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: STRUCT,
-    what: "Named groups of nodes, elements, faces or parts, to load, support or show together.",
-    fields: [{ k: "text", l: "Name", v: "Set-1" }, { k: "choice", l: "Of", o: ["Nodes", "Elements", "Faces", "Parts"] }, { k: "pick", l: "Members", what: "items in the view" }] },
 
   // ---------- 5. Solve ----------
   { id: "jobs", label: "Job Queue", icon: "list", step: 5, tab: "solve", group: "Jobs", v: "0.11", for: ALL,
@@ -243,9 +243,6 @@ export const FEATS: Feat[] = [
   { id: "hydro", label: "Water Pressure", icon: "pressure", step: 3, tab: "loads", group: "More loads", v: "0.11", for: PARTS,
     what: "Pressure that grows with depth below a water level: tanks, dams, walls.",
     fields: [{ k: "pick", l: "Faces or edges", what: "faces" }, { k: "num", l: "Water level", u: "m", v: "3" }, { k: "num", l: "Density", u: "kg/m³", v: "1000" }] },
-  { id: "remote", label: "Force at a Point Away", icon: "force", step: 3, tab: "loads", group: "More loads", v: "0.11", for: SOLID,
-    what: "A force or moment at a point off the solid, carried onto a face as a lever arm would carry it.",
-    fields: [{ k: "pick", l: "Face", what: "a face" }, { k: "table", l: "Point", cols: ["x", "y", "z"], rows: [["0", "0", "100"]] }, { k: "table", l: "Force and moment", cols: ["Fx", "Fy", "Fz", "Mx", "My", "Mz"] }] },
   // Interactions
   { id: "findpairs", label: "Find Contact Pairs", icon: "search", step: 3, tab: "interactions", group: "Contact", v: "0.11", for: SOLID,
     what: "Find every pair of faces that touch or nearly touch, and make each a contact, a tie or nothing.",

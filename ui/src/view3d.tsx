@@ -18,7 +18,7 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { LineSegments2 } from "three/examples/jsm/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
-import { Model, SpaceMember, Target, clean, isSolidA, solidDisp, invoke } from "./api";
+import { Model, SpaceMember, Target, clean, isSolidA, solidDisp, invoke, setFaces } from "./api";
 import { solved, sketch, sketchPick, setSketchPick, model, sel, setSel, tool, setTool, act, spaceRes, stale, show, themeTick, opts, toast, setEdgeSel, modes, modeOn, modeSel, phase, solidRes, shownLoad } from "./store";
 import { palette, nb, curField, rangeOf, outsideGrey, GREY, solidMask, shownVals } from "./parts";
 import { outline, edgePts, inside } from "./geom";
@@ -641,8 +641,11 @@ export const View3D = () => {
     }
     // Supported and loaded faces outlined: green for supports, red for loads.
     const selSet = new Set(sel());
-    const faceLines = (at: Target, colour: string) => {
+    const faceLines = (at: Target, colour: string): void => {
       const pts: number[] = [];
+      // 0.11.1: a set's faces (by their lasting names) and a reference point's faces.
+      if (at.on === "set") { for (const f of setFaces(m, at.id)) faceLines({ on: "face", face: f }, colour); return; }
+      if (at.on === "ref") return;
       if ((!asm && at.on === "edge") || at.on === "line") {
         const s = m.shapes.find(x => x.id === at.shape); if (!s) return;
         const ps = edgePts(s.geom, at.edge, tol) as [number, number][];
@@ -680,6 +683,15 @@ export const View3D = () => {
     };
     for (const s of m.supports) faceLines(s.at, selSet.has(s.id) ? accent : green);
     for (const l of m.loads.filter(x => shownLoad(m, x))) faceLines(l.at, selSet.has(l.id) ? accent : load);
+    // 0.11.1: reference points, a dot joined to the middle of their faces; green when held.
+    for (const r of m.refs ?? []) {
+      const held = m.supports.some(x => x.at.on === "ref" && x.at.id === r.id) || (m.springs ?? []).some(x => x.a === r.id || x.b === r.id);
+      const col = new THREE.Color(selSet.has(r.id) ? accent : held ? green : load);
+      const span = vp ? Math.max(...[0, 1, 2].map(j => Math.max(...vp.surface.nodes.map(q => q[j])) - Math.min(...vp.surface.nodes.map(q => q[j])))) : 0.1;
+      const fs = r.on.on === "face" ? [r.on.face] : r.on.on === "set" ? setFaces(m, r.on.id) : [];
+      for (const f of fs) world.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...r.at), new THREE.Vector3(...faceCentre(f))]), new THREE.LineDashedMaterial({ color: col, dashSize: span * 0.02, gapSize: span * 0.015 })).computeLineDistances());
+      const dot = new THREE.Mesh(new THREE.OctahedronGeometry(span * 0.018), new THREE.MeshBasicMaterial({ color: col })); dot.position.set(...r.at); world.add(dot);
+    }
     // Remote forces (0.7.7): an arrow at the point, and a line from it to the face's centre.
     for (const l of m.loads) {
       if (l.kind.kind !== "remote" || l.at.on !== "face" || !shownLoad(m, l)) continue;
@@ -1113,6 +1125,23 @@ export const View3D = () => {
         const base = m.mesh.size > 0 ? m.mesh.size : (await invoke<number>("cad_auto_size")) * 1e-3;
         await C.meshSettings({ refine: had ? m.mesh.refine.filter(r => !(r.at.on === "face" && r.at.face === f.face)) : [...m.mesh.refine, { at: f, size: base / 4 }] });
         if (geoMesh()) { setMeshOld(true); await meshSolids(); }
+        return;
+      }
+      // 0.11.1: a reference point tied to the face clicked (rigidly, or distributing), at its middle.
+      if ((t === "ref:rigid" || t === "ref:distributing") && model()?.volume) {
+        const f = pickFace(e.clientX - rc.left, e.clientY - rc.top);
+        if (!f || f.on !== "face") return toast("Click a face of the meshed solid to tie a reference point to it.");
+        const o = await act({ Add: { item: { Ref: { id: 0, name: "", at: faceCentre(f.face), on: f, coupling: t.slice(4) } } } });
+        if (o?.created.length) { setSel(o.created); setTool("select"); }
+        return;
+      }
+      // 0.11.1: a set's faces: a click adds the face (by its lasting name), a second takes it off.
+      if (t.startsWith("set:") && model()?.volume) {
+        const f = pickFace(e.clientX - rc.left, e.clientY - rc.top), m = model()!, st = (m.sets ?? []).find(x => x.id === +t.slice(4));
+        if (!st) { setTool("select"); return; }
+        if (!f || f.on !== "face") return toast("Click a face of the solid to put it in the set; click it again to take it out.");
+        const name = m.volume!.faces[f.face].name, has = (st.faces ?? []).includes(name);
+        await act({ Set: { item: { Set: { ...st, faces: has ? st.faces!.filter(x => x !== name) : [...(st.faces ?? []), name] } } } });
         return;
       }
       const at = pickFace(e.clientX - rc.left, e.clientY - rc.top);
