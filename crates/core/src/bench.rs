@@ -4361,7 +4361,7 @@ pub fn timings() -> Vec<Timing> {
     let tall = building(10, 12, 8);
     time("3D building frame, 10 × 8 bays, 12 storeys: solve", 10_000.0, &mut || crate::space::solve(&tall).unwrap().stats.equations);
     time("3D building frame, 10 × 8 bays, 12 storeys: 6 natural frequencies", 10_000.0, &mut || crate::space::modes(&tall, 6).unwrap().equations);
-    // 0.11.2: a cantilever 2 × 0.2 × 0.2 m in 40 × 8 × 8 20-node bricks (12 537 nodes), fixed at one end, pressed on top.
+    // 0.11.2: a cantilever 2 × 0.2 × 0.2 m in 40 × 8 × 8 20-node bricks (12 465 nodes), fixed at one end, pressed on top.
     let hex = {
         let mut m = Model::new(Analysis::Solid);
         m.volume = Some(Box::new(crate::solids::tet::hex_grid([40, 8, 8], 2, |q| [2.0 * q[0], 0.2 * q[1], 0.2 * q[2]]).unwrap()));
