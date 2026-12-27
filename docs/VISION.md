@@ -12,7 +12,7 @@ What it covers, in three layers:
 - nonlinear finite elements: large deflection, plasticity, rubber, dynamics, contact;
 - in time, general and explicit analysis: steps, explicit dynamics, impact.
 
-It is **not** a CAD program and not a pre-processor for other solvers. Geometry is drawn simply (sections, extrude, revolve, DXF) or comes in from other tools (meshes, and later CAD files through a separate mesher).
+It is not a full CAD program and not a pre-processor for other solvers. Its geometry engine models what is analysed (sketches, extrude, revolve, primitives, STEP files in and out), meshed by Gmsh, which runs as a separate program; meshes also come in from other tools.
 
 ## How it is built
 
@@ -70,4 +70,4 @@ After 0.4.3 the frames-and-structures side is complete; from 0.5 the same engine
 
 ## Size
 
-Datum Mesh itself stays small (under 5 MB today; the aim is to stay well under 20 MB as the engine grows). Optional add-ons (a mesher for CAD files) download separately.
+Datum Mesh itself stays small as the engine grows. The installer also carries Gmsh, the mesher for modelled solids (a separate GPL program, installed beside it), which is most of its size; the release checks the installer against a 150 MB budget.

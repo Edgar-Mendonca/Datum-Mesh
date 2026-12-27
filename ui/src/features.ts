@@ -93,7 +93,7 @@ export const FEATS: Feat[] = [
     what: "Heat and stress solved together, each changing the other (friction heating, hot forming).",
     fields: [{ k: "num", l: "Length of time", u: "s" }, { k: "num", l: "Time step", u: "s" }, { k: "check", l: "Heat from plastic work", on: true }, { k: "num", l: "Share of plastic work turned to heat", v: "0.9" }] },
   { id: "crash", label: "Crash", icon: "wave", step: 5, tab: "solve", group: "Planned analyses", v: "0.11", for: SOLID,
-    what: "Impact with yielding, contact and failure: parts crushed, folded and torn (impact already works for elastic solids).",
+    what: "Impact with yielding, contact and failure: parts crushed, folded and torn (explicit dynamics already works for elastic solids).",
     fields: [{ k: "num", l: "Length of time", u: "ms" }, { k: "check", l: "Contact everywhere (general)", on: true }, { k: "check", l: "Remove failed elements", on: true }, { k: "num", l: "Mass scaling: smallest step", u: "µs" }] },
   { id: "flowloads", label: "Loads from Datum Flow", icon: "dist", step: 3, tab: "loads", group: "Load generators", v: "1.0", for: [...PARTS, "heat"],
     what: "Pressures and temperatures from a Datum Flow result put on the part's faces as loads (fluid on structure and heat, one way first).",

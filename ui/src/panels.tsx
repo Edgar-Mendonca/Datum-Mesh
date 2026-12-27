@@ -166,7 +166,7 @@ const Row2 = (p: { icon: string; label: string; sub?: string; run?: () => void; 
 );
 const SUP_ICON: Record<string, string> = { fixed: "fixed", pinned: "pinned", rollerx: "roller", rollery: "roller", roller: "roller", symmetry: "symmetry", spring: "spring", temperature: "temp", hold: "roller" };
 const LOAD_ICON: Record<string, string> = { force: "force", moment: "moment", dist: "dist", patch: "memberpart", concentrated: "memberpoint", pressure: "pressure", traction: "edgeforce", bearing: "pin", gravity: "gravity", flux: "flux", convection: "convection", heat: "heatgen", warming: "temp", mass: "mass", settlement: "settle", remote: "force", velocity: "up" };
-const STEP_NAME: Record<string, string> = { linear: "Linear (small deflections)", newton: "Large deflection", arc: "Past limit loads", spectrum: "Response spectrum", history: "Time history", large: "Large deformation", largeplastic: "Crushing and collapse", explicit: "Impact (explicit dynamics)" };
+const STEP_NAME: Record<string, string> = { linear: "Linear (small deflections)", newton: "Large deflection", arc: "Past limit loads", spectrum: "Response spectrum", history: "Time history", large: "Large deformation", largeplastic: "Crushing and collapse", explicit: "Explicit dynamics (elastic)" };
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 // 0.7.1: the tree is laid out in numbered steps, in the order a model is made; each step's
@@ -603,7 +603,7 @@ const LoadInsp = (p: { l: Load; m: Model }) => {
       <p class="hint">{p.l.at.on === "face" ? "The face is moved by this much in the directions it moves (free in the others, like a smooth platen; add a support on it to hold those too). With a crushing step it is moved in increments and the force it takes is drawn against the movement." : "The support moves by this much in the directions it holds; the frame follows, and the forces it takes to make it are in the results."}</p></Show>
     <Show when={k().kind === "velocity"}>
       <Vec3 pre="v" q="vel" v={f("velocity").v} set={v => put({ ...f("velocity"), v })} hint="Down is −Z." />
-      <p class="hint">The solid's nodes (or this face's) start moving at this velocity in an explicit-dynamics step (Solve › Analysis › Impact): a part dropped or thrown, hitting a fixed face.</p></Show>
+      <p class="hint">The solid's nodes (or this face's) start moving at this velocity in an explicit-dynamics step (Solve › Analysis › Explicit dynamics (elastic)): a part dropped or thrown, linear and elastic.</p></Show>
     <Show when={k().kind === "remote"}>
       <Vec3 pre="At " q="coord" v={f("remote").at} set={v => put({ ...f("remote"), at: v })} />
       <Vec3 pre="F" q="force" v={f("remote").f} set={v => put({ ...f("remote"), f: v })} />

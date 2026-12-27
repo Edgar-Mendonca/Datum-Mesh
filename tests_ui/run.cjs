@@ -457,6 +457,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.tabs > button:text-is("Help")'); await p.click('.ribbon button[title="Verification"]'); await p.waitForTimeout(250);
   check("the window's text names no commercial product (Verification open)", named(await p.evaluate(() => document.body.innerText)).length === 0, named(await p.evaluate(() => document.body.innerText)).join());
   check("Help › Verification lists every benchmark, all passing", (await p.textContent(".dlg")).includes(`${fix.verification.length} of ${fix.verification.length} checks pass`));
+  check("Help › Verification gives each check's tolerance (0.11.3, audit DM-15)", (await p.$$(".dlg td.tol")).length === fix.verification.length && (await p.$eval(".dlg td.tol", el => el.textContent)) === fix.verification[0].tolerance.toExponential(0));
   check("Help › Verification says what failed (none) and lists what is not yet verified (0.10.6)", (await p.$eval(".dlg [data-failed]", el => el.getAttribute("data-failed"))) === "0" && (await p.$$(".dlg .gaps li")).length === fix.not_verified.length && fix.not_verified.length > 0);
   check("…and the proofs: tangents, Newton's order and threads (benchmark 41, 0.10.6)", (await p.textContent(".dlg")).includes("Newton's order of convergence") && (await p.textContent(".dlg")).includes("on one thread and on four"));
   check("Help › Verification shows the mesh convergence tables", (await p.$$(".dlg .conv table")).length === fix.verification.filter(x => x.steps.length).length && (await p.textContent(".dlg")).includes("NAFEMS LE1"));
@@ -1059,7 +1060,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("yield3d"); await p.waitForTimeout(400);
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const ysd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
-  check("a 3D solid's steps offer linear, elastic-plastic, crushing and collapse (0.7.4), large deformation, or impact (0.9.0)", ysd.length === 5 && ysd[4].startsWith("Impact") && ysd[1].startsWith("Elastic-plastic") && ysd[2].startsWith("Crushing and collapse") && ysd[3].startsWith("Large deformation") && !(await p.textContent(".dlg")).includes("parts come later"), ysd.join("|"));
+  check("a 3D solid's steps offer linear, elastic-plastic, crushing and collapse (0.7.4), large deformation, or explicit dynamics, elastic (0.9.0; no longer called impact, 0.11.3)", ysd.length === 5 && ysd[4].startsWith("Explicit dynamics (elastic)") && ysd[1].startsWith("Elastic-plastic") && ysd[2].startsWith("Crushing and collapse") && ysd[3].startsWith("Large deformation") && !(await p.textContent(".dlg")).includes("parts come later"), ysd.join("|"));
   {
     // 0.9.0: switching a step to Impact brings an impact's own time (milliseconds, the stable step).
     const before = await p.evaluate(() => window.__calls.length);

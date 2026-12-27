@@ -157,7 +157,7 @@ export const freqDialog = () => openDialog(() => {
 /** Explicit dynamics (0.9.0): the largest movement and the energies through time. */
 export const timeDialog = () => openDialog(() => {
   const r = solidRes() as unknown as { history?: { t: number[]; umax: number[]; kinetic: number[]; strain: number[]; work: number[]; dt: number; dt_stable: number; steps: number; peak: number } } | null, h = r?.history;
-  if (!h) return <Dialog title="In time" help="explicit"><p class="muted">Solve an explicit-dynamics step first (Solve › Analysis › Impact).</p></Dialog>;
+  if (!h) return <Dialog title="In time" help="explicit"><p class="muted">Solve an explicit-dynamics step first (Solve › Analysis › Explicit dynamics (elastic)).</p></Dialog>;
   const k = h.t.length - 1, kept = (h.kinetic[k] + h.strain[k]) / Math.max(h.work[k] + h.kinetic[0], 1e-300), x = { name: "Time", q: "time" as Q, v: h.t };
   const gs: Graph[] = [
     { title: "Largest movement against time", x, y: { name: "Largest movement", q: "len" }, lines: [{ name: "Largest movement", ys: h.umax }] },
