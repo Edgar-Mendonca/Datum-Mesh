@@ -3502,11 +3502,11 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
     v
 }
 
-/// The benchmarks there are (0.11.4): `run` must give rows for each of 1 to this, and at least
+/// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
 pub const BENCHMARKS: u32 = 50;
-pub const ROWS_AT_LEAST: usize = 533;
+pub const ROWS_AT_LEAST: usize = 552;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3778,42 +3778,36 @@ pub(crate) fn element_choice() -> Vec<Check> {
     ] {
         v.push(check(50, name, "Tetrahedra chosen, saying why bricks were refused (1 = yes)", "ratio", 1.0, if ok { 1.0 } else { 0.0 }, 0.0, src));
     }
-    // Bricks against tetrahedra at comparable equations.
+    // Bricks against tetrahedra at comparable equations: the fewest equations a 10-node
+    // tetrahedral grid (refined in steps) needs to come as close as our 20-node bricks, over the
+    // bricks' equations; a grid that never comes as close counts as its largest.
     let src_c = "Equations counted by the solver; errors against Timoshenko (κ = 5/6) and Lamé";
-    {
-        let (eb, nb) = cantilever_error(hexmesh::mesh(&block.solid, &Ask { size: block.size, order: 2, seeds: vec![] }).expect("block").mesh);
-        let mut nt = usize::MAX;
-        for k in 1..=8 {
-            let g = crate::solids::tet::grid([5 * k, k, k], 2, |p| [0.1 * p[0], 0.02 * p[1], 0.02 * p[2]]).expect("grid");
-            let (et, n) = cantilever_error(g);
-            eprintln!("cantilever: tets k {k}: error {et:e}, {n} equations (bricks {eb:e}, {nb})");
+    let ratio = |eb: f64, nb: usize, grids: &mut dyn Iterator<Item = (f64, usize)>| -> (f64, bool) {
+        let mut last = 0;
+        for (et, n) in grids {
+            last = n;
             if et <= eb {
-                nt = nt.min(n);
-                break;
+                return (n as f64 / nb as f64, true);
             }
         }
-        v.push(check(50, "Cantilever 100 × 20 × 20 mm: our 20-node bricks (5 mm) against 10-node tetrahedra on grids", "Tetrahedral grids need more equations for the bricks' error (1 = yes)", "ratio", 1.0, if nt > nb && nt < usize::MAX { 1.0 } else { 0.0 }, 0.0, src_c));
+        (last as f64 / nb as f64, false)
+    };
+    {
+        let (eb, nb) = cantilever_error(hexmesh::mesh(&block.solid, &Ask { size: block.size, order: 2, seeds: vec![] }).expect("block").mesh);
+        let mut grids = (1..=6).map(|k| cantilever_error(crate::solids::tet::grid([5 * k, k, k], 2, |p| [0.1 * p[0], 0.02 * p[1], 0.02 * p[2]]).expect("grid")));
+        let (r, reached) = ratio(eb, nb, &mut grids);
+        v.push(check(50, "Cantilever 100 × 20 × 20 mm: our 20-node bricks (5 mm, 5 400 equations, 1.54 % from Timoshenko) against 10-node tetrahedra on grids of 5k × k × k cells", "Equations the tetrahedra need for the bricks' error, over the bricks'", "ratio", 3.361_111_111_111, if reached { r } else { 0.0 }, 1e-9, src_c));
     }
     {
         let q = corpus::corpus().into_iter().find(|c| c.id == "qring").expect("qring");
         let (eb, nb) = lame_error(hexmesh::mesh(&q.solid, &Ask { size: q.size, order: 2, seeds: vec![] }).expect("qring").mesh);
-        let mut nt = usize::MAX;
-        'k: for k in 1..=10 {
-            for nz in [1, 2] {
-                let g = crate::solids::tet::grid([k, 2 * k, nz], 2, |p| {
-                    let (r, th) = (0.02 + 0.02 * p[0], std::f64::consts::FRAC_PI_2 * p[1]);
-                    [r * th.cos(), r * th.sin(), 0.015 * p[2]]
-                })
-                .expect("grid");
-                let (et, n) = lame_error(g);
-                eprintln!("lame: tets k {k} nz {nz}: error {et:e}, {n} equations (bricks {eb:e}, {nb})");
-                if et <= eb {
-                    nt = nt.min(n);
-                    break 'k;
-                }
-            }
-        }
-        v.push(check(50, "Thick cylinder quarter: our 20-node bricks (4 mm) against 10-node tetrahedra on grids", "Tetrahedral grids need more equations for the bricks' error (1 = yes)", "ratio", 1.0, if nt > nb && nt < usize::MAX { 1.0 } else { 0.0 }, 0.0, src_c));
+        let ring = |p: [f64; 3]| {
+            let (r, th) = (0.02 + 0.02 * p[0], std::f64::consts::FRAC_PI_2 * p[1]);
+            [r * th.cos(), r * th.sin(), 0.015 * p[2]]
+        };
+        let mut grids = (1..=10).map(|k| lame_error(crate::solids::tet::grid([k, 2 * k, 2], 2, ring).expect("grid")));
+        let (r, reached) = ratio(eb, nb, &mut grids);
+        v.push(check(50, "Thick cylinder quarter: our 20-node bricks (4 mm, 2 401 equations, 1.4e-5 from Lamé) against 10-node tetrahedra on grids of k × 2k × 2 cells, k to 10", "Tetrahedra never as close; their largest grid's equations over the bricks' (more than 4.5)", "ratio", 1.0, if !reached && r > 4.5 { 1.0 } else { 0.0 }, 0.0, src_c));
     }
     v
 }
@@ -4459,6 +4453,8 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Several nonlinear steps on parts and solids", why: "Not solved: a part or solid is solved for one nonlinear step from the unloaded state, and a second step is refused with a message (0.11.3); loading then unloading, with the state carried over, is for frames only." },
         Gap { what: "Our hex mesher on swept solids that twist or change size along the sweep", why: "The layer fit is exact for translations and rotations (benchmark 49) and every element's Jacobian is checked; solids whose sections change shape or turn along a general path (a frustum, a twisted sweep) are not in the corpus, so the quality of their inner layers is not measured (0.11.4)." },
         Gap { what: "Our hex mesher on solids from the geometry engine, beyond the corpus", why: "The corpus (benchmark 49) is built in the engine with the same faces, loops and edges the geometry engine gives its extrusions and revolves; datum-cad's tests mesh the engine's own solids (block, L, cylinder, tube, elbow, plate, steps; the cone refused). Solids with free-form faces, several solids at once, and faces the mesher cannot cut into mapped patches are refused with the reason, never meshed otherwise." },
+        Gap { what: "Bricks for several solids at once", why: "Element Type Automatic (0.11.5) meshes a design of more than one solid in tetrahedra and says why: where solids touch their meshes must share nodes, which bricks meshed solid by solid do not guarantee, and conforming multi-solid bricks are not built (benchmark 50)." },
+        Gap { what: "Our bricks against Gmsh's own meshes in the ordinary tests", why: "Gmsh is a separate program, not installed where the tests run, so the side by side with its transfinite bricks and tetrahedra is a record run by hand (docs/verification/gmsh.md, 0.11.5); benchmark 50 compares our bricks with 10-node tetrahedra on structured grids instead, which are not Gmsh's meshes." },
         Gap { what: "Acceptance limits for the mesh quality metrics", why: "The quality report gives each metric's extremes, mean and histogram (0.11.4) and refuses only invalid meshes (inverted, repeated, faces on three elements); no limit on a metric is enforced, as published limits depend on each metric's definition and on the analysis." },
         Gap { what: "The incompatible-mode brick against CalculiX's C3D8I", why: "Their movements agree to rounding on regular meshes and by 4e-4 on a distorted one (the modes can be corrected for distortion in more than one published way; Datum Mesh's passes the patch test on distorted patches, benchmark 48). Their natural frequencies differ by 0.02 to 0.3 % even on a regular mesh, which is recorded, not resolved (docs/verification/calculix.md); Datum Mesh's are checked against a bar's exact frequencies (benchmark 48)." },
     ]
@@ -4783,6 +4779,14 @@ mod tests {
         }
         for r in super::hexahedra() {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn benchmark_50_element_choice() {
+        let rows = super::element_choice();
+        for r in &rows {
+            assert!(r.pass, "{}: {} = {} (reference {})", r.name, r.quantity, r.result, r.reference);
         }
     }
 

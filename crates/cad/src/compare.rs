@@ -154,8 +154,18 @@ mod tests {
     /// A refusal shortened to its first sentence.
     fn short(e: &str) -> String {
         let s = e.split(". ").next().unwrap_or(e).trim_end_matches('.');
-        let s = s.chars().take(110).collect::<String>();
-        s.replace('|', "/")
+        let mut out = String::new();
+        for w in s.split(' ') {
+            if out.chars().count() + w.chars().count() > 150 {
+                out.push_str(" …");
+                break;
+            }
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(w);
+        }
+        out.replace('|', "/")
     }
 
     fn quality_cells(ms: &TetMesh) -> String {
@@ -174,6 +184,10 @@ mod tests {
         got: fn(&Model) -> Result<(f64, usize), String>,
         unit: &'static str,
         sizes: &'static [f64],
+        /// The two errors the summary counts equations to.
+        tols: [f64; 2],
+        /// What to say about the known answer, if anything.
+        note: &'static str,
     }
 
     fn setup(places: Vec<(Pick, Put)>) -> Setup {
@@ -207,6 +221,8 @@ mod tests {
                 got: |m| static_solve(m).map(|r| (-r.volume.disp.iter().map(|u| u[1]).fold(f64::INFINITY, f64::min), r.stats.equations)),
                 unit: "m",
                 sizes: &[10.0, 5.0, 3.3, 2.5],
+                tols: [2e-2, 1.3e-2],
+                note: "The beam formula leaves out what the fixed end does in 3D (it holds the section from narrowing as it bends there, so the solid is a little stiffer): every mesher's finest meshes agree with each other far better than with the formula, so its error cannot fall much under about 1.3 % on this short cantilever (L/h = 5), and the summary counts to 2 % and 1.3 %.",
             },
             Case {
                 name: "Thick cylinder quarter, radii 20 and 40 mm, 15 thick, 10 MPa inside, plane strain",
@@ -227,6 +243,8 @@ mod tests {
                 },
                 unit: "m",
                 sizes: &[8.0, 4.0, 2.0],
+                tols: [1e-2, 1e-3],
+                note: "",
             },
             Case {
                 name: "Steel rod Ø10 × 200 mm fixed at one end: first natural frequency",
@@ -244,6 +262,8 @@ mod tests {
                 },
                 unit: "Hz",
                 sizes: &[5.0, 2.5, 1.7],
+                tols: [1e-2, 1e-3],
+                note: "",
             },
             Case {
                 name: "The brick tube example: steel tube Ø60 × 10 mm wall, 200 tall, fixed at its base, 2 kN sideways at the top",
@@ -260,6 +280,8 @@ mod tests {
                 got: |m| static_solve(m).map(|r| (r.volume.disp.iter().map(|u| u[0]).fold(0.0, f64::max), r.stats.equations)),
                 unit: "m",
                 sizes: &[10.0, 5.0, 3.3],
+                tols: [1e-2, 1e-3],
+                note: "",
             },
         ]
     }
@@ -280,7 +302,8 @@ mod tests {
         let work = std::env::temp_dir().join(format!("datum-cad-compare-{}", std::process::id()));
         let mut md = String::new();
         let _ = writeln!(md, "# Datum Mesh's bricks side by side with Gmsh's meshes\n");
-        let _ = writeln!(md, "Datum Mesh {}'s own hex mesher (mapped and swept bricks) against Gmsh {version}, an open mesher run as a separate program: its transfinite hexahedra (two passes, for solids that are blocks of six four-sided faces) and its tetrahedra. Each solid of the hex mesher's corpus is made by the geometry engine and meshed in both orders at the corpus's element size; then four problems with known answers are meshed at several sizes by each and solved by Datum Mesh. Written by `cargo test -p datum-cad --release gmsh_side_by_side -- --ignored` (`crates/cad/src/compare.rs`). Times are wall-clock on the machine that wrote the record (meshing includes writing the solids out and reading the mesh back; Gmsh's includes starting the program) and will differ elsewhere. SI units.\n", env!("CARGO_PKG_VERSION"));
+        let core = include_str!("../../core/Cargo.toml").lines().find_map(|l| l.strip_prefix("version = \"")).map(|v| v.trim_end_matches('"').to_string()).unwrap_or_default();
+        let _ = writeln!(md, "Datum Mesh {core}'s own hex mesher (mapped and swept bricks) against Gmsh {version}, an open mesher run as a separate program: its transfinite hexahedra (two passes, for solids that are blocks of six four-sided faces) and its tetrahedra. Each solid of the hex mesher's corpus is made by the geometry engine and meshed in both orders at the corpus's element size; then four problems with known answers are meshed at several sizes by each and solved by Datum Mesh. Written by `cargo test -p datum-cad --release gmsh_side_by_side -- --ignored` (`crates/cad/src/compare.rs`). Times are wall-clock on the machine that wrote the record (meshing includes writing the solids out and reading the mesh back; Gmsh's includes starting the program) and will differ elsewhere. SI units.\n");
         // 1. The corpus.
         let _ = writeln!(md, "## The corpus, meshed three ways\n");
         let _ = writeln!(md, "Scaled Jacobian (SJ): 1 for a perfect element, at corner nodes. Aspect: the longest edge over the shortest of each element. Volume error: the mesh's volume against the solid's exact one. A refusal is the mesher's own reason, shortened.\n");
@@ -315,7 +338,7 @@ mod tests {
             let (c0, s0) = (case.build)();
             let want = (case.want)(&s0.model);
             let _ = c0;
-            let _ = writeln!(md, "### {}\n\nKnown answer: {} = {want:.6e} {}.\n", case.name, case.known, case.unit);
+            let _ = writeln!(md, "### {}\n\nKnown answer: {} = {want:.6e} {}.{}\n", case.name, case.known, case.unit, if case.note.is_empty() { String::new() } else { format!(" {}", case.note) });
             let _ = writeln!(md, "| Mesher | Order | Size (mm) | Elements | Nodes | Equations | SJ smallest | Mesh (s) | Solve (s) | Answer | Error |");
             let _ = writeln!(md, "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |");
             let mut rows: Vec<Solved> = vec![];
@@ -353,7 +376,7 @@ mod tests {
             // The fewest equations each reached 1 % and 0.1 % with, and the error each had at
             // the largest count of equations under our quadratic bricks' middle mesh.
             let _ = writeln!(summary, "| {} |", case.name);
-            for tol in [1e-2, 1e-3] {
+            for tol in case.tols {
                 let mut cells = vec![];
                 for m in [Mesher::Ours, Mesher::GmshHex, Mesher::GmshTet] {
                     for order in [1u8, 2] {
@@ -361,12 +384,12 @@ mod tests {
                         cells.push(best.map(|n| n.to_string()).unwrap_or_else(|| "not reached".into()));
                     }
                 }
-                let _ = writeln!(summary, "| … within {} % | {} |", tol * 100.0, cells.join(" | "));
+                let _ = writeln!(summary, "| … within {:.1} % | {} |", tol * 100.0, cells.join(" | "));
             }
             let _ = writeln!(md);
         }
         let _ = writeln!(md, "## Fewest equations to reach the known answer\n");
-        let _ = writeln!(md, "For each problem, the fewest equations with which each mesher and order came within 1 % and within 0.1 % of the known answer, among the meshes above (\"not reached\": none of its meshes did; \"refused\" rows count as not reached).\n");
+        let _ = writeln!(md, "For each problem, the fewest equations with which each mesher and order came within the error shown of the known answer (1 % and 0.1 %; for the cantilever 2 % and 1.3 %, as said above), among the meshes above (\"not reached\": none of its meshes did; \"refused\" rows count as not reached).\n");
         let _ = writeln!(md, "| Problem | Datum bricks, 8-node | Datum bricks, 20-node | Gmsh bricks, 8-node | Gmsh bricks, 20-node | Gmsh tetrahedra, 4-node | Gmsh tetrahedra, 10-node |");
         let _ = writeln!(md, "| --- | --- | --- | --- | --- | --- | --- |");
         md.push_str(&summary.replace("| Cantilever", "| **Cantilever").replace("| Thick", "| **Thick").replace("| Steel rod", "| **Steel rod").replace("| The brick", "| **The brick").lines().map(|l| if l.starts_with("| **") { format!("{}** | | | | | | |", l.trim_end_matches(" |")) } else { l.to_string() }).collect::<Vec<_>>().join("\n"));
