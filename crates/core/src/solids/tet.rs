@@ -1193,6 +1193,8 @@ fn build(m: &Model) -> Result<Built, String> {
         }
     }
     let mut held = vec![false; n];
+    // 0.11.3: what holds or moves each unknown (for a clash's message).
+    let mut by: Vec<Option<String>> = vec![None; n];
     let mut sup_nodes: Vec<(u32, Vec<(usize, [bool; 3])>)> = vec![];
     let mut penalties: Vec<(u32, usize, [f64; 3])> = vec![];
     let mut ref_sups: Vec<(u32, usize, [bool; 6])> = vec![];
@@ -1248,6 +1250,9 @@ fn build(m: &Model) -> Result<Built, String> {
         for (q, h) in &nodes {
             for c in 0..3 {
                 held[3 * q + c] |= h[c];
+                if h[c] && by[3 * q + c].is_none() {
+                    by[3 * q + c] = Some(format!("support {}", s.id));
+                }
             }
         }
         sup_nodes.push((s.id, nodes));
@@ -1277,8 +1282,24 @@ fn build(m: &Model) -> Result<Built, String> {
             for &q in &nodes {
                 for (c, d) in [*dx, *dy, *dz].into_iter().enumerate() {
                     if dirs[c] {
-                        held[3 * q + c] = true;
-                        presc[3 * q + c] = d;
+                        // 0.11.3 (audit DM-06): a node held or moved already by another amount
+                        // (a shared edge) took the last one quietly; now the clash is refused.
+                        let i = 3 * q + c;
+                        if held[i] && (presc[i] - d).abs() > 1e-12 * presc[i].abs().max(d.abs()) {
+                            let other = by[i].clone().unwrap_or_else(|| "a support".into());
+                            let what = if presc[i] == 0.0 { format!("{other} holds them still") } else { format!("{other} moves them {:.4} mm", presc[i] * 1e3) };
+                            return Err(format!(
+                                "Load {} moves its faces {:.4} mm along {} where {what} (at the nodes they share): give both the same movement, or free one of them in that direction.",
+                                l.id,
+                                d * 1e3,
+                                ["x", "y", "z"][c]
+                            ));
+                        }
+                        held[i] = true;
+                        presc[i] = d;
+                        if by[i].is_none() {
+                            by[i] = Some(format!("load {}", l.id));
+                        }
                     }
                 }
             }
@@ -2432,6 +2453,44 @@ fn quality(ms: &TetMesh) -> Quality {
 
 #[cfg(test)]
 mod tests {
+    /// 0.11.3 (audit DM-06): two prescribed movements of one node direction (a fixed face and a
+    /// moved face sharing an edge, or two moved faces) kept the last one with no word. Different
+    /// values are refused, naming both; the same value, and fixed faces sharing an edge, are fine.
+    #[test]
+    fn clashing_prescribed_movements_are_refused_and_equal_ones_kept() {
+        use crate::model::{Load, Support};
+        let ms = grid([2, 2, 2], 2, |q| q).unwrap();
+        let on = |f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: ms.face_where(f).expect("face") };
+        let (x0, x1, y1, y0) = (on(&|q| q[0].abs() < 1e-9), on(&|q| (q[0] - 1.0).abs() < 1e-9), on(&|q| (q[1] - 1.0).abs() < 1e-9), on(&|q| q[1].abs() < 1e-9));
+        let mut m = Model::new(Analysis::Solid);
+        m.volume = Some(Box::new(ms.clone()));
+        m.supports.push(Support { id: 10, at: x0.clone(), kind: SupportKind::Fixed });
+        m.supports.push(Support { id: 11, at: y0.clone(), kind: SupportKind::hold(false, true, false) });
+        let mv = |id, at: &Target, dx: f64, dy: f64| Load { case: 0, id, at: at.clone(), kind: LoadKind::Settlement { dx, dy, dz: 0.0 } };
+        m.loads.push(mv(20, &x1, 1e-3, 0.0));
+        m.next = 30;
+        let r = solve(&m);
+        assert!(r.is_ok(), "two held faces sharing an edge, a moved face: fine {:?}", r.err());
+        // The same movement twice (a moved face on a set and on its own): fine.
+        m.loads.push(mv(21, &x1, 1e-3, 0.0));
+        assert!(solve(&m).is_ok());
+        // Two fixed faces sharing an edge: fine.
+        let mut both = m.clone();
+        both.supports[1].kind = SupportKind::Fixed;
+        both.loads.clear();
+        both.loads.push(Load { case: 0, id: 23, at: x1.clone(), kind: LoadKind::Traction { fx: 1e3, fy: 0.0, fz: 0.0, total: true } });
+        assert!(solve(&both).is_ok());
+        // A different one on the same face: refused, naming both.
+        m.loads[1] = mv(21, &x1, 2e-3, 0.0);
+        let e = solve(&m).unwrap_err();
+        assert!(e.contains("Load 21") && e.contains("load 20 moves them 1.0000 mm") && e.contains("along x"), "{e}");
+        // A moved face sharing an edge with a fixed one: refused, naming the support.
+        m.loads.truncate(1);
+        m.loads.push(mv(22, &y1, 0.0, -1e-3));
+        let e = solve(&m).unwrap_err();
+        assert!(e.contains("Load 22") && e.contains("support 10 holds them still") && e.contains("along y"), "{e}");
+    }
+
     /// 0.11.3 (audit DM-03): a material the mesh names but the model does not have was the first
     /// material, with no word. Now the solve and the model's check name it, and a material the
     /// mesh uses cannot be deleted.
