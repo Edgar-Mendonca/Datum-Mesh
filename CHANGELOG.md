@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.3 — 2026-12-27
+
+Fixes from an outside review of 0.11.1: places where a model solved and gave a wrong answer with no word now refuse, with the reason. The hexahedral mesher moves to 0.11.4 and its comparison with Gmsh to 0.11.5.
+
+- **A nonlinear step on a part or a 3D solid must be the only step.** Parts and solids are solved for one step's load from the unloaded state; a second step replaced the first instead of following it. The Steps dialog says so. Steps that follow one another stay for frames.
+- **A missing material is named, not replaced.** A mesh, an element or a body naming a material that is not in the model took the first material. The check and the solve now name the missing one; the material a mesh uses cannot be deleted. A file repaired on opening still gets the first material, with a warning. An element with no material in a model with exactly one material uses that one, as before.
+- **A support, load or reference point on a set that holds nothing it acts on is refused** (a set with no faces of the mesh, no nodes, or no members for a distributed load). Solve, frequencies and buckling name the set and the item.
+- **Two different prescribed movements of one direction of a node are refused**, naming both (a moved face sharing an edge with a fixed one, say). The same value given twice still solves.
+- **Thermal loads on a 3D solid in stress are refused** (they were left out with a warning); the window no longer offers them for 3D solids. Thermal stress in 3D is now a recorded gap.
+- **A residual the solve does not measure reads "not measured"**, not 0.0e0 (elastic-plastic, explicit and large-deformation solves).
+- **Updates and Gmsh.** An update is installed only with its checksums file, matched by exact file name. The Gmsh bundled in the installer is one pinned version with its SHA-256 checked when the installer is built.
+- **The verification record** requires every benchmark from 1 to 48 and every row, and shows each check's tolerance (Help › Verification).
+- **Names.** "Impact" is now "Explicit dynamics (elastic)": it is not a crash or impact analysis yet. The README gives no fixed count of checks; VISION is brought up to date.
+- **.inp files.** Only the plain C3D4, C3D10, C3D8, C3D8I and C3D20 are read; modified, hybrid, coupled and reduced variants are refused by name. A surface naming a missing set or element, or a tetrahedron face S5 or S6, is refused (S5 and S6 were dropped).
+- **Element Type's tooltip** no longer covers the first entry of its menu.
+
+Models that solved before and now refuse: a nonlinear step beside other steps on parts or solids, thermal loads on 3D solids, empty sets, clashing moved faces, missing materials, and the .inp variants above. Every example still solves and balances, and all 471 benchmark checks pass.
+
+Not changed: the crush's safety-factor field still takes the first material's yield stress, which is wrong for a crush with several materials.
+
 ## 0.11.2 — 2026-12-27
 
 Hexahedra: the first of three meshing releases. This one adds the brick elements; 0.11.3 adds our own hexahedral mesher, and 0.11.4 compares it with Gmsh's.
