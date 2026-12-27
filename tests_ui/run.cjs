@@ -77,6 +77,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           if (c === "check_update" && window.__update) return window.__update;
           if (c === "cad_scene") return window.__cad ?? f.cad.empty;
           if (c === "cad_contacts") return { m: { ...f.cad.meshed_model, contacts: [{ id: 901, a: { on: "face", face: 0 }, b: { on: "face", face: 1 }, friction: 0.2 }] }, path: null, dirty: true, undo: true, redo: false, created: [901], warnings: [] };
+          if (c === "cad_mesh" && window.__meshFail) throw window.__meshFail;
           if (c === "cad_mesh") return { m: f.cad.meshed_model, path: null, dirty: true, undo: true, redo: false, created: [], warnings: [] };
           if (c === "cad_auto_size") return 5;
           if (c === "model_check") return window.__checks ?? (window.__cur === f.checkdemo ? f.checkdemo_findings : []);
@@ -2056,6 +2057,16 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.menu button:has-text("Hexahedra")'); await p.waitForTimeout(500);
   const eto = (await ops()).filter(o => o.SetSettings).slice(-1)[0];
   check("choosing bricks keeps it in the mesh settings and meshes the solids again (0.11.2)", eto?.SetSettings?.s?.mesh?.hex === true && (await meshCalls()) === mc0 + 1, JSON.stringify(eto));
+  // A solid that cannot be mapped into bricks: the mesher's reason is shown and the choice undone,
+  // so the next solve still meshes (found in the real app, 0.11.2).
+  await p.evaluate(() => { window.__meshFail = "Hexahedra need solids that can be mapped into bricks."; });
+  const ns0 = (await ops()).filter(o => o.SetSettings).length;
+  await p.click('.ribbon button:has-text("Element Type")'); await p.waitForTimeout(200);
+  await p.click('.menu button:has-text("Hexahedra")'); await p.waitForTimeout(500);
+  const etr = (await ops()).filter(o => o.SetSettings);
+  const ett = await p.textContent("body");
+  await p.evaluate(() => { window.__meshFail = null; });
+  check("bricks refused by the mesher: the reason shown and the element type put back (0.11.2)", etr.length === ns0 + 2 && etr[ns0].SetSettings.s.mesh.hex === true && ett.includes("mapped into bricks") && ett.includes("Element Type is back to"), JSON.stringify(etr.slice(ns0)));
   await stepHead(3); await p.waitForTimeout(300);
   check("a modelled solid has no 3D/Section switch in the analysis steps either", !(await p.$('.planebar button:text-is("Section")')));
   check("Supports & Loads on a solid offers Move a Face and Face Force (crushing, 0.7.3)", (await p.$$('.ribbon button:has-text("Move a Face")')).length === 1 && (await p.$$('.ribbon button:has-text("Face Force")')).length === 1);
