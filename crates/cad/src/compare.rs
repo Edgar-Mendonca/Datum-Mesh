@@ -286,19 +286,23 @@ mod tests {
         ]
     }
 
+    /// A mesh's elements, nodes and equations, smallest scaled Jacobian, time to mesh and to
+    /// solve (s), and its answer.
+    type Line = (usize, usize, usize, f64, f64, f64, f64);
+
     /// One solve's line: the mesher, order, size, mesh, timing, answer, error and equations.
     struct Solved {
         mesher: Mesher,
         order: u8,
         size: f64,
-        out: Result<(usize, usize, usize, f64, f64, f64, f64), String>,
+        out: Result<Line, String>,
     }
 
     #[test]
     #[ignore]
     fn gmsh_side_by_side() {
         let Some(g) = crate::tests::gmsh() else { panic!("Gmsh is needed: set DATUM_GMSH or put gmsh on the path") };
-        let version = std::process::Command::new(&g).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string() + &String::from_utf8_lossy(&o.stderr).trim().to_string()).unwrap_or_default();
+        let version = std::process::Command::new(&g).arg("--version").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string() + String::from_utf8_lossy(&o.stderr).trim()).unwrap_or_default();
         let work = std::env::temp_dir().join(format!("datum-cad-compare-{}", std::process::id()));
         let mut md = String::new();
         let _ = writeln!(md, "# Datum Mesh's bricks side by side with Gmsh's meshes\n");

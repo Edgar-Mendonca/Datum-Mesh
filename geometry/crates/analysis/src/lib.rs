@@ -762,14 +762,14 @@ mod tests {
         }
     }
 
-    /// A stand-in for Gmsh: a shell script that does what `body` says.
+    /// A stand-in for Gmsh: the shell, given a script that does what `body` says as its "mesh
+    /// script" (run by `sh`, so no freshly written file is executed: that races with other
+    /// tests' processes starting).
     #[cfg(unix)]
     fn fake(dir: &Path, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         std::fs::create_dir_all(dir).unwrap();
-        let p = dir.join("fake-gmsh");
-        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let p = dir.join("fake-gmsh.sh");
+        std::fs::write(&p, format!("{body}\n")).unwrap();
         p
     }
 
@@ -779,14 +779,14 @@ mod tests {
     #[test]
     fn a_failed_gmsh_is_an_error_that_quotes_its_output() {
         let root = std::env::temp_dir().join(format!("datum-analysis-exit-{}", std::process::id()));
-        let g = fake(&root, "echo 'Info    : Reading'\necho 'Error   : Unknown entity 7' >&2\necho 'Info    : Done'\n: > mesh.msh\nexit 3");
+        let sh = Path::new("/bin/sh");
+        let script = fake(&root, "echo 'Info    : Reading'\necho 'Error   : Unknown entity 7' >&2\necho 'Info    : Done'\n: > mesh.msh\nexit 3");
         let job = WorkDir::new(&root).unwrap();
-        std::fs::write(job.path().join("mesh.geo"), "").unwrap();
-        let e = run_gmsh(&Gmsh::at(&g), &job.path().join("mesh.geo"), job.path()).unwrap_err();
+        let e = run_gmsh(&Gmsh::at(sh), &script, job.path()).unwrap_err();
         assert!(e.contains("exit status 3") && e.contains("Error   : Unknown entity 7"), "{e}");
         // A clean run gives its output back.
         let ok = fake(&root.join("ok"), "echo 'Info    : Done meshing'");
-        assert!(run_gmsh(&Gmsh::at(&ok), &job.path().join("mesh.geo"), job.path()).unwrap().contains("Done meshing"));
+        assert!(run_gmsh(&Gmsh::at(sh), &ok, job.path()).unwrap().contains("Done meshing"));
         assert_eq!(tail("Info: a\nInfo: b\n\nInfo: c\nInfo: d\nInfo: e"), "Info: b / Info: c / Info: d / Info: e");
         drop(job);
         let _ = std::fs::remove_dir_all(&root);
@@ -798,22 +798,22 @@ mod tests {
     #[test]
     fn a_hung_gmsh_is_killed_at_the_time_limit_or_when_stopped() {
         let root = std::env::temp_dir().join(format!("datum-analysis-hang-{}", std::process::id()));
-        // exec: the script becomes the sleeping process, so the kill reaches it.
-        let g = fake(&root, "exec sleep 30");
+        let sh = Path::new("/bin/sh");
+        // exec: the shell becomes the sleeping process, so the kill reaches it.
+        let script = fake(&root, "exec sleep 30");
         let job = WorkDir::new(&root).unwrap();
-        let geo = job.path().join("mesh.geo");
         let t0 = Instant::now();
-        let e = run_gmsh(&Gmsh { path: &g, limit: Duration::from_millis(300), stop: &never }, &geo, job.path()).unwrap_err();
+        let e = run_gmsh(&Gmsh { path: sh, limit: Duration::from_millis(300), stop: &never }, &script, job.path()).unwrap_err();
         assert!(e.contains("did not finish within") && e.contains("time limit"), "{e}");
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
         let asked = std::sync::atomic::AtomicBool::new(false);
         let stop = || asked.swap(true, std::sync::atomic::Ordering::SeqCst);
         let t0 = Instant::now();
-        let e = run_gmsh(&Gmsh { path: &g, limit: Duration::from_secs(60), stop: &stop }, &geo, job.path()).unwrap_err();
+        let e = run_gmsh(&Gmsh { path: sh, limit: Duration::from_secs(60), stop: &stop }, &script, job.path()).unwrap_err();
         assert!(e.contains("stopped at your request"), "{e}");
         assert!(t0.elapsed() < Duration::from_secs(5));
         // A program that is not there.
-        let e = run_gmsh(&Gmsh::at(&root.join("none")), &geo, job.path()).unwrap_err();
+        let e = run_gmsh(&Gmsh::at(&root.join("none")), &script, job.path()).unwrap_err();
         assert!(e.contains("could not be started"), "{e}");
         drop(job);
         let _ = std::fs::remove_dir_all(&root);

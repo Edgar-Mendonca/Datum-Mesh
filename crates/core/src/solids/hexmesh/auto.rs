@@ -19,7 +19,7 @@ use crate::model::{Model, StepKind};
 #[derive(Clone, Debug)]
 pub enum Choice {
     /// Bricks by our mesher, valid.
-    Bricks(Meshed),
+    Bricks(Box<Meshed>),
     /// Tetrahedra (by Gmsh), and why bricks were refused.
     Tetrahedra(String),
 }
@@ -99,7 +99,7 @@ pub fn choose(m: &Model, solids: usize, fine: bool, apart: bool, first: &dyn Fn(
     };
     let t = &t;
     match bricks(t, &ask(t)) {
-        Ok(mesh) => Choice::Bricks(mesh),
+        Ok(mesh) => Choice::Bricks(Box::new(mesh)),
         Err(e) => Choice::Tetrahedra(reason(&e)),
     }
 }

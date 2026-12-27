@@ -2110,6 +2110,13 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     const cht = await p.textContent("[data-choice]").catch(() => "");
     check("Mesh statistics says which elements Automatic chose and why bricks were refused (0.11.5)", cht.includes("chose tetrahedra") && cht.includes("because bricks were refused"), cht);
     await p.evaluate(() => { window.__meshChoice = null; });
+    // 0.11.5: Gmsh's time limit is set in the mesh settings (minutes in the dialog, seconds kept).
+    await p.click('.ribbon button:has-text("Element Type")'); await p.waitForTimeout(200);
+    const lim = await p.$$eval(".menu button span", els => els.map(e => e.textContent)).catch(() => []);
+    await p.click(`.menu button:has-text("Gmsh's time limit")`); await p.waitForTimeout(300);
+    await p.fill(".dlg [data-gmsh-limit]", "2"); await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(300);
+    const lso = (await ops()).filter(o => o.SetSettings).slice(-1)[0];
+    check("Gmsh's time limit (10 min unless set) is set from Element Type, kept in the mesh settings in seconds (0.11.5)", lim.some(t => t.startsWith("Gmsh's time limit: 10 min")) && lso?.SetSettings?.s?.mesh?.gmsh_limit === 120, JSON.stringify(lso?.SetSettings?.s?.mesh));
     // 0.11.5: Stop in the bottom panel stops meshing too: the shell is asked to stop, Gmsh is
     // ended, and the window says so and keeps the mesh it had.
     await p.evaluate(() => { window.__meshHang = true; });
@@ -2212,7 +2219,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   await p.click('.view3d .xpanel .xok'); await p.waitForTimeout(100);
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
-  { const n = await meshCalls(); check("Solve after the solids changed meshes them again first", n === mc0 + 4, `${n} after ${mc0}`); } // the refused bricks above: their failed mesh, then a mesh on entering Supports & Loads (the mock drops the volume when settings change)
+  { const n = await meshCalls(); check("Solve after the solids changed meshes them again first", n === mc0 + 6, `${n} after ${mc0}`); } // the refused bricks above: their failed mesh, then a mesh on entering Supports & Loads (the mock drops the volume when settings change); 0.11.5: Automatic's mesh and the Gmsh job stopped
   check("the File page's Roadmap icon follows the text colour like the others (0.7.3, the user)", await p.evaluate(() => document.querySelector("#i-roadmap path")?.getAttribute("stroke") === "currentColor" && [...document.querySelectorAll(".bs aside button use, .tabs use")].length >= 0));
   await open("portal");
   {

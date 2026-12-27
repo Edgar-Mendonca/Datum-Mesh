@@ -172,7 +172,7 @@ impl crate::Cad {
             let mut ms = match choice {
                 auto::Choice::Bricks(b) => {
                     let (topo, name) = self.one_topo()?;
-                    bricks_mesh(b, &topo, name)
+                    bricks_mesh(*b, &topo, name)
                 }
                 auto::Choice::Tetrahedra(_) => {
                     warnings.borrow_mut().clear();

@@ -6,7 +6,9 @@
 // and says which and why (Messages, Mesh Statistics). With Hexahedra chosen by hand, a solid the
 // mesher cannot map or sweep is refused with the reason (never meshed in another shape), and the
 // choice is undone, so the solids keep their mesh and the next solve still meshes.
-import { model, openMenu, msg, toast } from "./store";
+import { createSignal } from "solid-js";
+import { model, openMenu, msg, toast, openDialog } from "./store";
+import { Dialog } from "./ui";
 import { C } from "./cmds";
 import { meshOld, setMeshOld } from "./cad";
 import { meshSolids } from "./study";
@@ -30,5 +32,22 @@ export const elemMenu = (at: { x: number; y: number }) => {
     "-",
     { label: "Quadratic: 10-node tetrahedra, 20-node bricks", on: ms.order === 2, run: () => set({ order: 2 }) },
     { label: "Linear: 4-node tetrahedra, 8-node bricks", on: ms.order === 1, run: () => set({ order: 1 }) },
+    "-",
+    { label: `Gmsh's time limit: ${limitWords(ms.gmsh_limit)}…`, run: limitDialog },
   ]);
+};
+
+/** 0.11.5: how long Gmsh may take on one meshing job before it is stopped (0: ten minutes). */
+const limitWords = (s?: number) => { const v = s && s > 0 ? s : 600; return v % 60 === 0 ? `${v / 60} min` : `${v} s`; };
+const limitDialog = () => {
+  const [v, setV] = createSignal(String((model()?.mesh.gmsh_limit || 600) / 60));
+  const ok = async () => {
+    const m = Number(v().trim().replace(",", "."));
+    if (!Number.isFinite(m) || m <= 0) { toast("Gmsh's time limit is a number of minutes above zero."); return false; }
+    await C.meshSettings({ gmsh_limit: m * 60 });
+  };
+  openDialog(() => <Dialog title="Gmsh's time limit" ok={ok}>
+    <p class="muted small">Gmsh meshes the solids in tetrahedra as a program of its own. A job that takes longer than this is stopped, and the model keeps the mesh it had; Stop in the bottom panel ends it at any time.</p>
+    <div class="iprow"><label>Time limit<span class="unit">min</span></label><input class="mono" data-gmsh-limit value={v()} onInput={e => setV(e.currentTarget.value)} /></div>
+  </Dialog>);
 };
