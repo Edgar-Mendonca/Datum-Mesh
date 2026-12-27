@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.4 — 2026-12-27
+
+Our own hexahedral mesher: the second of three meshing releases. 0.11.2 added the bricks; this one meshes solids in them without Gmsh; 0.11.5 compares the two and chooses the element for each solid.
+
+- **Mapped and swept bricks, written from published methods** (Gordon–Hall transfinite interpolation, Mitchell's interval assignment, the weighted least-squares sweep of Knupp and of Roca and Sarrate).
+  - Blocks are filled by the 3D transfinite interpolation; a side of a face may be several curves.
+  - Solids with two end faces joined all round by four-sided faces are swept: straight, along an arc, or a full turn. End faces can be four-sided, made of rectangles (L, T and frame outlines), a disc (a square and four patches round it), a ring, or four sides round one round hole.
+  - Meshed now in bricks: blocks, L and T extrusions, a quarter ring, a cylinder, a tube, a full revolve, the pipe elbow and a plate with a round hole. 20-node bricks have their mid-side nodes on the true curves and surfaces.
+  - Refused, with the reason and tetrahedra offered: a cone (it comes to a point), a box on a smaller box, three-cornered end faces, solids with free-form faces where points must be placed on them, and several solids at once. Never filled with other shapes, never a quiet fall-back.
+- **Edge seeds (Mesh › Seeds).** A count or a size on any edge, kept by the edge's lasting name so it survives a remesh; a seed whose edge is gone is kept and reported. Counts are worked out together: opposite sides equal, shared edges equal; counts that cannot agree are refused, naming the edges.
+- **A mesh quality report (Mesh Statistics)**, for bricks and tetrahedra: scaled Jacobian, aspect ratio, shape and skew, each with its definition, minimum, mean, maximum and histogram; checks for inverted and repeated elements, faces shared by three elements, unused nodes, an open boundary, and the mesh's volume against the solid's. A mesh with inverted, repeated or three-way elements is refused before solving.
+- **Element Type › Hexahedra** now uses our mesher. Gmsh's mapped hexahedra stay available as a mesh setting for 0.11.5's comparison. Seeds and quality are in the command line and MCP server too (`seed`, `mesh_quality`).
+- **Example:** a steel tube in 20-node bricks.
+- **Benchmark 49** (62 checks): a unit cube with 2 × 3 × 4 intervals (24 bricks, 60 nodes, each 1/24 of the volume), conflicting locked counts refused, a translated sweep reproduced exactly, and a corpus of 13 solids with each count, smallest scaled Jacobian, volume error, validity and repeatability frozen. Solved in our bricks: a cantilever within 1.54 % of Timoshenko, a thick cylinder within 1.4e-5 of Lamé, a rod's first frequency within 1.0e-3.
+
+Not built or not verified: edges cannot yet be picked in the 3D view for seeds (the panel lists them by name, with lengths from the display, about 0.2 % short on circles); messages give the internal face names; general sweeps (a frustum, a twist) and free-form faces are not in the corpus; the plate's O-grid has a smallest scaled Jacobian of 0.41, valid but stretched away from the hole.
+
 ## 0.11.3 — 2026-12-27
 
 Fixes from an outside review of 0.11.1: places where a model solved and gave a wrong answer with no word now refuse, with the reason. The hexahedral mesher moves to 0.11.4 and its comparison with Gmsh to 0.11.5.
