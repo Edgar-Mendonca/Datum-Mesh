@@ -2065,6 +2065,10 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.ribbon button:has-text("Element Type")'); await p.waitForTimeout(200);
   const etm = await p.$$eval(".menu button span", els => els.map(e => e.textContent)).catch(() => []);
   check("Mesh › Element Type offers tetrahedra or bricks, quadratic or linear (0.11.2)", ["Tetrahedra", "Hexahedra", "Quadratic", "Linear"].every(w => etm.some(t => t.startsWith(w))), etm.join(" | "));
+  // 0.11.3: the button's tooltip covered the menu's first entry; it is put away while the menu is open.
+  check("Element Type's tooltip is put away while its menu is open, and back after", (await p.$eval('.ribbon button:has-text("Element Type")', b => b.title)) === "" && (await p.$$(".menu")).length > 0);
+  await p.mouse.move(5, 5); await p.waitForTimeout(80);
+  check("…and back once the pointer leaves the button", (await p.$eval('.ribbon button:has-text("Element Type")', b => b.title)).startsWith("Tetrahedra or hexahedra"));
   const mc0 = await meshCalls();
   await p.click('.menu button:has-text("Hexahedra")'); await p.waitForTimeout(500);
   const eto = (await ops()).filter(o => o.SetSettings).slice(-1)[0];

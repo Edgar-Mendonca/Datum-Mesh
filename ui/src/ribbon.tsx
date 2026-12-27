@@ -34,7 +34,7 @@ export const B = (p: { i: string; l: string; run?: (e: MouseEvent) => void; big?
   </div>
 ) : (
   <div class="rbw" classList={{ big: p.big }} data-keep={p.keep ? "" : undefined}>
-    <button class="rb" classList={{ big: p.big, on: p.on }} disabled={p.off} title={p.title ?? p.l} onClick={e => (p.run ?? p.dd)?.(e)}><Icon n={p.i} />{p.big ? <span>{p.l}{p.dd && !p.run ? " ▾" : ""}</span> : <span>{p.l}</span>}{!p.big && p.dd && !p.run && <b class="car">▾</b>}</button>
+    <button class="rb" classList={{ big: p.big, on: p.on }} disabled={p.off} title={p.title ?? p.l} onClick={e => { if (!p.run) { const b = e.currentTarget; b.dataset.t = b.title; b.title = ""; } (p.run ?? p.dd)?.(e); }} onMouseLeave={e => { const b = e.currentTarget; if (b.dataset.t) { b.title = b.dataset.t; delete b.dataset.t; } }}><Icon n={p.i} />{p.big ? <span>{p.l}{p.dd && !p.run ? " ▾" : ""}</span> : <span>{p.l}</span>}{!p.big && p.dd && !p.run && <b class="car">▾</b>}</button>
     {p.run && p.dd && <button class="rb split" onClick={e => p.dd!(e)}>▾</button>}
   </div>
 );
