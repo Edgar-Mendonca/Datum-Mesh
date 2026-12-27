@@ -136,9 +136,9 @@ export const FEATS: Feat[] = [
     fields: [{ k: "choice", l: "Kind", o: ["Hinge", "Ball joint", "Slider", "Bolt (beam)", "Spring", "Damper", "Welded"] }, { k: "pick", l: "Between", what: "two points" }, { k: "num", l: "Stiffness", u: "kN/m" }] },
 
   // ---------- 4. Mesh ----------
-  { id: "hex", label: "Hexahedra", icon: "mesh", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: SOLID,
-    what: "Datum Mesh's own brick mesher: swept along a solid of any section, mapped on blocks, or mostly bricks with tetrahedra to fill. Bricks on solids made of simple blocks are built already (Mesh › Element Type, by Gmsh).",
-    fields: [{ k: "choice", l: "Way", o: ["Swept", "Mapped", "Bricks where possible"] }, { k: "choice", l: "Element", o: ["8-node", "20-node"] }, { k: "num", l: "Size", u: "mm" }] },
+  { id: "hex", label: "Hex-Dominant", icon: "mesh", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: SOLID,
+    what: "Mostly bricks with tetrahedra to fill, for solids that cannot be mapped or swept. Mapped and swept bricks are built (Mesh › Element Type, 0.11.4).",
+    fields: [{ k: "choice", l: "Way", o: ["Bricks where possible"] }, { k: "num", l: "Size", u: "mm" }] },
   { id: "adapt", label: "Refine by Itself", icon: "refine", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
     what: "Solve, find where the error is largest, refine there, and solve again until the result stops changing.",
     fields: [{ k: "num", l: "Error aimed for", u: "%", v: "5" }, { k: "num", l: "Most rounds", v: "5" }, { k: "choice", l: "Watch", o: ["Von Mises stress", "Displacement", "Temperature"] }] },
@@ -254,9 +254,9 @@ export const FEATS: Feat[] = [
     what: "A friction coefficient for each pair of materials, used wherever they touch.",
     fields: [{ k: "table", l: "Friction", cols: ["Material", "Material", "Coefficient"], rows: [["Steel", "Steel", "0.2"], ["Steel", "Bronze", "0.1"]] }] },
   // Mesh
-  { id: "seeds", label: "Seeds on Edges", icon: "refine", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
-    what: "How many elements along an edge, or growing in size along it, before the mesh is made.",
-    fields: [{ k: "pick", l: "Edges", what: "edges" }, { k: "choice", l: "By", o: ["Number", "Size", "Growing size"] }, { k: "num", l: "Number or size", v: "10" }, { k: "num", l: "Growth", v: "1.2" }] },
+  { id: "seeds", label: "Graded Seeds", icon: "refine", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
+    what: "Elements growing in size along an edge, and seeds on the edges of 2D parts. A count or a size on the edges of modelled solids is built (Mesh › Seeds, 0.11.4).",
+    fields: [{ k: "pick", l: "Edges", what: "edges" }, { k: "num", l: "Growth", v: "1.2" }] },
   { id: "elemtype", label: "Element Type by Region", icon: "tri6", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: ["plane"],
     what: "A different element for each region of a part: linear or quadratic, triangles or quadrilaterals, reduced integration.",
     fields: [{ k: "pick", l: "Region", what: "a shape or edge" }, { k: "choice", l: "Shape", o: ["Triangles", "Quadrilaterals"] }, { k: "choice", l: "Order", o: ["Quadratic", "Linear"] }, { k: "check", l: "Reduced integration", on: false }] },

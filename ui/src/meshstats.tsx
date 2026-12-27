@@ -26,11 +26,11 @@ const Report = (p: { r: MeshReport; method?: string }) => {
   const bins = (e: (number | null)[]) => e.slice(0, -1).map((a, i) => { const b = e[i + 1]; return b == null || !isFinite(b) ? `over ${num(a ?? 0, 3)}` : `${num(a ?? 0, 3)}–${num(b, 3)}`; });
   const check = (n: number) => <span class={`badge ${n ? "q3" : "q0"}`}>{n ? n : "none"}</span>;
   return <><section data-report><h4>Quality report</h4><table class="tbl ttab" data-table="metrics"><thead><tr><th>Metric</th><th class="r">Smallest</th><th class="r">Mean</th><th class="r">Largest</th></tr></thead><tbody>
-      <For each={p.r.metrics}>{m => <tr data-metric={m.key} title={m.definition}><td>{m.name}<br /><span class="muted small">{m.definition}</span></td><td class="r mono">{num(m.min, 4)}</td><td class="r mono">{num(m.mean, 4)}</td><td class="r mono">{num(m.max, 4)}</td></tr>}</For>
+      <For each={p.r.metrics}>{m => <tr data-metric={m.key} title={m.definition}><td style={{ "white-space": "normal" }}>{m.name}<br /><span class="muted small">{m.definition}</span></td><td class="r mono">{num(m.min, 4)}</td><td class="r mono">{num(m.mean, 4)}</td><td class="r mono">{num(m.max, 4)}</td></tr>}</For>
     </tbody></table>
     <Show when={p.method}><p class="muted small" data-method>Made by Datum Mesh's mesher: {p.method}.</p></Show></section>
     <section><h4>Histograms (elements)</h4><table class="tbl ttab" data-table="hist"><tbody>
-      <For each={p.r.metrics}>{m => <tr><td>{m.name}</td><td class="small mono">{bins(m.edges).map((b, i) => <span class="hbin" title={b}>{b}: <b>{m.counts[i]}</b> </span>)}</td></tr>}</For>
+      <For each={p.r.metrics}>{m => <tr><td>{m.name}</td><td class="small mono" style={{ "white-space": "normal" }}>{bins(m.edges).map((b, i) => <span class="hbin" title={b}>{b}: <b>{m.counts[i]}</b> </span>)}</td></tr>}</For>
     </tbody></table></section>
     <section><h4>Validity</h4><table class="tbl ttab" data-table="validity"><tbody>
       <tr><td>Elements inside out or folded</td><td class="r">{check(p.r.inverted)}</td></tr>
@@ -38,7 +38,7 @@ const Report = (p: { r: MeshReport; method?: string }) => {
       <tr><td>Faces shared by more than two elements</td><td class="r">{check(p.r.nonmanifold)}</td></tr>
       <tr><td>Nodes no element uses</td><td class="r">{check(p.r.unused)}</td></tr>
       <tr><td>Outer surface not closed (edges not on two faces)</td><td class="r">{check(p.r.open_edges)}</td></tr>
-      <tr><td>Volume: mesh · geometry · difference</td><td class="r mono" data-volume>{fmt("vol", p.r.volume, 5)} · {p.r.geometry_volume ? fmt("vol", p.r.geometry_volume, 5) : "not known"} · {p.r.volume_error != null ? `${num(100 * p.r.volume_error, 3)} %` : "—"}</td></tr>
+      <tr><td>Volume: mesh · geometry · difference</td><td class="r mono" data-volume style={{ "white-space": "normal" }}>{fmt("vol", p.r.volume, 5)} · {p.r.geometry_volume ? fmt("vol", p.r.geometry_volume, 5) : "not known"} · {p.r.volume_error != null ? `${num(100 * p.r.volume_error, 3)} %` : "—"}</td></tr>
     </tbody></table><p class="muted small">A mesh with elements inside out, repeated, or sharing a face three ways is refused before solving.</p></section></>;
 };
 

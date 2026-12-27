@@ -389,7 +389,15 @@ pub fn mesh(t: &Topo, ask: &Ask) -> Result<Meshed, String> {
                 continue;
             }
         };
-        return sweep_mesh(t, ask, p, src, pb, size, q);
+        // A sweep that folds is refused; the next pair of faces may sweep cleanly.
+        match sweep_mesh(t, ask, p, src, pb, size, q) {
+            Ok(m) => return Ok(m),
+            Err(e) if e.contains("folds") => tried.push(e),
+            Err(e) => return Err(e),
+        }
+    }
+    if let Some(e) = tried.iter().find(|e| e.contains("folds")) {
+        return Err(e.clone());
     }
     // (2) A full turn with no end faces.
     if cands.is_empty() {

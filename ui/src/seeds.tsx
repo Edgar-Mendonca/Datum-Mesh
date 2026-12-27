@@ -45,7 +45,7 @@ export const seedsDialog = async () => {
     setMeshOld(true);
     if (model()?.mesh.hex) await meshSolids();
   };
-  openDialog(() => <Dialog title="Seeds" help="mesh" okText="Apply" ok={ok}>
+  openDialog(() => <Dialog title="Seeds" help="seeds" okText="Apply" ok={ok}>
     <p class="muted small">A count of elements (kept as it is) or an element size (a target) on edges of the solids, for hexahedra. Opposite sides of each mapped face, and every layer of a sweep, take one count; counts that cannot all hold are refused with the edges named. Seeds are kept by the edge's name, so they hold when the solids are meshed again.</p>
     <Show when={lost.length}><p class="warn small" data-seeds-lost>{lost.length} seed{lost.length === 1 ? " is" : "s are"} on edges the solid no longer has: kept, not used.</p></Show>
     <input class="seedfind" placeholder="Find an edge by its faces' names" value={filter()} onInput={e => setFilter(e.currentTarget.value)} />

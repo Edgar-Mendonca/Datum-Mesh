@@ -138,8 +138,10 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
             run(&mut c, "sketch.finish", json!({}))?;
             run(&mut c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
             material(&mut m, "steel-1020", 0.0)?;
-            // 0.11.4: hexahedra, by Datum Mesh's own mesher.
+            // 0.11.4: hexahedra, by Datum Mesh's own mesher, at the size it opens with (so Mesh
+            // and Seeds mesh it again the same).
             m.mesh.hex = true;
+            m.mesh.size = 0.005;
             places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Fixed)));
             places.push((Pick::Plane(1, 0.2), Put::Load(LoadKind::Traction { fx: 2000.0, fy: 0.0, fz: 0.0, total: true })));
             5.0
