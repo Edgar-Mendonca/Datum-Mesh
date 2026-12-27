@@ -833,6 +833,8 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             let set: HashSet<u32> = ids.iter().copied().collect();
             for mt in m.materials.iter().filter(|x| set.contains(&x.id)) {
                 let n = m.members.iter().filter(|mb| mb.material == mt.id && !set.contains(&mb.id)).count() + m.shapes.iter().filter(|s| s.material == mt.id && !set.contains(&s.id)).count() + m.body_mats.iter().filter(|(_, x)| *x == mt.id).count();
+                // 0.11.3 (audit DM-03): the mesh's material, and its elements' and solids', count too.
+                let n = n + m.volume.as_deref().map_or(0, |v| usize::from(v.material == mt.id || v.mats.contains(&mt.id) || v.body_mats.contains(&mt.id)));
                 if n > 0 {
                     return Err(format!("{} is still used by {n} item{}.", mt.name, if n > 1 { "s" } else { "" }));
                 }

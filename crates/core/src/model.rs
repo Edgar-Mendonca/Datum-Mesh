@@ -1268,6 +1268,13 @@ impl Model {
         }
         if let Some(v) = &self.volume {
             crate::solids::tet::valid(v)?;
+            // 0.11.3 (audit DM-03): every material the mesh names exists (no quiet stand-in).
+            if let Some(id) = crate::solids::tet::missing_material(self, v) {
+                return Err(format!("The mesh's material {id} does not exist: choose one under Material of the mesh (the model's settings)."));
+            }
+        }
+        if let Some((b, _)) = self.body_mats.iter().find(|(_, id)| !self.materials.iter().any(|x| x.id == *id)) {
+            return Err(format!("{b}'s material does not exist."));
         }
         pos(self.grid, "The grid step")?;
         pos(self.thickness, "The thickness")?;
@@ -2007,13 +2014,29 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
         probe.check().is_ok()
     });
     // An imported mesh (0.5.5) that does not hold together is left out; its material must exist.
+    let lost_mat = m.volume.as_deref().is_some_and(|v| crate::solids::tet::missing_material(m, v).is_some());
+    let name0 = m.materials[0].name.clone();
     if let Some(v) = m.volume.as_mut() {
         if crate::solids::tet::valid(v).is_err() {
             warn.push("The imported mesh was damaged and was left out.".into());
             m.volume = None;
-        } else if !mats.contains(&v.material) {
-            v.material = mat0;
+        } else if lost_mat {
+            // 0.11.3: said, not quiet (the solve no longer stands in the first material).
+            warn.push(format!("A material of the imported mesh was missing: {} given to its elements instead.", name0));
+            if !mats.contains(&v.material) {
+                v.material = mat0;
+            }
+            for x in v.mats.iter_mut().filter(|x| !mats.contains(x)) {
+                *x = mat0;
+            }
+            for x in v.body_mats.iter_mut().filter(|x| **x != 0 && !mats.contains(x)) {
+                *x = 0;
+            }
         }
+    }
+    if m.body_mats.iter().any(|(_, id)| !mats.contains(id)) {
+        warn.push("A solid's material was missing: it takes the mesh's material.".into());
+        m.body_mats.retain(|(_, id)| mats.contains(id));
     }
     // 0.11.1: sets, reference points and springs that do not make sense are left out (a set
     // first, so points tied to it can stay).

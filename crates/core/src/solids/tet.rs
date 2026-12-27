@@ -69,6 +69,26 @@ pub(crate) fn mat_of(ms: &TetMesh, e: usize) -> u32 {
     }
 }
 
+/// 0.11.3 (audit DM-03): an element's material by its id. A missing one is an error that names
+/// it (it was the first material, with no word); id 0 (none given) is the model's material only
+/// when the model has just one.
+pub(crate) fn material<'a>(m: &'a Model, id: u32) -> Result<&'a crate::model::Material, String> {
+    if let Some(x) = m.materials.iter().find(|x| x.id == id) {
+        return Ok(x);
+    }
+    match (id, m.materials.as_slice()) {
+        (0, [one]) => Ok(one),
+        (_, []) => Err("The model has no material.".into()),
+        (0, _) => Err("The mesh has no material: choose one under Material of the mesh (the model's settings).".into()),
+        _ => Err(format!("The mesh's material {id} does not exist (deleted?): choose one under Material of the mesh (the model's settings), or give the solid a material again.")),
+    }
+}
+
+/// The first material id the mesh names that the model does not have (None: every one exists).
+pub(crate) fn missing_material(m: &Model, ms: &TetMesh) -> Option<u32> {
+    std::iter::once(ms.material).chain(ms.mats.iter().copied()).chain(ms.body_mats.iter().copied().filter(|&x| x != 0)).find(|&id| material(m, id).is_err())
+}
+
 /// Add the ties' penalty to a lower-stored matrix with `per` unknowns a node (3 for movements,
 /// 1 for temperatures): each tied node follows the facet it lies on.
 fn tie(sys: &mut System, ms: &TetMesh, per: usize, k: f64) {
@@ -979,7 +999,7 @@ fn build(m: &Model) -> Result<Built, String> {
         let p = match cache.get(&id) {
             Some(p) => *p,
             None => {
-                let mt = m.materials.iter().find(|x| x.id == id).or(m.materials.first()).ok_or("The model has no material.")?;
+                let mt = material(m, id)?;
                 let p = [mt.e * mt.nu / ((1.0 + mt.nu) * (1.0 - 2.0 * mt.nu)), mt.e / (2.0 * (1.0 + mt.nu)), mt.fy, mt.rho];
                 cache.insert(id, p);
                 p
@@ -1298,7 +1318,8 @@ fn cloud(m: &Model, ms: &TetMesh) -> Result<super::solid::Cloud, String> {
     let mut cl = super::solid::Cloud { nn: ms.nodes.len(), els: vec![], pts: vec![], mats: vec![] };
     let r = rule(ms.order);
     for (e, el) in ms.tets.iter().enumerate() {
-        let mi = m.materials.iter().position(|x| x.id == mat_of(ms, e)).unwrap_or(0);
+        let mt = material(m, mat_of(ms, e))?;
+        let mi = m.materials.iter().position(|x| x.id == mt.id).unwrap_or(0);
         if !cl.mats.contains(&mi) {
             cl.mats.push(mi);
         }
@@ -2003,7 +2024,7 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
             el_k.push(*k);
             continue;
         }
-        let mt = m.materials.iter().find(|x| x.id == id).or(m.materials.first()).ok_or("The model has no material.")?;
+        let mt = material(m, id)?;
         if mt.k <= 0.0 {
             return Err(format!("{}: heat conduction needs a thermal conductivity above zero (Home › Materials).", mt.name));
         }
@@ -2411,6 +2432,51 @@ fn quality(ms: &TetMesh) -> Quality {
 
 #[cfg(test)]
 mod tests {
+    /// 0.11.3 (audit DM-03): a material the mesh names but the model does not have was the first
+    /// material, with no word. Now the solve and the model's check name it, and a material the
+    /// mesh uses cannot be deleted.
+    #[test]
+    fn a_missing_material_of_the_mesh_is_named_not_replaced() {
+        use crate::doc::{Doc, Op};
+        use crate::model::Material;
+        let mut m = crate::examples::get("elbow").unwrap();
+        assert!(crate::solve_for(&m, None).is_ok(), "the elbow solves with its one material");
+        let mut two = Material::steel(m.next);
+        two.name = "Second steel".into();
+        two.e *= 0.5;
+        m.next += 1;
+        let id = two.id;
+        m.materials.push(two);
+        m.volume.as_mut().unwrap().material = id;
+        assert!(m.check().is_ok());
+        // Deleting the mesh's material is refused (it was allowed, and the solve took material 1).
+        let mut d = Doc::new(m.clone());
+        let e = d.apply(Op::Delete { ids: vec![id] }).unwrap_err();
+        assert!(e.contains("Second steel") && e.contains("still used"), "{e}");
+        // An element's own material counts too.
+        let mut per = m.clone();
+        let v = per.volume.as_mut().unwrap();
+        v.material = per.materials[0].id;
+        v.mats = vec![per.materials[0].id; v.tets.len()];
+        v.mats[0] = id;
+        assert!(Doc::new(per).apply(Op::Delete { ids: vec![id] }).is_err());
+        // A mesh naming a material the model lacks: the check and the solve say which.
+        let mut lost = m.clone();
+        lost.materials.retain(|x| x.id != id);
+        assert!(lost.check().unwrap_err().contains(&format!("material {id}")));
+        let e = crate::solve_for(&lost, None).unwrap_err();
+        assert!(e.contains(&format!("material {id} does not exist")), "{e}");
+        assert!(material(&lost, id).is_err() && material(&lost, 0).is_ok());
+        // A file that lost it opens with the first material, and says so.
+        let (back, warn) = crate::model::from_json(&serde_json::to_string(&lost).unwrap()).unwrap();
+        assert_eq!(back.volume.as_ref().unwrap().material, back.materials[0].id);
+        assert!(warn.iter().any(|w| w.contains("material of the imported mesh was missing")), "{warn:?}");
+        // No material given (0) with one material in the model: that one, as before.
+        let mut none = crate::examples::get("elbow").unwrap();
+        none.volume.as_mut().unwrap().material = 0;
+        assert!(none.check().is_ok() && crate::solve_for(&none, None).is_ok());
+    }
+
     use super::*;
 
     #[test]
