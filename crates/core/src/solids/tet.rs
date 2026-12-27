@@ -72,7 +72,7 @@ pub(crate) fn mat_of(ms: &TetMesh, e: usize) -> u32 {
 /// 0.11.3 (audit DM-03): an element's material by its id. A missing one is an error that names
 /// it (it was the first material, with no word); id 0 (none given) is the model's material only
 /// when the model has just one.
-pub(crate) fn material<'a>(m: &'a Model, id: u32) -> Result<&'a crate::model::Material, String> {
+pub(crate) fn material(m: &Model, id: u32) -> Result<&crate::model::Material, String> {
     if let Some(x) = m.materials.iter().find(|x| x.id == id) {
         return Ok(x);
     }
