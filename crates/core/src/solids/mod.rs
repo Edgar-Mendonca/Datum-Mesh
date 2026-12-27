@@ -3,11 +3,13 @@
 
 pub mod heat;
 pub mod hex;
+pub mod hexmesh;
 pub mod hyper;
 pub mod j2;
 pub mod materials;
 pub mod mesh;
 pub mod plane;
+pub mod quality;
 pub mod refs;
 pub mod solid;
 pub mod tet;

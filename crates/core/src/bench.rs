@@ -3502,11 +3502,11 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
     v
 }
 
-/// The benchmarks there are (0.11.3): `run` must give rows for each of 1 to this, and at least
+/// The benchmarks there are (0.11.4): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 48;
-pub const ROWS_AT_LEAST: usize = 471;
+pub const BENCHMARKS: u32 = 49;
+pub const ROWS_AT_LEAST: usize = 533;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3557,6 +3557,144 @@ pub fn run() -> Vec<Check> {
     v.extend(timoshenko());
     v.extend(setup_essentials());
     v.extend(hexahedra());
+    v.extend(hex_mesher());
+    v
+}
+
+/// The frozen answers of benchmark 49 for each solid the corpus meshes: elements and the
+/// smallest scaled Jacobian, with 20-node bricks at the corpus's element size.
+const CORPUS_FROZEN: [(&str, f64, f64); 10] = [
+    ("ring", 3968.0, 0.893_279_200_114),
+    ("cube", 64.0, 1.0),
+    ("block", 320.0, 1.0),
+    ("l", 384.0, 1.0),
+    ("qring", 160.0, 0.995_184_726_672),
+    ("cylinder", 3360.0, std::f64::consts::FRAC_1_SQRT_2),
+    ("tube", 3264.0, 0.998_103_328_737),
+    ("elbow", 1792.0, 0.995_086_852_005),
+    ("steps", 216.0, 1.0),
+    ("plate", 288.0, 0.413_802_744_043),
+];
+
+/// Benchmark 49 (0.11.4): our own mapped and swept hex mesher. Checks with exact answers (a unit cube
+/// of 2 × 3 × 4 intervals is 24 bricks of a 24th each on 60 nodes; a translated rectangle is swept
+/// exactly; locked counts of 3 against 4 refuse); then a corpus of solids, each meshed in 20-node
+/// bricks with its element count and smallest scaled Jacobian frozen, its volume against the
+/// geometry's, its validity (nothing inverted, repeated, shared three ways, unused or open) and
+/// meshing twice giving the same mesh; the solids it must refuse, refused with the reason; and
+/// three solves on its meshes against known answers.
+pub(crate) fn hex_mesher() -> Vec<Check> {
+    use crate::solids::hexmesh::{self, corpus, Ask, Seed};
+    use crate::solids::quality;
+    let mut v = vec![];
+    let src_a = "A mapped unit cube (exact)";
+    // A. The unit cube, 2 × 3 × 4.
+    {
+        let t = corpus::extrude("Cube", &[corpus::poly(&[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]])], 1.0);
+        let m = hexmesh::mesh(&t, &Ask { size: 0.5, order: 1, seeds: vec![(0, Seed::Count(2)), (1, Seed::Count(3)), (8, Seed::Count(4))] }).expect("cube");
+        let name = "Unit cube, edges seeded 2, 3 and 4, 8-node bricks";
+        v.push(check(49, name, "Bricks: 2 × 3 × 4", "ratio", 24.0, m.mesh.tets.len() as f64, 0.0, src_a));
+        v.push(check(49, name, "Nodes: 3 × 4 × 5", "ratio", 60.0, m.mesh.nodes.len() as f64, 0.0, src_a));
+        let worst = m.mesh.tets.iter().map(|el| { let xyz: Vec<[f64; 3]> = el.iter().map(|&n| m.mesh.nodes[n as usize]).collect(); (crate::solids::hex::volume(&xyz) - 1.0 / 24.0).abs() }).fold(0.0, f64::max);
+        v.push(check(49, name, "Each brick's volume 1/24 m³: largest error over 1/24", "ratio", 1.0, 1.0 + 24.0 * worst, 1e-12, src_a));
+        let refused = hexmesh::mesh(&t, &Ask { size: 0.5, order: 1, seeds: vec![(0, Seed::Count(3)), (2, Seed::Count(4))] }).is_err_and(|e| e.contains("at 3") && e.contains("at 4"));
+        v.push(check(49, "Unit cube, opposite edges locked at 3 and 4", "Refused, both edges named (1 = yes)", "ratio", 1.0, if refused { 1.0 } else { 0.0 }, 0.0, "Exact integer feasibility: equal opposite counts cannot be 3 and 4"));
+    }
+    // B. The translated rectangle: (0,0,0)–(2,1,0) moved by (1, 2, 3); halfway the shift is (0.5, 1, 1.5).
+    {
+        let rect: Vec<[f64; 3]> = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 1.0, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0]];
+        let half: Vec<[f64; 3]> = rect.iter().map(|p| [p[0] + 0.5, p[1] + 1.0, p[2] + 1.5]).collect();
+        let a = hexmesh::sweep::fit(&rect, &half, &[1.0; 6], Some([0.0, 0.0, 1.0])).expect("fit");
+        let res = rect.iter().zip(&half).map(|(p, q)| crate::model::dist3(a.apply(*p), *q)).fold(0.0, f64::max);
+        let inside = crate::model::dist3(a.apply([0.7, 0.4, 0.0]), [1.2, 1.4, 1.5]);
+        v.push(check(49, "Rectangle 2 × 1 m swept by (1, 2, 3) m, the layer halfway", "Fit's residual at the boundary plus the inside point's error, over 1 m", "ratio", 1.0, 1.0 + res + inside, 1e-12, "The least-squares fit reproduces a translation exactly"));
+    }
+    // C. The corpus.
+    let src_c = "Frozen from this release's mesher (a regression check); volume from the exact geometry";
+    for c in corpus::corpus() {
+        let ask = Ask { size: c.size, order: 2, seeds: vec![] };
+        let name: &'static str = Box::leak(format!("Corpus: {}", c.what).into_boxed_str());
+        let r = hexmesh::mesh(&c.solid, &ask);
+        if !c.meshes {
+            let ok = r.as_ref().is_err_and(|e| e.contains("tetrahedra"));
+            v.push(check(49, name, "Refused with the reason, never filled with other shapes (1 = yes)", "ratio", 1.0, if ok { 1.0 } else { 0.0 }, 0.0, "The mesher's rule: valid bricks or a reason"));
+            continue;
+        }
+        let Ok(m) = r else {
+            v.push(check(49, name, "Meshed (1 = yes)", "ratio", 1.0, 0.0, 0.0, src_c));
+            continue;
+        };
+        let q = quality::report(&m.mesh);
+        let frozen = CORPUS_FROZEN.iter().find(|f| f.0 == c.id).copied().unwrap_or(("", 0.0, 0.0));
+        v.push(check(49, name, "20-node bricks", "ratio", frozen.1, m.mesh.tets.len() as f64, 0.0, src_c));
+        v.push(check(49, name, "Smallest scaled Jacobian", "ratio", frozen.2, q.metrics[0].min, 1e-6, src_c));
+        v.push(check(49, name, "Mesh volume against the geometry's", "ratio", c.solid.volume.unwrap_or(1.0), q.volume, 1e-4, "The solid's exact volume (area × length, or Pappus)"));
+        let bad = q.inverted + q.duplicate + q.nonmanifold + q.unused + q.open_edges;
+        v.push(check(49, name, "Inverted, repeated, three-way, unused or open: none (1 + their number)", "ratio", 1.0, 1.0 + bad as f64, 0.0, "The quality report's validity checks"));
+        let again = hexmesh::mesh(&c.solid, &ask).expect("again");
+        let same = again.mesh.nodes == m.mesh.nodes && again.mesh.tets == m.mesh.tets;
+        v.push(check(49, name, "Meshed twice: the same mesh (1 = yes)", "ratio", 1.0, if same { 1.0 } else { 0.0 }, 0.0, "Determinism"));
+    }
+    // D. Solves on the mesher's meshes.
+    let solid = |ms: crate::solids::tet::TetMesh| {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.volume = Some(Box::new(ms));
+        d
+    };
+    let face = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+    let corpus = corpus::corpus();
+    let get = |id: &str| corpus.iter().find(|c| c.id == id).expect("entry");
+    // Cantilever 100 × 20 × 20 mm, 1 kN at its end: Timoshenko (bending plus shear, k = 5/6).
+    {
+        let c = get("block");
+        let m = hexmesh::mesh(&c.solid, &Ask { size: c.size, order: 2, seeds: vec![] }).expect("block");
+        let mut d = solid(m.mesh);
+        let (e, nu) = (d.m.materials[0].e, d.m.materials[0].nu);
+        let root = face(&d, &|p| p[0].abs() < 1e-9);
+        let tip = face(&d, &|p| (p[0] - 0.1).abs() < 1e-9);
+        add(&mut d, Op::Add { item: Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }) });
+        load(&mut d, tip, LoadKind::Traction { fx: 0.0, fy: 0.0, fz: -1000.0, total: true });
+        let r = crate::solids::tet::solve(&d.m).expect("cantilever");
+        let w = -r.volume.disp.iter().map(|u| u[2]).fold(f64::INFINITY, f64::min);
+        let (l, h) = (0.1f64, 0.02f64);
+        let i = h.powi(4) / 12.0;
+        let want = 1000.0 * l.powi(3) / (3.0 * e * i) + 1000.0 * l / (5.0 / 6.0 * e / (2.0 * (1.0 + nu)) * h * h);
+        v.push(check(49, "Cantilever 100 × 20 × 20 mm in the mesher's 20-node bricks, 1 kN at the end", "Largest deflection", "len", want, w, 0.02, "Timoshenko beam: PL³/3EI + PL/(κGA), κ = 5/6"));
+        v.push(check(49, "Cantilever 100 × 20 × 20 mm in the mesher's 20-node bricks, 1 kN at the end", "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+    }
+    // A quarter of a thick cylinder, radii 20 and 40 mm, 10 MPa inside, symmetry on its cut
+    // faces and its ends held along the axis (plane strain): Lamé.
+    {
+        let c = get("qring");
+        let m = hexmesh::mesh(&c.solid, &Ask { size: c.size, order: 2, seeds: vec![] }).expect("quarter ring");
+        let mut d = solid(m.mesh);
+        let (e, nu) = (d.m.materials[0].e, d.m.materials[0].nu);
+        for f in [&|p: [f64; 3]| p[0].abs() < 1e-9, &|p: [f64; 3]| p[1].abs() < 1e-9, &|p: [f64; 3]| p[2].abs() < 1e-9, &|p: [f64; 3]| (p[2] - 0.015).abs() < 1e-9] as [&dyn Fn([f64; 3]) -> bool; 4] {
+            let at = face(&d, f);
+            add(&mut d, Op::Add { item: Item::Support(Support { id: 0, at, kind: SupportKind::Symmetry }) });
+        }
+        let inner = face(&d, &|p| ((p[0] * p[0] + p[1] * p[1]).sqrt() - 0.02).abs() < 1e-9);
+        let pr = 10e6;
+        load(&mut d, inner, LoadKind::Pressure { p: pr });
+        let r = crate::solids::tet::solve(&d.m).expect("Lamé");
+        let (a, b) = (0.02f64, 0.04f64);
+        let ua = (1.0 + nu) * a * pr / e * ((1.0 - 2.0 * nu) * a * a + b * b) / (b * b - a * a);
+        let got = r.volume.nodes.iter().zip(&r.volume.disp).filter(|(p, _)| ((p[0] * p[0] + p[1] * p[1]).sqrt() - a).abs() < 1e-9).map(|(p, u)| (p[0] * u[0] + p[1] * u[1]) / a).fold(0.0, f64::max);
+        v.push(check(49, "Thick cylinder quarter, radii 20 and 40 mm, 10 MPa inside, plane strain, mesher's 20-node bricks", "Radial movement at the bore", "len", ua, got, 0.005, "Lamé: u(a) = (1+ν) a p [(1−2ν) a² + b²] / [E (b² − a²)]"));
+    }
+    // A steel rod Ø10 × 200 mm fixed at one end (a disc swept): its first bending frequency.
+    {
+        let t = corpus::extrude("Rod", &[corpus::circle([0.0, 0.0], 0.005)], 0.2);
+        let m = hexmesh::mesh(&t, &Ask { size: 0.0025, order: 2, seeds: vec![] }).expect("rod");
+        let mut d = solid(m.mesh);
+        let (e, rho) = (d.m.materials[0].e, d.m.materials[0].rho);
+        let root = face(&d, &|p| p[2].abs() < 1e-9);
+        add(&mut d, Op::Add { item: Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }) });
+        let md = crate::solids::tet::modes(&d.m, 3).expect("modes");
+        let (r, l) = (0.005f64, 0.2f64);
+        let f1 = 1.875_104_068_7f64.powi(2) / (2.0 * std::f64::consts::PI * l * l) * (e * std::f64::consts::PI * r.powi(4) / 4.0 / (rho * std::f64::consts::PI * r * r)).sqrt();
+        v.push(check(49, "Steel rod Ø10 × 200 mm fixed at one end, mesher's 20-node bricks (a disc swept)", "First natural frequency", "ratio", f1, md.modes[0].f, 0.01, "Euler–Bernoulli cantilever: (1.8751²/2πL²)√(EI/ρA); slender, L/D = 20"));
+    }
     v
 }
 
@@ -4199,6 +4337,9 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "20-node bricks with curved faces from Gmsh", why: "The bricks with mid-edge nodes on curved edges are checked on generated meshes (the thick cylinder and NAFEMS LE10, benchmark 48); the curved hexahedra Gmsh maps from modelled solids are checked only for positive Jacobians when read, not against a known answer." },
         Gap { what: "Thermal stress in 3D solids", why: "Not solved: a temperature change, a held temperature, convection or heat on a 3D solid in stress is refused with a message (0.11.3); 2D parts solve their thermal stress (benchmarks), 3D solids their temperatures only." },
         Gap { what: "Several nonlinear steps on parts and solids", why: "Not solved: a part or solid is solved for one nonlinear step from the unloaded state, and a second step is refused with a message (0.11.3); loading then unloading, with the state carried over, is for frames only." },
+        Gap { what: "Our hex mesher on swept solids that twist or change size along the sweep", why: "The layer fit is exact for translations and rotations (benchmark 49) and every element's Jacobian is checked; solids whose sections change shape or turn along a general path (a frustum, a twisted sweep) are not in the corpus, so the quality of their inner layers is not measured (0.11.4)." },
+        Gap { what: "Our hex mesher on solids from the geometry engine, beyond the corpus", why: "The corpus (benchmark 49) is built in the engine with the same faces, loops and edges the geometry engine gives its extrusions and revolves; datum-cad's tests mesh the engine's own solids (block, L, cylinder, tube, elbow, plate, steps; the cone refused). Solids with free-form faces, several solids at once, and faces the mesher cannot cut into mapped patches are refused with the reason, never meshed otherwise." },
+        Gap { what: "Acceptance limits for the mesh quality metrics", why: "The quality report gives each metric's extremes, mean and histogram (0.11.4) and refuses only invalid meshes (inverted, repeated, faces on three elements); no limit on a metric is enforced, as published limits depend on each metric's definition and on the analysis." },
         Gap { what: "The incompatible-mode brick against CalculiX's C3D8I", why: "Their movements agree to rounding on regular meshes and by 4e-4 on a distorted one (the modes can be corrected for distortion in more than one published way; Datum Mesh's passes the patch test on distorted patches, benchmark 48). Their natural frequencies differ by 0.02 to 0.3 % even on a regular mesh, which is recorded, not resolved (docs/verification/calculix.md); Datum Mesh's are checked against a bar's exact frequencies (benchmark 48)." },
     ]
 }
@@ -4386,6 +4527,14 @@ pub fn timings() -> Vec<Timing> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn hex_mesher_on_its_own() {
+        for r in super::hex_mesher() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
     #[test]
     fn resultant_on_their_own() {
         for r in super::resultant() {

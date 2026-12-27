@@ -55,6 +55,15 @@ pub struct TetMesh {
     /// 0.11.2: 8-node hexahedra with full integration only (a C3D8 file), no incompatible modes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub full: bool,
+    /// 0.11.4: the volume of the geometry the mesh was made from (m³), for the quality report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub geom_volume: Option<f64>,
+    /// 0.11.4: how the mesher made it ("swept from … to … in 12 layers"), for the report.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub method: String,
+    /// 0.11.4: the count of elements along each edge of the solids, by the edge's lasting name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edge_counts: Vec<(String, u32)>,
 }
 
 /// Element `e`'s material (its id in the model).
@@ -891,7 +900,7 @@ fn shape(order: u8, x: [f64; 3]) -> (Vec<f64>, Vec<[f64; 3]>) {
 }
 
 /// Global gradients of the shape functions at a point, the functions, and det J.
-fn grads(xyz: &[[f64; 3]], order: u8, x: [f64; 3]) -> (Vec<[f64; 3]>, Vec<f64>, f64) {
+pub(crate) fn grads(xyz: &[[f64; 3]], order: u8, x: [f64; 3]) -> (Vec<[f64; 3]>, Vec<f64>, f64) {
     let (n, d) = shape(order, x);
     let mut j = [[0.0; 3]; 3];
     for (p, dn) in xyz.iter().zip(&d) {
@@ -913,7 +922,7 @@ fn grads(xyz: &[[f64; 3]], order: u8, x: [f64; 3]) -> (Vec<[f64; 3]>, Vec<f64>, 
 
 /// Gauss points in the tetrahedron (ξ, η, ζ, weight; weights sum to 1/6): one point for linear
 /// elements, four (exact to degree 2) for quadratic ones.
-fn rule(order: u8) -> Vec<([f64; 3], f64)> {
+pub(crate) fn rule(order: u8) -> Vec<([f64; 3], f64)> {
     if order == 1 {
         return vec![([0.25; 3], 1.0 / 6.0)];
     }
@@ -1004,6 +1013,8 @@ struct Built {
 
 fn build(m: &Model) -> Result<Built, String> {
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    // 0.11.4: a mesh with elements inside out, repeated or overlapping is refused before solving.
+    super::quality::refuse(ms)?;
     let nn = ms.nodes.len();
     // 0.11.1: six unknowns for each reference point after the nodes' three.
     let n = 3 * nn + 6 * m.refs.len();
@@ -2048,6 +2059,7 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
 pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
     use crate::heat::Flow;
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    super::quality::refuse(ms)?;
     let has_t = m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. }));
     let has_conv = m.loads.iter().any(|l| matches!(l.kind, LoadKind::Convection { h, .. } if h > 0.0));
     if !has_t && !has_conv {
@@ -2348,6 +2360,10 @@ pub struct Preview {
     pub tface: Vec<u32>,
     /// The mesh's quality and statistics (0.10.3).
     pub quality: Quality,
+    /// 0.11.4: the quality report (metrics, validity, volume) and how the mesh was made.
+    pub report: super::quality::Report,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub method: String,
 }
 #[derive(Serialize)]
 pub struct FacePreview {
@@ -2359,7 +2375,7 @@ pub struct FacePreview {
 pub fn preview(ms: &TetMesh) -> Preview {
     let (surface, _, tface) = surface_faces(ms);
     let faces = ms.faces.iter().map(|f| FacePreview { name: f.name.clone(), facets: f.facets.len(), area: f.facets.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).map(|(_, nv, _)| dot(nv, nv).sqrt()).sum() }).collect();
-    Preview { order: ms.order, kind: ms.kind(), elements: ms.tets.len(), nodes: ms.nodes.len(), material: ms.material, source: ms.source.clone(), faces, surface, tface, quality: quality(ms) }
+    Preview { order: ms.order, kind: ms.kind(), elements: ms.tets.len(), nodes: ms.nodes.len(), material: ms.material, source: ms.source.clone(), faces, surface, tface, quality: quality(ms), report: super::quality::report(ms), method: ms.method.clone() }
 }
 
 /// The model as the window gets it: an imported mesh replaced by its preview.
