@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.5 — 2026-12-27
+
+The third of three meshing releases: our bricks set beside Gmsh's meshes on the same solids, the element chosen for each model, and a Gmsh service that can be stopped.
+
+- **Element Type › Automatic, the default for new models.** Bricks where our mesher can map or sweep the solid and the mesh passes the validity checks; otherwise tetrahedra, with the reason in Mesh Statistics and Messages, never quietly. Bricks are kept to linear steps without contact or Finer Near a Face, and to one solid (conforming bricks across several solids are not built). Files saved before keep the element type they had. Of the modelled examples, the bracket with a hole, the heat sink, the brick tube and the ringing plate go to bricks; the stepped shaft (a face meets the revolve axis) and the tube crush (a yielding step) to tetrahedra.
+- **Our bricks beside Gmsh's meshes** (`docs/verification/gmsh.md`, written by hand with Gmsh installed). On the 13-solid corpus our mesher bricks 10 solids, Gmsh's transfinite mapping 3, Gmsh's tetrahedra all 13. Solved by Datum Mesh, 20-node bricks reached Lamé's thick cylinder within 0.1 % with 419 equations against 39 937 for Gmsh's 10-node tetrahedra, and the tube within 1 % with 5 460 against 13 788. Gmsh does better where the record says so: it meshes every solid, its tetrahedra matched our bricks on a rod's frequency at the same size, reached the cantilever's floor with fewer equations, and its linear tetrahedra follow curved faces more closely than our linear bricks.
+- **A hardened Gmsh service.** A failing exit status is an error quoting the end of Gmsh's output; a time limit (600 s by default, in Element Type › Gmsh's time limit) and Stop end the process; each job has its own folder, removed afterwards.
+- **Each element's solid by construction.** Gmsh writes one physical volume per solid and our mesher carries the solid's number; overlapping solids are refused. Placing elements by position is kept only for meshes that carry no solids, and refuses an element in no solid or in several, naming it. A face tied between two named faces is refused, naming both.
+- **Command line and MCP:** `element_type` (automatic, tetrahedra or hexahedra, order, Gmsh's time limit); `mesh_quality` gives how the mesh was made and why.
+- **Benchmark 50** (19 checks): Automatic's choice for each corpus solid and model kind, and 20-node bricks against 10-node tetrahedra on structured grids (the tetrahedra need 3.4 times the equations on the cantilever and never come as close on Lamé).
+- **Fixed:** meshing ended by Stop read "Failed" in the monitor; it reads "Stopped".
+
+Not built or not verified: bricks for several solids together; stresses not compared between the meshers; meshing time at scale; the Gmsh time limit and Stop not exercised on Windows (tested on Linux); Stop does not reach the meshing done when an example opens; the command line cannot mesh modelled solids.
+
 ## 0.11.4 — 2026-12-27
 
 Our own hexahedral mesher: the second of three meshing releases. 0.11.2 added the bricks; this one meshes solids in them without Gmsh; 0.11.5 compares the two and chooses the element for each solid.

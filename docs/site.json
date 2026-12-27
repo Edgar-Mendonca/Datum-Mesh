@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.5: the element chosen for each model (bricks where our mesher can, else tetrahedra, with the reason); our bricks set beside Gmsh’s meshes; Gmsh that can be stopped",
     "0.11.4: our own hexahedral mesher: blocks, extrusions, cylinders, tubes, revolves and elbows meshed in bricks; seeds on edges; a mesh quality report",
     "0.11.3: models that gave a wrong answer with no word now refuse with the reason: a second step beside a nonlinear one on a part, a missing material, loads on empty sets, clashing supports, thermal loads on 3D solids; updates installed only with their checksums",
     "0.11.2: hexahedra, 8-node and 20-node bricks, for static, frequency and heat solves; Gmsh and CalculiX-format hex meshes read; solids that map onto blocks meshed in bricks",
@@ -83,11 +84,10 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.5–0.11.8",
-      "title": "Meshing, materials, and proof on every result",
+      "v": "0.11.6–0.11.8",
+      "title": "Materials, proof on every result, coupled fields",
       "when": "Next",
       "items": [
-        "0.11.5 Hexahedra compared with Gmsh's on a set of solids; the element chosen for each solid",
         "0.11.6 Materials: Johnson–Cook, kinematic hardening, more rubber models, orthotropic",
         "0.11.7 An accuracy card on every result, and meshes that refine by themselves",
         "0.11.8 Heat and stress solved together; beams and plates joined to solids"
