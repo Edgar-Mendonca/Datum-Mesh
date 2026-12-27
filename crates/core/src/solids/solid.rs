@@ -37,6 +37,10 @@ pub struct Surface {
     pub piece: Vec<u32>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub pieces: Vec<String>,
+    /// 0.11.2: the elements' edges on the surface, for the mesh lines of hexahedra (their faces
+    /// are drawn as triangles whose diagonals are not element edges); empty: the triangles' edges.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edges: Vec<[u32; 2]>,
 }
 
 /// The whole solid for the cutting plane (0.3.2): every node, its displacement and its value of

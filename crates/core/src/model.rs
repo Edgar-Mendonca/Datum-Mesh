@@ -1017,11 +1017,15 @@ pub struct MeshSettings {
     pub refine: Vec<Refine>,
     /// 3D solids: layers of elements through the thickness; 0 = automatic.
     pub layers: u32,
+    /// 0.11.2: modelled solids meshed in hexahedra (mapped) rather than tetrahedra; `order` says
+    /// 8- or 20-node (4- or 10-node tetrahedra).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hex: bool,
 }
 
 impl Default for MeshSettings {
     fn default() -> Self {
-        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0 }
+        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false }
     }
 }
 

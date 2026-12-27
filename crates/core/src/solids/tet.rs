@@ -48,6 +48,13 @@ pub struct TetMesh {
     pub el_body: Vec<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub body_mats: Vec<u32>,
+    /// 0.11.2: the elements are hexahedra (8 nodes, or 20 for `order` 2; `hex` module), not
+    /// tetrahedra. Facets are then (element, face 0–5) of `hex::FACES`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hex: bool,
+    /// 0.11.2: 8-node hexahedra with full integration only (a C3D8 file), no incompatible modes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub full: bool,
 }
 
 /// Element `e`'s material (its id in the model).
@@ -101,10 +108,47 @@ fn edge_of(a: usize, b: usize) -> usize {
 }
 
 impl TetMesh {
-    /// The nodes of a facet (3 corners, then for quadratic elements the mid-nodes of its edges),
-    /// ordered so the normal by the right-hand rule points out of the element.
+    /// Nodes in each element: 4 or 10 for tetrahedra, 8 or 20 for hexahedra.
+    pub fn per(&self) -> usize {
+        match (self.hex, self.order) {
+            (true, 2) => 20,
+            (true, _) => 8,
+            (false, 2) => 10,
+            _ => 4,
+        }
+    }
+    /// Faces of each element (4 or 6) and corners of each face (3 or 4).
+    pub fn faces_per(&self) -> usize {
+        if self.hex { 6 } else { 4 }
+    }
+    pub fn facet_corners(&self) -> usize {
+        if self.hex { 4 } else { 3 }
+    }
+    /// The elements, as people say them: "10-node tetrahedra", "20-node hexahedra".
+    pub fn kind(&self) -> String {
+        format!("{}-node {}", self.per(), if self.hex { "hexahedra" } else { "tetrahedra" })
+    }
+    /// A facet's outward normal from its corners (not unit; for a quadrilateral, the cross
+    /// product of its diagonals).
+    pub fn facet_normal(&self, t: usize, k: usize) -> [f64; 3] {
+        let f = self.facet(t, k);
+        let p = |i: usize| self.nodes[f[i] as usize];
+        if self.hex { cross(sub(p(2), p(0)), sub(p(3), p(1))) } else { cross(sub(p(1), p(0)), sub(p(2), p(0))) }
+    }
+    /// The nodes of a facet (3 or 4 corners, then for quadratic elements the mid-nodes of its
+    /// edges), ordered so the normal by the right-hand rule points out of the element.
     pub fn facet(&self, t: usize, k: usize) -> Vec<u32> {
         let el = &self.tets[t];
+        if self.hex {
+            let c = super::hex::FACES[k];
+            let mut out: Vec<u32> = c.iter().map(|&i| el[i]).collect();
+            if self.order == 2 {
+                for r in 0..4 {
+                    out.push(el[8 + super::hex::edge_of(c[r], c[(r + 1) % 4]).unwrap_or(0)]);
+                }
+            }
+            return out;
+        }
         let c = FACES[k];
         let mut out: Vec<u32> = c.iter().map(|&i| el[i]).collect();
         if self.order == 2 {
@@ -123,11 +167,18 @@ impl TetMesh {
     /// Check the mesh and put it in order: indices in range, numbers finite, every element turned
     /// to a positive volume, faces found. Named facet sets (by their three corner nodes) become
     /// faces first; the rest of the surface is split into faces where it turns more than 35°.
-    pub fn finish(mut self, named: Vec<(String, Vec<[u32; 3]>)>) -> Result<TetMesh, String> {
+    pub fn finish(self, named: Vec<(String, Vec<[u32; 3]>)>) -> Result<TetMesh, String> {
+        self.finish_named(named.into_iter().map(|(n, t)| (n, t.into_iter().map(|c| c.to_vec()).collect())).collect())
+    }
+
+    /// As `finish`, the named facets given by their corners (three for tetrahedra, four for
+    /// hexahedra, 0.11.2). Hexahedra are checked at every integration point and corner: one
+    /// turned inside out or folded is refused, not solved.
+    pub fn finish_named(mut self, named: Vec<(String, Vec<Vec<u32>>)>) -> Result<TetMesh, String> {
         let nn = self.nodes.len();
-        let per = if self.order == 2 { 10 } else { 4 };
+        let per = self.per();
         if self.tets.is_empty() {
-            return Err("The mesh has no tetrahedra. Datum Mesh reads 4- and 10-node tetrahedra (Gmsh types 4 and 11; C3D4 and C3D10).".into());
+            return Err("The mesh has no solid elements. Datum Mesh reads 4- and 10-node tetrahedra and 8- and 20-node hexahedra (Gmsh types 4, 11, 5 and 17; C3D4, C3D10, C3D8, C3D8I and C3D20).".into());
         }
         if nn > MAX_NODES {
             return Err(format!("The mesh has {nn} nodes; Datum Mesh solves up to {MAX_NODES} (200 000 unknowns). Mesh it coarser."));
@@ -141,43 +192,79 @@ impl TetMesh {
             }
         }
         let size = self.size();
-        for t in 0..self.tets.len() {
-            let v = self.vol6(t);
-            if v.abs() <= 1e-12 * size.powi(3) {
-                return Err(format!("Element {} of the mesh is flat (no volume).", t + 1));
+        if self.hex {
+            use super::hex::{edge_of, worst_jacobian, EDGES};
+            // A mirrored node order (the element numbered the other way round) is turned back.
+            const MIRROR: [usize; 8] = [0, 3, 2, 1, 4, 7, 6, 5];
+            for t in 0..self.tets.len() {
+                let xyz = |m: &TetMesh| m.tets[t].iter().map(|&q| m.nodes[q as usize]).collect::<Vec<_>>();
+                let v = super::hex::volume(&xyz(&self));
+                if v.abs() <= 1e-12 * size.powi(3) {
+                    return Err(format!("Element {} of the mesh is flat (no volume).", t + 1));
+                }
+                if v < 0.0 {
+                    let old = self.tets[t].clone();
+                    let el = &mut self.tets[t];
+                    for i in 0..8 {
+                        el[i] = old[MIRROR[i]];
+                    }
+                    if per == 20 {
+                        for (e, &(a, b)) in EDGES.iter().enumerate() {
+                            el[8 + e] = old[8 + edge_of(MIRROR[a], MIRROR[b]).unwrap_or(e)];
+                        }
+                    }
+                }
+                if worst_jacobian(&xyz(&self)) <= 1e-6 {
+                    return Err(format!("Element {} of the mesh is turned inside out or folded (its Jacobian is not above zero everywhere inside it); remesh it.", t + 1));
+                }
             }
-            if v < 0.0 {
-                let el = &mut self.tets[t];
-                el.swap(1, 2);
-                if per == 10 {
-                    let m = [el[4], el[5], el[6], el[7], el[8], el[9]];
-                    el[4..10].copy_from_slice(&[m[2], m[1], m[0], m[3], m[5], m[4]]);
+        } else {
+            for t in 0..self.tets.len() {
+                let v = self.vol6(t);
+                if v.abs() <= 1e-12 * size.powi(3) {
+                    return Err(format!("Element {} of the mesh is flat (no volume).", t + 1));
+                }
+                if v < 0.0 {
+                    let el = &mut self.tets[t];
+                    el.swap(1, 2);
+                    if per == 10 {
+                        let m = [el[4], el[5], el[6], el[7], el[8], el[9]];
+                        el[4..10].copy_from_slice(&[m[2], m[1], m[0], m[3], m[5], m[4]]);
+                    }
                 }
             }
         }
-        // The outer surface: the facets that only one element has.
+        // The outer surface: the facets that only one element has (by their sorted corners).
+        let nc = self.facet_corners();
         let key = |t: &TetMesh, e: usize, k: usize| {
-            let mut c = FACES[k].map(|i| t.tets[e][i]);
+            let f = t.facet(e, k);
+            let mut c = [u32::MAX; 4];
+            c[..nc].copy_from_slice(&f[..nc]);
             c.sort_unstable();
             c
         };
-        let mut seen: HashMap<[u32; 3], (u32, u8, u32)> = HashMap::new();
+        let mut seen: HashMap<[u32; 4], (u32, u8, u32)> = HashMap::new();
         for e in 0..self.tets.len() {
-            for k in 0..4 {
+            for k in 0..self.faces_per() {
                 let s = seen.entry(key(&self, e, k)).or_insert((e as u32, k as u8, 0));
                 s.2 += 1;
             }
         }
         let mut outer: Vec<(u32, u8)> = seen.values().filter(|s| s.2 == 1).map(|s| (s.0, s.1)).collect();
         outer.sort_unstable();
-        let by_key: HashMap<[u32; 3], usize> = outer.iter().enumerate().map(|(i, &(e, k))| (key(&self, e as usize, k as usize), i)).collect();
+        let by_key: HashMap<[u32; 4], usize> = outer.iter().enumerate().map(|(i, &(e, k))| (key(&self, e as usize, k as usize), i)).collect();
         let mut owner = vec![usize::MAX; outer.len()];
         let mut faces = vec![];
         for (name, tris) in named {
             let mut f: Vec<(u32, u8)> = vec![];
-            for mut c in tris {
-                c.sort_unstable();
-                if let Some(&i) = by_key.get(&c) {
+            for c in tris {
+                if c.len() != nc {
+                    continue;
+                }
+                let mut k = [u32::MAX; 4];
+                k[..nc].copy_from_slice(&c);
+                k.sort_unstable();
+                if let Some(&i) = by_key.get(&k) {
                     if owner[i] == usize::MAX {
                         owner[i] = faces.len();
                         f.push(outer[i]);
@@ -190,17 +277,18 @@ impl TetMesh {
         }
         // Split the rest where the surface turns sharply.
         let normal = |m: &TetMesh, (e, k): (u32, u8)| {
-            let f = m.facet(e as usize, k as usize);
-            let p = |i: usize| m.nodes[f[i] as usize];
-            let n = cross(sub(p(1), p(0)), sub(p(2), p(0)));
+            let n = m.facet_normal(e as usize, k as usize);
             let l = dot(n, n).sqrt().max(1e-300);
             n.map(|v| v / l)
         };
+        let sides = |m: &TetMesh, (e, k): (u32, u8)| {
+            let f = m.facet(e as usize, k as usize);
+            (0..nc).map(|r| (f[r].min(f[(r + 1) % nc]), f[r].max(f[(r + 1) % nc]))).collect::<Vec<_>>()
+        };
         let mut by_edge: HashMap<(u32, u32), Vec<usize>> = HashMap::new();
-        for (i, &(e, k)) in outer.iter().enumerate() {
-            let c = FACES[k as usize].map(|j| self.tets[e as usize][j]);
-            for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
-                by_edge.entry((a.min(b), a.max(b))).or_default().push(i);
+        for (i, &fk) in outer.iter().enumerate() {
+            for ab in sides(&self, fk) {
+                by_edge.entry(ab).or_default().push(i);
             }
         }
         let cos_max = 35f64.to_radians().cos();
@@ -217,9 +305,8 @@ impl TetMesh {
             while let Some(i) = stack.pop() {
                 f.push(outer[i]);
                 let ni = normal(&self, outer[i]);
-                let c = FACES[outer[i].1 as usize].map(|j| self.tets[outer[i].0 as usize][j]);
-                for (a, b) in [(c[0], c[1]), (c[1], c[2]), (c[2], c[0])] {
-                    for &j in &by_edge[&(a.min(b), a.max(b))] {
+                for ab in sides(&self, outer[i]) {
+                    for &j in &by_edge[&ab] {
                         if owner[j] == usize::MAX && dot(ni, normal(&self, outer[j])) >= cos_max {
                             owner[j] = id;
                             stack.push(j);
@@ -251,7 +338,7 @@ impl TetMesh {
         let mut s = [0.0; 3];
         let mut n = 0.0f64;
         for &(e, k) in &self.faces[f].facets {
-            for &i in &self.facet(e as usize, k as usize)[..3] {
+            for &i in &self.facet(e as usize, k as usize)[..self.facet_corners()] {
                 for c in 0..3 {
                     s[c] += self.nodes[i as usize][c];
                 }
@@ -263,25 +350,24 @@ impl TetMesh {
 
     /// The first face whose every corner node satisfies `inside` (for the benchmarks and examples).
     pub fn face_where(&self, inside: impl Fn([f64; 3]) -> bool) -> Option<u32> {
-        (0..self.faces.len()).find(|&f| self.faces[f].facets.iter().all(|&(e, k)| self.facet(e as usize, k as usize)[..3].iter().all(|&i| inside(self.nodes[i as usize])))).map(|f| f as u32)
+        (0..self.faces.len()).find(|&f| self.faces[f].facets.iter().all(|&(e, k)| self.facet(e as usize, k as usize)[..self.facet_corners()].iter().all(|&i| inside(self.nodes[i as usize])))).map(|f| f as u32)
     }
 }
 
 /// Check a stored mesh holds together (a model read from a file): a known order, every element's
 /// nodes there, numbers finite, faces on real elements.
 pub fn valid(m: &TetMesh) -> Result<(), String> {
-    let per = match m.order {
-        1 => 4,
-        2 => 10,
-        _ => return Err("The imported mesh has an unknown element order.".into()),
-    };
+    if !(1..=2).contains(&m.order) {
+        return Err("The imported mesh has an unknown element order.".into());
+    }
+    let per = m.per();
     if m.tets.is_empty() || m.nodes.len() > MAX_NODES || m.nodes.iter().flatten().any(|v| !v.is_finite()) {
         return Err("The imported mesh is empty, too large or has a coordinate that is not a number.".into());
     }
     if m.tets.iter().any(|e| e.len() != per || e.iter().any(|&i| i as usize >= m.nodes.len())) {
         return Err("An element of the imported mesh refers to a node that is not there.".into());
     }
-    if m.faces.iter().any(|f| f.facets.iter().any(|&(e, k)| e as usize >= m.tets.len() || k > 3)) {
+    if m.faces.iter().any(|f| f.facets.iter().any(|&(e, k)| e as usize >= m.tets.len() || k as usize >= m.faces_per())) {
         return Err("A face of the imported mesh refers to an element that is not there.".into());
     }
     Ok(())
@@ -337,6 +423,45 @@ pub fn grid(n: [usize; 3], order: u8, map: impl Fn([f64; 3]) -> [f64; 3]) -> Res
     TetMesh { nodes, tets, order, faces: vec![], material: 1, source: "Structured mesh".into(), ..Default::default() }.finish(vec![])
 }
 
+/// A structured hexahedral mesh of a mapped box (0.11.2): `n` cells along each of u, v, w in
+/// [0, 1]³, each one 8-node (`order` 1) or 20-node (`order` 2) hexahedron, placed in space by `map`
+/// (mid-edge nodes are mapped too, so curved shapes are followed). For the benchmarks and examples.
+pub fn hex_grid(n: [usize; 3], order: u8, map: impl Fn([f64; 3]) -> [f64; 3]) -> Result<TetMesh, String> {
+    let id = |i: usize, j: usize, k: usize| (i + (n[0] + 1) * (j + (n[1] + 1) * k)) as u32;
+    let par = |i: usize, j: usize, k: usize| [i as f64 / n[0] as f64, j as f64 / n[1] as f64, k as f64 / n[2] as f64];
+    let mut nodes = vec![];
+    for k in 0..=n[2] {
+        for j in 0..=n[1] {
+            for i in 0..=n[0] {
+                nodes.push(map(par(i, j, k)));
+            }
+        }
+    }
+    let mut mids: HashMap<(u32, u32), u32> = HashMap::new();
+    let mut els = vec![];
+    for k in 0..n[2] {
+        for j in 0..n[1] {
+            for i in 0..n[0] {
+                let at = super::hex::CORNER.map(|c| [i + (c[0] > 0.0) as usize, j + (c[1] > 0.0) as usize, k + (c[2] > 0.0) as usize]);
+                let mut el: Vec<u32> = at.iter().map(|q| id(q[0], q[1], q[2])).collect();
+                if order == 2 {
+                    for (a, b) in super::hex::EDGES {
+                        let (p, q) = (el[a].min(el[b]), el[a].max(el[b]));
+                        let m = *mids.entry((p, q)).or_insert_with(|| {
+                            let (u, v) = (par(at[a][0], at[a][1], at[a][2]), par(at[b][0], at[b][1], at[b][2]));
+                            nodes.push(map([0, 1, 2].map(|c| (u[c] + v[c]) / 2.0)));
+                            (nodes.len() - 1) as u32
+                        });
+                        el.push(m);
+                    }
+                }
+                els.push(el);
+            }
+        }
+    }
+    TetMesh { nodes, tets: els, order: if order == 2 { 2 } else { 1 }, material: 1, source: "Structured mesh".into(), hex: true, ..Default::default() }.finish(vec![])
+}
+
 // ---------- reading meshes ----------
 
 /// Read a Gmsh mesh (`.msh`, ASCII, format 2.2 or 4.1), coordinates times `scale` (to metres).
@@ -372,11 +497,14 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
         nodes.push([num(x[0])? * scale, num(x[1])? * scale, num(x[2])? * scale]);
         Ok(())
     };
-    // Tetrahedra (type 4: 4 nodes; 11: 10 nodes) and triangles (2: 3; 9: 6) with their physical
-    // surface (2.2: the first tag; 4.1: by the entity's physical tags).
+    // Tetrahedra (type 4: 4 nodes; 11: 10 nodes), hexahedra (0.11.2; 5: 8 nodes, 17: 20 nodes),
+    // and triangles (2: 3; 9: 6) and quadrilaterals (3: 4; 16: 8) with their physical surface
+    // (2.2: the first tag; 4.1: by the entity's physical tags), by their corners.
     let mut tets: Vec<Vec<usize>> = vec![];
-    let mut tris: Vec<(usize, [usize; 3])> = vec![];
-    let mut other = 0;
+    let mut hexes: Vec<Vec<usize>> = vec![];
+    let mut tris: Vec<(usize, Vec<usize>)> = vec![];
+    // Other solid elements (prisms, pyramids, 27-node hexahedra…), and other elements of any kind.
+    let (mut solid_other, mut hex27, mut other) = (0usize, 0usize, 0usize);
     if version < 3.0 {
         for l in lines.iter().skip(1) {
             let x: Vec<&str> = l.split_whitespace().collect();
@@ -395,8 +523,12 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
             let phys = if ntags > 0 { *x.get(3).ok_or("An element line is too short.")? } else { 0 };
             match ty {
                 4 | 11 => tets.push(x.get(nodes_at..).ok_or("An element line is too short.")?.to_vec()),
-                2 | 9 if x.len() >= nodes_at + 3 => tris.push((phys, [x[nodes_at], x[nodes_at + 1], x[nodes_at + 2]])),
-                15 | 1 | 8 | 2 | 9 => {}
+                5 | 17 => hexes.push(x.get(nodes_at..).ok_or("An element line is too short.")?.to_vec()),
+                2 | 9 if x.len() >= nodes_at + 3 => tris.push((phys, x[nodes_at..nodes_at + 3].to_vec())),
+                3 | 16 if x.len() >= nodes_at + 4 => tris.push((phys, x[nodes_at..nodes_at + 4].to_vec())),
+                15 | 1 | 8 | 2 | 9 | 3 | 16 => {}
+                12 => hex27 += 1,
+                6 | 7 | 13 | 14 | 18 | 19 => solid_other += 1,
                 _ => other += 1,
             }
         }
@@ -436,48 +568,72 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
                 let x: Vec<usize> = l.split_whitespace().map(int).collect::<Result<_, _>>()?;
                 match ty {
                     4 | 11 => tets.push(x.get(1..).ok_or("An element line is empty.")?.to_vec()),
-                    2 | 9 if dim == 2 && x.len() >= 4 => tris.push((surf_phys.get(&ent).copied().unwrap_or(0), [x[1], x[2], x[3]])),
-                    15 | 1 | 8 | 2 | 9 => {}
+                    5 | 17 => hexes.push(x.get(1..).ok_or("An element line is empty.")?.to_vec()),
+                    2 | 9 if dim == 2 && x.len() >= 4 => tris.push((surf_phys.get(&ent).copied().unwrap_or(0), x[1..4].to_vec())),
+                    3 | 16 if dim == 2 && x.len() >= 5 => tris.push((surf_phys.get(&ent).copied().unwrap_or(0), x[1..5].to_vec())),
+                    15 | 1 | 8 | 2 | 9 | 3 | 16 => {}
+                    12 => hex27 += 1,
+                    _ if dim == 3 => solid_other += 1,
                     _ => other += 1,
                 }
             }
             i += 1 + count;
         }
     }
-    if tets.is_empty() && other > 0 {
-        return Err("The mesh has no tetrahedra: it is made of other solid elements (hexahedra, prisms…). Mesh it with tetrahedra.".into());
+    if hex27 > 0 {
+        return Err("The mesh has 27-node hexahedra, which Datum Mesh does not read: mesh with 20-node ones (in Gmsh, Mesh.SecondOrderIncomplete = 1) or 8-node ones.".into());
     }
-    let order = if tets.first().is_some_and(|t| t.len() == 10) { 2 } else { 1 };
+    if !tets.is_empty() && !hexes.is_empty() {
+        return Err(format!("The mesh mixes {} tetrahedra and {} hexahedra; Datum Mesh solves meshes of one kind in this release. Mesh it all in tetrahedra, or all in hexahedra.", tets.len(), hexes.len()));
+    }
+    if solid_other > 0 {
+        return Err(format!("The mesh has {solid_other} prisms, pyramids or other solid elements Datum Mesh does not read (a hex-dominant mesh, perhaps). Mesh it all in tetrahedra, or all in hexahedra."));
+    }
+    if tets.is_empty() && hexes.is_empty() && other > 0 {
+        return Err("The mesh has no tetrahedra or hexahedra: it is made of other elements. Mesh it with tetrahedra or hexahedra.".into());
+    }
+    let hex = !hexes.is_empty();
+    let els = if hex { &hexes } else { &tets };
+    let order = if els.first().is_some_and(|t| t.len() == 10 || t.len() == 20) { 2 } else { 1 };
+    let per = match (hex, order) { (true, 2) => 20, (true, _) => 8, (false, 2) => 10, _ => 4 };
     let look = |t: usize| index.get(&t).copied().ok_or_else(|| format!("An element refers to node {t}, which is not in the file."));
+    // Gmsh's 20-node order of mid-edge nodes, by their ends.
+    const GMSH20: [(usize, usize); 12] = [(0, 1), (0, 3), (0, 4), (1, 2), (1, 5), (2, 3), (2, 6), (3, 7), (4, 5), (4, 7), (5, 6), (6, 7)];
     let mut out = vec![];
-    for t in &tets {
-        if t.len() != if order == 2 { 10 } else { 4 } {
-            return Err("The mesh mixes linear and quadratic tetrahedra.".into());
+    for t in els {
+        if t.len() != per {
+            return Err(format!("The mesh mixes linear and quadratic {}.", if hex { "hexahedra" } else { "tetrahedra" }));
         }
         let mut el: Vec<u32> = t.iter().map(|&q| look(q)).collect::<Result<_, _>>()?;
-        if order == 2 {
+        if !hex && order == 2 {
             // Gmsh numbers the last two mid-edge nodes (2,3) then (1,3); ours (1,3) then (2,3).
             el.swap(8, 9);
         }
+        if hex && order == 2 {
+            let g = el.clone();
+            for (i, &(a, b)) in GMSH20.iter().enumerate() {
+                el[8 + super::hex::edge_of(a, b).unwrap_or(i)] = g[8 + i];
+            }
+        }
         out.push(el);
     }
-    let mut named: Vec<(String, Vec<[u32; 3]>)> = vec![];
+    let mut named: Vec<(String, Vec<Vec<u32>>)> = vec![];
     for (phys, tri) in tris {
         if phys == 0 {
             continue;
         }
         let name = names.get(&phys).cloned().unwrap_or_else(|| format!("Surface {phys}"));
-        let c = [look(tri[0])?, look(tri[1])?, look(tri[2])?];
+        let c: Vec<u32> = tri.iter().map(|&q| look(q)).collect::<Result<_, _>>()?;
         match named.iter_mut().find(|x| x.0 == name) {
             Some(x) => x.1.push(c),
             None => named.push((name, vec![c])),
         }
     }
-    TetMesh { nodes, tets: out, order, faces: vec![], material: 1, source: String::new(), ..Default::default() }.finish(named)
+    TetMesh { nodes, tets: out, order, faces: vec![], material: 1, source: String::new(), hex, ..Default::default() }.finish_named(named)
 }
 
-/// Read an `.inp` mesh in the CalculiX input format (nodes, C3D4 or C3D10 elements, node sets and
-/// element-face surfaces), coordinates times `scale` (to metres). Named surfaces and node sets on
+/// Read an `.inp` mesh in the CalculiX input format (nodes, C3D4 or C3D10 elements, or from
+/// 0.11.2 C3D8, C3D8I or C3D20 ones, node sets and element-face surfaces), coordinates times `scale` (to metres). Named surfaces and node sets on
 /// the outside become named faces.
 pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
     let mut index: HashMap<usize, u32> = HashMap::new();
@@ -493,6 +649,11 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
     let mut generate = false;
     let mut pending: Vec<usize> = vec![];
     let mut other = 0;
+    // 0.11.2: the kind of the element block being read, and how many of each kind:
+    // tetrahedra, C3D8 (full integration), C3D8I (incompatible modes), C3D20; reduced ones refused.
+    let mut kind = 0usize;
+    let mut count = [0usize; 4];
+    let mut reduced = String::new();
     let opt = |l: &str, k: &str| l.split(',').skip(1).find_map(|p| { let mut kv = p.splitn(2, '='); (kv.next()?.trim().eq_ignore_ascii_case(k)).then(|| kv.next().unwrap_or("").trim().to_string()) });
     let int = |s: &str| s.trim().parse::<usize>().map_err(|_| format!("“{}” in the .inp file is not a whole number.", s.trim()));
     for raw in text.lines() {
@@ -507,9 +668,18 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
                 "NODE" => "node",
                 "ELEMENT" => {
                     let ty = opt(l, "type").unwrap_or_default().to_ascii_uppercase();
-                    per = if ty.starts_with("C3D10") { 10 } else if ty == "C3D4" || ty == "C3D4H" { 4 } else { 0 };
+                    (per, kind) = match ty.as_str() {
+                        t if t.starts_with("C3D10") => (10, 0),
+                        "C3D4" | "C3D4H" => (4, 0),
+                        "C3D8" | "C3D8H" => (8, 1),
+                        "C3D8I" => (8, 2),
+                        "C3D20" | "C3D20H" => (20, 3),
+                        _ => (0, 0),
+                    };
                     if per == 0 {
-                        if ty.starts_with("C3D") {
+                        if ty == "C3D8R" || ty == "C3D20R" || ty == "C3D20RH" || ty == "C3D8RH" {
+                            reduced = ty.clone();
+                        } else if ty.starts_with("C3D") {
                             other += 1;
                         }
                         ""
@@ -561,6 +731,7 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
                         elsets.entry(cur.clone()).or_default().push(id);
                     }
                     tets.push(pending[1..=per].to_vec());
+                    count[kind] += 1;
                     pending.clear();
                 }
             }
@@ -580,11 +751,14 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
                 }
             }
             "surface" if parts.len() >= 2 => {
+                // The face's number, 1 to 6 (mapped to the element's own faces below).
                 let face = match parts[1].to_ascii_uppercase().as_str() {
-                    "S1" => 3,
+                    "S1" => 1,
                     "S2" => 2,
-                    "S3" => 0,
-                    "S4" => 1,
+                    "S3" => 3,
+                    "S4" => 4,
+                    "S5" => 5,
+                    "S6" => 6,
                     _ => continue,
                 };
                 if let Some(s) = surfaces.last_mut() {
@@ -594,16 +768,38 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
             _ => {}
         }
     }
-    if tets.is_empty() {
-        return Err(if other > 0 { "The .inp file has no tetrahedra: its solid elements are of another kind (hexahedra, wedges…). Mesh it with C3D4 or C3D10.".into() } else { "The .inp file has no C3D4 or C3D10 elements.".into() });
+    if !reduced.is_empty() {
+        return Err(format!("The .inp file has {reduced} elements (reduced integration), which Datum Mesh does not solve yet: use C3D8I or C3D20 (or C3D4, C3D10)."));
     }
-    let order = if tets[0].len() == 10 { 2 } else { 1 };
+    if tets.is_empty() {
+        return Err(if other > 0 { "The .inp file has no tetrahedra or hexahedra: its solid elements are of another kind (wedges, pyramids…). Mesh it with C3D4, C3D10, C3D8I or C3D20.".into() } else { "The .inp file has no C3D4, C3D10, C3D8, C3D8I or C3D20 elements.".into() });
+    }
+    if other > 0 {
+        return Err("The .inp file has solid elements of another kind too (wedges, pyramids…); Datum Mesh solves meshes of one kind in this release. Mesh it all with C3D4, C3D10, C3D8I or C3D20.".into());
+    }
+    if count[0] > 0 && count[1..].iter().any(|c| *c > 0) {
+        return Err("The .inp file mixes tetrahedra and hexahedra; Datum Mesh solves meshes of one kind in this release. Mesh it all in tetrahedra, or all in hexahedra.".into());
+    }
+    if count[1] > 0 && count[2] > 0 {
+        return Err("The .inp file mixes C3D8 and C3D8I elements; give them all one type.".into());
+    }
+    let hex = count[0] == 0;
+    let order = if tets[0].len() == 10 || tets[0].len() == 20 { 2 } else { 1 };
     let look = |t: usize| index.get(&t).copied().ok_or_else(|| format!("An element refers to node {t}, which is not in the file."));
     let out: Vec<Vec<u32>> = tets.iter().map(|t| t.iter().map(|&q| look(q)).collect::<Result<Vec<u32>, String>>()).collect::<Result<_, _>>()?;
     if out.iter().any(|t| t.len() != out[0].len()) {
-        return Err("The .inp file mixes C3D4 and C3D10 elements.".into());
+        return Err(if hex { "The .inp file mixes 8-node and 20-node hexahedra." } else { "The .inp file mixes C3D4 and C3D10 elements." }.into());
     }
-    let mut named: Vec<(String, Vec<[u32; 3]>)> = vec![];
+    // A face number's corners: tetrahedra S1–S4 are the faces opposite corners 3, 2, 0, 1;
+    // hexahedra S1–S6 are `hex::FACES` in order.
+    let corners_of = |el: &[u32], s: usize| -> Vec<u32> {
+        if hex {
+            super::hex::FACES[s - 1].iter().map(|&i| el[i]).collect()
+        } else {
+            FACES[[3, 2, 0, 1][(s - 1).min(3)]].iter().map(|&i| el[i]).collect()
+        }
+    };
+    let mut named: Vec<(String, Vec<Vec<u32>>)> = vec![];
     for (name, list) in surfaces {
         let mut tris = vec![];
         for (set, k) in list {
@@ -613,23 +809,26 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
             };
             for e in els {
                 if let Some(&t) = tet_id.get(&e) {
-                    tris.push(FACES[k].map(|i| out[t][i]));
+                    if hex || k <= 4 {
+                        tris.push(corners_of(&out[t], k));
+                    }
                 }
             }
         }
         named.push((name, tris));
     }
     // Node sets: the outer facets whose corners are all in the set (found after finishing).
-    let mesh = TetMesh { nodes, tets: out, order, faces: vec![], material: 1, source: String::new(), ..Default::default() };
+    let mesh = TetMesh { nodes, tets: out, order, faces: vec![], material: 1, source: String::new(), hex, full: count[1] > 0, ..Default::default() };
     let corner_sets: Vec<(String, std::collections::HashSet<u32>)> = nsets.into_iter().filter(|s| !s.0.is_empty()).map(|(n, ids)| (n, ids.into_iter().filter_map(|i| index.get(&i).copied()).collect())).collect();
     let probe = mesh.clone().finish(vec![])?;
+    let nc = probe.facet_corners();
     for (name, set) in corner_sets {
-        let tris: Vec<[u32; 3]> = probe.faces.iter().flat_map(|f| f.facets.iter()).map(|&(e, k)| FACES[k as usize].map(|i| probe.tets[e as usize][i])).filter(|c| c.iter().all(|i| set.contains(i))).collect();
+        let tris: Vec<Vec<u32>> = probe.faces.iter().flat_map(|f| f.facets.iter()).map(|&(e, k)| probe.facet(e as usize, k as usize)[..nc].to_vec()).filter(|c| c.iter().all(|i| set.contains(i))).collect();
         if !tris.is_empty() && !named.iter().any(|x| x.0 == name) {
             named.push((name, tris));
         }
     }
-    mesh.finish(named)
+    mesh.finish_named(named)
 }
 
 // ---------- the element ----------
@@ -702,6 +901,26 @@ fn node_ref(order: u8) -> Vec<[f64; 3]> {
 /// nodes with their shape function values.
 pub(super) fn facet_points(m: &TetMesh, e: usize, k: usize) -> Vec<([f64; 3], [f64; 3], Vec<(usize, f64)>)> {
     let f = m.facet(e, k);
+    if m.hex {
+        // 0.11.2: a 4- or 8-node quadrilateral, 2 × 2 or 3 × 3 Gauss points.
+        let xyz: Vec<[f64; 3]> = f.iter().map(|&i| m.nodes[i as usize]).collect();
+        return super::hex::quad_rule(f.len())
+            .into_iter()
+            .map(|(a, b, w)| {
+                let (n, d) = super::hex::quad_shape(f.len(), a, b);
+                let mut p = [0.0; 3];
+                let (mut t1, mut t2) = ([0.0; 3], [0.0; 3]);
+                for (i, x) in xyz.iter().enumerate() {
+                    for c in 0..3 {
+                        p[c] += n[i] * x[c];
+                        t1[c] += d[i][0] * x[c];
+                        t2[c] += d[i][1] * x[c];
+                    }
+                }
+                (p, cross(t1, t2).map(|v| v * w), f.iter().zip(&n).map(|(&q, &s)| (q as usize, s)).collect())
+            })
+            .collect();
+    }
     let o = if m.order == 2 { 2 } else { 1 };
     let xyz: Vec<[f64; 3]> = f.iter().map(|&i| m.nodes[i as usize]).collect();
     // The facet's own numbering: corners, then mid-nodes of (0,1), (1,2), (2,0), as `tri_n` expects.
@@ -771,8 +990,67 @@ fn build(m: &Model) -> Result<Built, String> {
     let mut sys = System::lower(n);
     let mut warnings = vec![];
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, gz }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy, *gz]) } else { None }).fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+    // An element's stiffness (full or its lower half, by node pairs i ≥ j) into the lower triangle.
+    let put = |sys: &mut System, el: &[u32], ke: &[f64]| {
+        let nd = el.len();
+        for i in 0..nd {
+            for j in 0..=i {
+                for a in 0..3 {
+                    for b in 0..if i == j { a + 1 } else { 3 } {
+                        let (r, c) = (3 * el[i] as usize + a, 3 * el[j] as usize + b);
+                        let v = ke[(3 * i + a) * 3 * nd + 3 * j + b];
+                        if r >= c {
+                            sys.add(r, c, v);
+                        } else {
+                            sys.add(c, r, v);
+                        }
+                    }
+                }
+            }
+        }
+    };
+    if ms.hex {
+        // 0.11.2: hexahedra, on every core in chunks, gathered in element order (so the answer
+        // does not depend on the number of cores).
+        use rayon::prelude::*;
+        let nd = ms.per();
+        sys.k.reserve(ms.tets.len() * 3 * nd * (3 * nd + 1) / 2);
+        let all: Vec<usize> = (0..ms.tets.len()).collect();
+        for chunk in all.chunks(4096) {
+            let done: Vec<Result<(Vec<f64>, Vec<f64>), String>> = chunk
+                .par_iter()
+                .map(|&e| {
+                    let [lam, mu, _, rho] = el_props[e];
+                    let xyz: Vec<[f64; 3]> = ms.tets[e].iter().map(|&q| ms.nodes[q as usize]).collect();
+                    let st = super::hex::stiffness(&xyz, lam, mu, !ms.full)?;
+                    let mut fe = vec![0.0; 3 * nd];
+                    if rho > 0.0 && g != [0.0; 3] {
+                        for (x, w) in super::hex::rule(nd) {
+                            let (_, n, det) = super::hex::grads(&xyz, x);
+                            for i in 0..nd {
+                                for c in 0..3 {
+                                    fe[3 * i + c] += n[i] * rho * g[c] * w * det;
+                                }
+                            }
+                        }
+                    }
+                    Ok((st.k, fe))
+                })
+                .collect();
+            for (&e, r) in chunk.iter().zip(done) {
+                let (ke, fe) = r?;
+                let el = &ms.tets[e];
+                put(&mut sys, el, &ke);
+                for (i, &q) in el.iter().enumerate() {
+                    for c in 0..3 {
+                        sys.f[3 * q as usize + c] += fe[3 * i + c];
+                    }
+                }
+            }
+        }
+    }
     let rule = rule(ms.order);
-    for (el, &[lam, mu, _, rho]) in ms.tets.iter().zip(&el_props) {
+    for (el, &[lam, mu, _, rho]) in ms.tets.iter().zip(&el_props).filter(|_| !ms.hex) {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let nd = el.len();
         let mut ke = vec![0.0; 9 * nd * nd];
@@ -798,21 +1076,7 @@ fn build(m: &Model) -> Result<Built, String> {
                 }
             }
         }
-        for i in 0..nd {
-            for j in 0..=i {
-                for a in 0..3 {
-                    for b in 0..if i == j { a + 1 } else { 3 } {
-                        let (r, c) = (3 * el[i] as usize + a, 3 * el[j] as usize + b);
-                        let v = ke[(3 * i + a) * 3 * nd + 3 * j + b];
-                        if r >= c {
-                            sys.add(r, c, v);
-                        } else {
-                            sys.add(c, r, v);
-                        }
-                    }
-                }
-            }
-        }
+        put(&mut sys, el, &ke);
     }
     // Loads on faces (0.11.1: or on a set of faces, all of them as one).
     let face = |at: &Target| facets_on(m, ms, at);
@@ -1028,6 +1292,9 @@ pub fn solve(m: &Model) -> Result<SolidResults, String> {
 
 /// The integration points of the mesh for the nonlinear solvers (0.5.7).
 fn cloud(m: &Model, ms: &TetMesh) -> Result<super::solid::Cloud, String> {
+    if ms.hex {
+        return Err(hex_linear_only());
+    }
     let mut cl = super::solid::Cloud { nn: ms.nodes.len(), els: vec![], pts: vec![], mats: vec![] };
     let r = rule(ms.order);
     for (e, el) in ms.tets.iter().enumerate() {
@@ -1077,7 +1344,22 @@ pub struct Ex {
 
 /// Explicit dynamics of a meshed solid (0.9.0).
 pub fn solve_explicit(m: &Model, ex: &Ex) -> Result<SolidResults, String> {
-    solve_ex(m, Some((1, Nl::Explicit)), Some(ex))
+    solve_ex(m, Some((1, Nl::Explicit)), Some(ex), &[])
+}
+
+/// What hexahedral meshes are solved by in this release (0.11.2).
+fn hex_linear_only() -> String {
+    "Hexahedral meshes are solved by linear static steps, natural frequencies and steady heat conduction in this release: remove the nonlinear or explicit-dynamics step (Solve › Steps), or mesh the solid with tetrahedra (Mesh › Element Type).".into()
+}
+
+/// A held set of nodes (0.11.2, for the benchmarks): its id for the reactions, and each node with
+/// its movements along x, y, z where they are set (m).
+pub(crate) type Pins = [(u32, Vec<(usize, [Option<f64>; 3])>)];
+
+/// A linear solve with some nodes also held (0.11.2, for the benchmarks): each group of `pins`
+/// is one support in the reactions and the balance.
+pub(crate) fn solve_pinned(m: &Model, pins: &Pins) -> Result<SolidResults, String> {
+    solve_ex(m, None, None, pins)
 }
 
 /// Yielding with large movements of a meshed solid (0.7.4), the load and any moved faces in
@@ -1087,7 +1369,7 @@ pub fn solve_large_plastic(m: &Model, increments: usize) -> Result<SolidResults,
 }
 
 pub(crate) fn solve_mode(m: &Model, nl: Option<(usize, Nl)>) -> Result<SolidResults, String> {
-    solve_ex(m, nl, None)
+    solve_ex(m, nl, None, &[])
 }
 
 /// The load factor at time `t` on the curve `c` (points (t, factor), straight between, level
@@ -1275,13 +1557,38 @@ fn integrate(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], el_props: &[[
     Ok((best_u, inertia, snaps, hist))
 }
 
-fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<SolidResults, String> {
+fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) -> Result<SolidResults, String> {
     if m.analysis != Analysis::Solid {
         return Err("Imported meshes are solved as 3D solids.".into());
     }
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    // 0.11.2: hexahedra are solved linearly (static and frequencies) and in heat conduction only.
+    if ms.hex && nl.is_some() {
+        return Err(hex_linear_only());
+    }
+    if ms.hex && !m.contacts.is_empty() {
+        return Err("Contact is solved on tetrahedral meshes in this release: mesh the solids with tetrahedra (Mesh › Element Type), or remove the contact.".into());
+    }
     let nn = ms.nodes.len();
-    let Built { mut sys, held, sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, presc, extra, elim, ref_sups } = build(m)?;
+    let Built { mut sys, mut held, mut sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, mut presc, extra, elim, ref_sups } = build(m)?;
+    if !pins.is_empty() {
+        if extra.is_some() {
+            return Err("Nodes held one by one cannot be mixed with reference points.".into());
+        }
+        for (id, group) in pins {
+            let mut nodes = vec![];
+            for &(q, v) in group {
+                for c in 0..3 {
+                    if let Some(x) = v[c] {
+                        held[3 * q + c] = true;
+                        presc[3 * q + c] = x;
+                    }
+                }
+                nodes.push((q, v.map(|x| x.is_some())));
+            }
+            sup_nodes.push((*id, nodes));
+        }
+    }
     let large = nl.is_some_and(|x| matches!(x.1, Nl::Large | Nl::LargePlastic));
     if extra.is_some() && (nl.is_some() || !m.contacts.is_empty()) {
         return Err("Reference points, springs and point masses are solved by linear static steps and natural frequencies in this release: remove the other steps (Solve › Steps) and any contact, or the reference points.".into());
@@ -1449,7 +1756,31 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>) -> Result<Solid
             }
         }
     }
-    for (el, &[lam, mu, _, _]) in ms.tets.iter().zip(&el_props).filter(|_| pl.is_none()) {
+    if ms.hex && pl.is_none() {
+        // 0.11.2: each hexahedron's stresses at its nodes (its incompatible modes recovered from
+        // its node movements), weighted by its volume, on every core and gathered in order.
+        use rayon::prelude::*;
+        let per: Vec<(f64, Vec<[f64; 6]>)> = (0..ms.tets.len())
+            .into_par_iter()
+            .map(|e| {
+                let el = &ms.tets[e];
+                let [lam, mu, _, _] = el_props[e];
+                let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+                let d: Vec<f64> = el.iter().flat_map(|&q| [u[3 * q as usize], u[3 * q as usize + 1], u[3 * q as usize + 2]]).collect();
+                let modes = if ms.full { None } else { super::hex::stiffness(&xyz, lam, mu, true).ok().and_then(|s| s.modes) };
+                (super::hex::volume(&xyz).abs(), super::hex::nodal_stress(&xyz, lam, mu, modes.as_deref(), &d))
+            })
+            .collect();
+        for (el, (vol, st)) in ms.tets.iter().zip(per) {
+            for (&q, s) in el.iter().zip(st) {
+                for r in 0..6 {
+                    acc[q as usize][r] += s[r] * vol;
+                }
+                wsum[q as usize] += vol;
+            }
+        }
+    }
+    for (el, &[lam, mu, _, _]) in ms.tets.iter().zip(&el_props).filter(|_| pl.is_none() && !ms.hex) {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let vol = grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0;
         for (q, &x) in refs.iter().enumerate() {
@@ -1588,11 +1919,16 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let nd = el.len();
         let mut me = vec![0.0; nd * nd];
-        for &(x, w) in &pts {
-            let (_, n, det) = grads(&xyz, ms.order, x);
-            for i in 0..nd {
-                for j in 0..nd {
-                    me[i * nd + j] += rho * n[i] * n[j] * w * det;
+        if ms.hex {
+            // 0.11.2: hexahedra, by their full rule (exact for parallelepipeds).
+            me = super::hex::mass(&xyz, rho);
+        } else {
+            for &(x, w) in &pts {
+                let (_, n, det) = grads(&xyz, ms.order, x);
+                for i in 0..nd {
+                    for j in 0..nd {
+                        me[i * nd + j] += rho * n[i] * n[j] * w * det;
+                    }
                 }
             }
         }
@@ -1679,12 +2015,14 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
     let mut warnings = vec![];
     let gen: Vec<(u32, f64)> = m.loads.iter().filter_map(|l| if let (LoadKind::Heat { q }, Target::Body) = (&l.kind, &l.at) { Some((l.id, *q)) } else { None }).collect();
     let mut fgen = vec![0.0; gen.len()];
-    let rule = if gen.is_empty() { rule(ms.order) } else { rule14() };
+    let rule = if ms.hex { super::hex::rule(ms.per()) } else if gen.is_empty() { rule(ms.order) } else { rule14() };
+    // 0.11.2: hexahedra with their own shape functions and full rule.
+    let at = |xyz: &[[f64; 3]], x: [f64; 3]| if ms.hex { super::hex::grads(xyz, x) } else { grads(xyz, ms.order, x) };
     for (el, &kk) in ms.tets.iter().zip(&el_k) {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let nd = el.len();
         for &(x, w) in &rule {
-            let (g, n, det) = grads(&xyz, ms.order, x);
+            let (g, n, det) = at(&xyz, x);
             if det <= 0.0 {
                 return Err("The mesh has an element turned inside out; remesh it.".into());
             }
@@ -1788,18 +2126,27 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
     let mut wsum = vec![0.0f64; nn];
     for (el, &kk) in ms.tets.iter().zip(&el_k) {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
-        let vol = grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0;
-        for (q, &x) in refs.iter().enumerate() {
-            let (g, _, _) = grads(&xyz, ms.order, x);
+        let flux = |x: [f64; 3]| {
+            let (g, _, _) = at(&xyz, x);
             let mut grad = [0.0; 3];
             for (i, gi) in g.iter().enumerate() {
                 for c in 0..3 {
                     grad[c] += gi[c] * u[el[i] as usize];
                 }
             }
+            grad.map(|v| -kk * v)
+        };
+        // 0.11.2: 8-node hexahedra from their Gauss points out to the corners; the rest at the nodes.
+        let (vol, at_nodes): (f64, Vec<[f64; 3]>) = if ms.hex {
+            let vals = if el.len() == 8 { super::hex::extrapolate(8, &super::hex::gauss(2).into_iter().map(|p| flux(p.0)).collect::<Vec<_>>()) } else { super::hex::node_ref(el.len()).into_iter().map(flux).collect() };
+            (super::hex::volume(&xyz).abs(), vals)
+        } else {
+            (grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0, refs.iter().map(|&x| flux(x)).collect())
+        };
+        for (q, f) in at_nodes.iter().enumerate() {
             let n = el[q] as usize;
             for c in 0..3 {
-                acc[n][c] += -kk * grad[c] * vol;
+                acc[n][c] += f[c] * vol;
             }
             wsum[n] += vol;
         }
@@ -1845,6 +2192,10 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
     let mut pieces: Vec<String> = if by_body { ms.bodies.clone() } else { vec![] };
     let mut piece = vec![];
     let mut owner: HashMap<(u32, u32), Vec<(usize, [u32; 3])>> = HashMap::new();
+    // 0.11.2: the elements' own edges on the surface, for drawing a hexahedral mesh's lines (the
+    // drawn triangles' diagonals are not element edges).
+    let mut sides: Vec<(u32, u32)> = vec![];
+    let mut mids: HashMap<(u32, u32), u32> = HashMap::new();
     for (fi, fs) in ms.faces.iter().enumerate() {
         for &(e, k) in &fs.facets {
             let f = ms.facet(e as usize, k as usize);
@@ -1860,15 +2211,30 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
                     }
                 }
             };
-            let parts: Vec<[u32; 3]> = if f.len() == 6 { vec![[f[0], f[3], f[5]], [f[3], f[1], f[4]], [f[5], f[4], f[2]], [f[3], f[4], f[5]]] } else { vec![[f[0], f[1], f[2]]] };
+            let parts: Vec<[u32; 3]> = match f.len() {
+                6 => vec![[f[0], f[3], f[5]], [f[3], f[1], f[4]], [f[5], f[4], f[2]], [f[3], f[4], f[5]]],
+                // 0.11.2: quadrilaterals, the 8-node ones as four corner triangles and the middle.
+                4 => vec![[f[0], f[1], f[2]], [f[0], f[2], f[3]]],
+                8 => vec![[f[0], f[4], f[7]], [f[1], f[5], f[4]], [f[2], f[6], f[5]], [f[3], f[7], f[6]], [f[4], f[5], f[6]], [f[4], f[6], f[7]]],
+                _ => vec![[f[0], f[1], f[2]]],
+            };
             for p in parts {
                 tris.push(p.map(|q| idx(q as usize, &mut ids)));
                 tface.push(fi as u32);
                 piece.push(pc);
             }
-            for (a, b, mid) in [(0, 1, 3), (1, 2, 4), (2, 0, 5)] {
+            let nc = ms.facet_corners();
+            for r in 0..nc {
+                let (a, b, mid) = (r, (r + 1) % nc, nc + r);
                 let key = (f[a].min(f[b]), f[a].max(f[b]));
-                owner.entry(key).or_default().push((fi, [f[a], f.get(mid).copied().unwrap_or(u32::MAX), f[b]]));
+                let m = if f.len() > nc { f[mid] } else { u32::MAX };
+                owner.entry(key).or_default().push((fi, [f[a], m, f[b]]));
+                if ms.hex {
+                    sides.push(key);
+                    if m != u32::MAX {
+                        mids.insert(key, m);
+                    }
+                }
             }
         }
     }
@@ -1888,11 +2254,24 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
             }
         }
     }
+    sides.sort_unstable();
+    sides.dedup();
+    let mut edges = vec![];
+    for (a, b) in sides {
+        match mids.get(&(a, b)) {
+            Some(&m) => {
+                let m = idx(m as usize, &mut ids);
+                edges.push([idx(a as usize, &mut ids), m]);
+                edges.push([m, idx(b as usize, &mut ids)]);
+            }
+            None => edges.push([idx(a as usize, &mut ids), idx(b as usize, &mut ids)]),
+        }
+    }
     let nodes = ids.iter().map(|&n| ms.nodes[n]).collect();
     if pieces.len() < 2 {
         (pieces, piece) = (vec![], vec![]);
     }
-    (Surface { nodes, tris, lines, piece, pieces }, ids, tface)
+    (Surface { nodes, tris, lines, piece, pieces, edges }, ids, tface)
 }
 
 /// What the window needs of an imported mesh to draw it and pick its faces (the whole mesh stays
@@ -1900,6 +2279,8 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
 #[derive(Serialize)]
 pub struct Preview {
     pub order: u8,
+    /// 0.11.2: the elements, as people say them ("10-node tetrahedra", "20-node hexahedra").
+    pub kind: String,
     pub elements: usize,
     pub nodes: usize,
     pub material: u32,
@@ -1920,7 +2301,7 @@ pub struct FacePreview {
 pub fn preview(ms: &TetMesh) -> Preview {
     let (surface, _, tface) = surface_faces(ms);
     let faces = ms.faces.iter().map(|f| FacePreview { name: f.name.clone(), facets: f.facets.len(), area: f.facets.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).map(|(_, nv, _)| dot(nv, nv).sqrt()).sum() }).collect();
-    Preview { order: ms.order, elements: ms.tets.len(), nodes: ms.nodes.len(), material: ms.material, source: ms.source.clone(), faces, surface, tface, quality: quality(ms) }
+    Preview { order: ms.order, kind: ms.kind(), elements: ms.tets.len(), nodes: ms.nodes.len(), material: ms.material, source: ms.source.clone(), faces, surface, tface, quality: quality(ms) }
 }
 
 /// The model as the window gets it: an imported mesh replaced by its preview.
@@ -1947,6 +2328,15 @@ pub fn for_window(m: &Model) -> serde_json::Value {
 /// The elements as tetrahedra on corner nodes for the cutting plane: quadratic ones split in eight.
 fn corner_tets(ms: &TetMesh) -> Vec<[u32; 4]> {
     let mut out = vec![];
+    if ms.hex {
+        // 0.11.2: each hexahedron in six tetrahedra about its diagonal 0–6, on its corners.
+        for el in &ms.tets {
+            for [a, b] in [[1, 2], [2, 3], [3, 7], [7, 4], [4, 5], [5, 1]] {
+                out.push([el[0], el[a], el[b], el[6]]);
+            }
+        }
+        return out;
+    }
     for el in &ms.tets {
         if el.len() == 4 {
             out.push([el[0], el[1], el[2], el[3]]);
@@ -1961,13 +2351,14 @@ fn corner_tets(ms: &TetMesh) -> Vec<[u32; 4]> {
 /// The mean length of the elements' corner-to-corner edges (m).
 pub fn mean_edge(ms: &TetMesh) -> f64 {
     let mut s = 0.0;
+    let edges: &[(usize, usize)] = if ms.hex { &super::hex::EDGES } else { &EDGES };
     for el in &ms.tets {
-        for (a, b) in EDGES {
+        for &(a, b) in edges {
             let d = sub(ms.nodes[el[a] as usize], ms.nodes[el[b] as usize]);
             s += dot(d, d).sqrt();
         }
     }
-    s / (6 * ms.tets.len()).max(1) as f64
+    s / (edges.len() * ms.tets.len()).max(1) as f64
 }
 
 /// The mesh's quality in the terms the window shows: the smallest angle of any face of any
@@ -1975,6 +2366,27 @@ pub fn mean_edge(ms: &TetMesh) -> f64 {
 /// share of elements with every face angle over 30°.
 fn quality(ms: &TetMesh) -> Quality {
     let mut acc = super::mesh::QualityAcc::new();
+    if ms.hex {
+        // 0.11.2: hexahedra: the smallest corner angle of any face (90° for a brick), and the
+        // longest edge over the shortest.
+        for (e, el) in ms.tets.iter().enumerate() {
+            let p = |i: usize| ms.nodes[el[i] as usize];
+            let mut worst = 180.0f64;
+            for f in super::hex::FACES {
+                for r in 0..4 {
+                    let (a, b, c) = (p(f[r]), p(f[(r + 1) % 4]), p(f[(r + 3) % 4]));
+                    let (u, v) = (sub(b, a), sub(c, a));
+                    let cosv = dot(u, v) / (dot(u, u) * dot(v, v)).sqrt().max(1e-300);
+                    worst = worst.min(cosv.clamp(-1.0, 1.0).acos().to_degrees());
+                }
+            }
+            let ls: Vec<f64> = super::hex::EDGES.iter().map(|&(a, b)| { let d = sub(p(a), p(b)); dot(d, d).sqrt() }).collect();
+            let (lmax, lmin) = (ls.iter().copied().fold(0.0, f64::max), ls.iter().copied().fold(f64::INFINITY, f64::min));
+            let at = [0, 1, 2].map(|k| (0..8).map(|i| p(i)[k]).sum::<f64>() / 8.0);
+            acc.add(e, worst, lmax / lmin.max(1e-300), at, &ls);
+        }
+        return acc.done();
+    }
     for (e, el) in ms.tets.iter().enumerate() {
         let p = |i: usize| ms.nodes[el[i] as usize];
         let mut worst = 180.0f64;
@@ -2094,6 +2506,50 @@ mod tests {
         assert_eq!((c.order, c.tets.len(), c.faces.len()), (1, 1, 4));
         // What cannot be read says why.
         assert!(read_msh("$MeshFormat\n4.1 1 8\n$EndMeshFormat\n", 1.0).unwrap_err().contains("binary"));
-        assert!(read_inp("*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D8\n1,1,1,1,1,1,1,1,1\n", 1.0).unwrap_err().contains("hexahedra"));
+        // 0.11.2: a brick of one node eight times over is flat; reduced integration is refused.
+        assert!(read_inp("*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D8\n1,1,1,1,1,1,1,1,1\n", 1.0).unwrap_err().contains("flat"));
+        assert!(read_inp("*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D8R\n1,1,1,1,1,1,1,1,1\n", 1.0).unwrap_err().contains("reduced integration"));
+    }
+
+    #[test]
+    fn gmsh_hexahedra_are_read_with_their_mid_nodes_on_their_edges() {
+        // 0.11.2: a 2 × 3 × 5 mm brick as Gmsh 4.12 writes it (20 nodes, its own order of
+        // mid-edge nodes), a named quadrilateral face; and the same as C3D20 in an .inp file.
+        let msh = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$PhysicalNames\n2\n2 1 \"Base\"\n3 2 \"v\"\n$EndPhysicalNames\n$Nodes\n20\n1 0 0 5\n2 0 0 0\n3 0 3 5\n4 0 3 0\n5 2 0 5\n6 2 0 0\n7 2 3 5\n8 2 3 0\n9 0 0 2.5\n10 0 1.5 5\n11 0 3 2.5\n12 0 1.5 0\n13 2 0 2.5\n14 2 1.5 5\n15 2 3 2.5\n16 2 1.5 0\n17 1 0 0\n18 1 0 5\n19 1 3 0\n20 1 3 5\n$EndNodes\n$Elements\n2\n1 16 2 1 5 2 4 8 6 12 19 16 17\n2 17 2 2 1 3 1 2 4 7 5 6 8 10 11 20 9 18 12 17 19 14 15 13 16\n$EndElements\n";
+        let a = read_msh(msh, 1e-3).unwrap();
+        assert!(a.hex && a.order == 2 && a.tets.len() == 1 && a.per() == 20);
+        let mid_ok = |m: &TetMesh| super::super::hex::EDGES.iter().enumerate().all(|(i, &(p, q))| { let (x, y, z) = (m.nodes[m.tets[0][p] as usize], m.nodes[m.tets[0][q] as usize], m.nodes[m.tets[0][8 + i] as usize]); (0..3).all(|c| ((x[c] + y[c]) / 2.0 - z[c]).abs() < 1e-12) });
+        assert!(mid_ok(&a), "{:?}", a.tets[0]);
+        assert!((super::super::hex::volume(&a.tets[0].iter().map(|&q| a.nodes[q as usize]).collect::<Vec<_>>()) - 30e-9).abs() < 1e-18);
+        let base = a.faces.iter().find(|f| f.name == "Base").expect("named face");
+        assert_eq!(base.facets.len(), 1);
+        assert!(a.facet(base.facets[0].0 as usize, base.facets[0].1 as usize).iter().all(|&q| a.nodes[q as usize][2] == 0.0));
+        assert_eq!(a.faces.len(), 6);
+        // The quadrilateral faces' area and outward normals.
+        let area: f64 = a.faces.iter().flat_map(|f| f.facets.iter()).flat_map(|&(e, k)| facet_points(&a, e as usize, k as usize)).map(|(_, n, _)| dot(n, n).sqrt()).sum();
+        assert!((area - 2.0 * (6.0 + 10.0 + 15.0) * 1e-6).abs() < 1e-15);
+        // As C3D20, S1 the element's ζ = −1 face (here the face x = 0, by Gmsh's corner order).
+        let mut inp = String::from("*NODE\n");
+        for (i, p) in a.nodes.iter().enumerate() {
+            inp += &format!("{}, {}, {}, {}\n", i + 1, p[0] * 1e3, p[1] * 1e3, p[2] * 1e3);
+        }
+        let ids: Vec<String> = a.tets[0].iter().map(|n| (n + 1).to_string()).collect();
+        inp += &format!("*ELEMENT, TYPE=C3D20, ELSET=E\n1, {}\n{}\n*SURFACE, NAME=Bottom\nE, S1\n", ids[..15].join(", "), ids[15..].join(", "));
+        let b = read_inp(&inp, 1e-3).unwrap();
+        assert!(b.hex && mid_ok(&b) && !b.full);
+        let bot = b.faces.iter().find(|f| f.name == "Bottom").expect("S1");
+        assert!(b.facet(bot.facets[0].0 as usize, bot.facets[0].1 as usize).iter().all(|&q| b.nodes[q as usize][0] == 0.0));
+        // C3D8 is full integration; mixing it with tetrahedra is refused.
+        let c8 = "*NODE\n1,0,0,0\n2,1,0,0\n3,1,1,0\n4,0,1,0\n5,0,0,1\n6,1,0,1\n7,1,1,1\n8,0,1,1\n*ELEMENT, TYPE=C3D8\n1,1,2,3,4,5,6,7,8\n";
+        assert!(read_inp(c8, 1.0).is_ok_and(|m| m.hex && m.full && m.order == 1));
+        assert!(read_inp(&c8.replace("C3D8", "C3D8I"), 1.0).is_ok_and(|m| m.hex && !m.full));
+        assert!(read_inp(&format!("{c8}*ELEMENT, TYPE=C3D4\n2,1,2,3,5\n"), 1.0).unwrap_err().contains("mixes"));
+        // A Gmsh mesh with a prism (a hex-dominant mesh) is refused, saying so.
+        let prism = msh.replace("$Elements\n2\n", "$Elements\n3\n3 6 2 2 1 1 2 3 4 5 6\n");
+        assert!(read_msh(&prism, 1.0).unwrap_err().contains("prisms"));
+        // A brick mirrored (numbered the other way round) is turned back, not refused.
+        let mirrored = c8.replace("1,1,2,3,4,5,6,7,8", "1,1,4,3,2,5,8,7,6");
+        let m = read_inp(&mirrored, 1.0).unwrap();
+        assert!(super::super::hex::worst_jacobian(&m.tets[0].iter().map(|&q| m.nodes[q as usize]).collect::<Vec<_>>()) > 0.99);
     }
 }

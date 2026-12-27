@@ -213,6 +213,59 @@ mod tests {
     }
 
     #[test]
+    fn damaged_hexahedral_mesh_files_never_crash_the_readers() {
+        // 0.11.2: hexahedra from other programs; truncated, damaged or inverted ones are refused
+        // with a reason, and every mesh accepted is whole, with a positive Jacobian everywhere.
+        use crate::solids::{hex, tet};
+        let msh = "$MeshFormat\n2.2 0 8\n$EndMeshFormat\n$Nodes\n8\n1 0 0 0\n2 1 0 0\n3 1 1 0\n4 0 1 0\n5 0 0 1\n6 1 0 1\n7 1 1 1\n8 0 1 1\n$EndNodes\n$Elements\n2\n1 5 2 1 1 1 2 3 4 5 6 7 8\n2 3 2 7 1 1 4 3 2\n$EndElements\n";
+        let g = tet::hex_grid([2, 1, 1], 2, |q| q).unwrap();
+        let mut inp = String::from("*NODE\n");
+        for (i, p) in g.nodes.iter().enumerate() {
+            inp += &format!("{}, {}, {}, {}\n", i + 1, p[0], p[1], p[2]);
+        }
+        inp += "*ELEMENT, TYPE=C3D20, ELSET=A\n";
+        for (e, el) in g.tets.iter().enumerate() {
+            let ids: Vec<String> = el.iter().map(|n| (n + 1).to_string()).collect();
+            inp += &format!("{}, {}\n{}\n", e + 1, ids[..15].join(", "), ids[15..].join(", "));
+        }
+        inp += "*SURFACE, NAME=S\nA, S3\n*NSET, NSET=N, GENERATE\n1, 4, 1\n";
+        let a = tet::read_msh(msh, 1.0).unwrap();
+        assert!(a.hex && a.order == 1 && a.faces.iter().any(|f| f.name == "Surface 7"));
+        let b = tet::read_inp(&inp, 1.0).unwrap();
+        assert!(b.hex && b.order == 2 && b.faces.iter().any(|f| f.name == "S"));
+        // Folded: a corner pulled through the opposite face; refused, not solved.
+        let folded = msh.replace("7 1 1 1", "7 -0.5 -0.5 -0.5");
+        assert!(tet::read_msh(&folded, 1.0).unwrap_err().contains("inside out"));
+        // Truncated anywhere: an error or a smaller whole mesh, never a panic.
+        for cut in (0..inp.len()).step_by(7) {
+            if let Ok(m) = tet::read_inp(&inp[..cut], 1.0) {
+                assert!(m.tets.iter().all(|e| e.len() == m.per()));
+            }
+        }
+        let mut r = Rng(17);
+        for text in [msh.to_string(), inp.clone()] {
+            for _ in 0..3000 {
+                let mut b: Vec<u8> = text.bytes().collect();
+                for _ in 0..r.below(5) + 1 {
+                    let k = r.below(b.len());
+                    match r.below(3) {
+                        0 => b[k] = b"09- \n,$*.e"[r.below(10)],
+                        1 => { b.remove(k); }
+                        _ => b.insert(k, b"17\n "[r.below(4)]),
+                    }
+                }
+                let t = String::from_utf8_lossy(&b);
+                for m in [tet::read_msh(&t, 1.0), tet::read_inp(&t, 1.0)].into_iter().flatten() {
+                    assert!(m.tets.iter().all(|e| e.len() == m.per() && e.iter().all(|&i| (i as usize) < m.nodes.len())));
+                    if m.hex {
+                        assert!(m.tets.iter().all(|e| hex::worst_jacobian(&e.iter().map(|&q| m.nodes[q as usize]).collect::<Vec<_>>()) > 0.0));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn datum_link_files_never_crash_the_reader() {
         // 0.5.4: packets come from other programs; random and damaged ones are refused, never panic.
         let good = r#"{"datum_link":1,"from":{"app":"atlas"},"to":"mesh","kind":"material","data":{"name":"Steel","e":2e11,"nu":0.3,"rho":7850,"fy":3.55e8}}"#;

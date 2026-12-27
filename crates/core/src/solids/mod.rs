@@ -2,6 +2,7 @@
 //! extruded and revolved 3D solids, and the materials library.
 
 pub mod heat;
+pub mod hex;
 pub mod hyper;
 pub mod j2;
 pub mod materials;
