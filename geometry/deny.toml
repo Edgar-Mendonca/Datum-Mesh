@@ -6,7 +6,13 @@ unmaintained = "workspace"
 yanked = "warn"
 # ttf-parser reads fonts for text in sketches; unmaintained, no known vulnerability, no maintained
 # drop-in yet. Revisit when upstream moves.
-ignore = [{ id = "RUSTSEC-2026-0192", reason = "unmaintained only; used to read fonts for sketch text" }]
+# zbus (D-Bus, Linux only) reaches only apps/datumgeo, the withdrawn window program, through keyring,
+# secret-service and the accessibility crates; it is not in Datum Mesh's own tree (the root cargo deny).
+# The fix is zbus 6.9; those crates allow only 4 and 5. Revisit when they move.
+ignore = [
+    { id = "RUSTSEC-2026-0192", reason = "unmaintained only; used to read fonts for sketch text" },
+    { id = "RUSTSEC-2026-0724", reason = "zbus only in the withdrawn apps/datumgeo on Linux; no fixed version allowed by its dependents" },
+]
 
 [bans]
 multiple-versions = "warn"
