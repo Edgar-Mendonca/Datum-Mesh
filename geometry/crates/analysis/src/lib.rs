@@ -16,7 +16,8 @@ use datum_core::model::{Analysis, Load, LoadKind, Model, Support, SupportKind, T
 use datum_core::solids::tet::TetMesh;
 use serde::{Deserialize, Serialize};
 use datum_geo_geom::Mesh;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Where a study is kept in the design's metadata.
 pub const METADATA_KEY: &str = "com.edgarmendonca.datummesh.study";
@@ -143,6 +144,30 @@ pub fn auto_size(solids: &[Solid]) -> f64 {
     if span.is_finite() && span > 0.0 { span / 20.0 } else { 5.0 }
 }
 
+/// 0.11.5: one physical volume per solid, `B1`, `B2`, … in the order the solids were written,
+/// so each element's solid is read from the mesh, never guessed. Fusing touching solids keeps
+/// their volumes' numbers; solids that overlap are cut into pieces, more than there were solids
+/// or under new numbers, and are refused (an element there would belong to two solids).
+const VOLUMES: &str = r#"w() = Volume{:};
+If (#w() != #v())
+  Error("DATUM-OVERLAP %g solids became %g pieces", #v(), #w());
+  Exit;
+EndIf
+For i In {0:#w()-1}
+  kept = 0;
+  For j In {0:#v()-1}
+    If (w(i) == v(j))
+      kept = 1;
+    EndIf
+  EndFor
+  If (kept == 0)
+    Error("DATUM-OVERLAP piece %g is none of the solids", w(i));
+    Exit;
+  EndIf
+  Physical Volume(Sprintf("B%g", w(i))) = {w(i)};
+EndFor
+"#;
+
 /// The Gmsh script: read the solids, fuse touching ones, name every surface `S<tag>`, mesh in
 /// quadratic tetrahedra of about `size` (mm) and save as text.
 pub fn gmsh_script(step: &str, msh: &str, size: f64) -> String {
@@ -158,6 +183,7 @@ pub type Fine = ([f64; 3], [f64; 3], f64);
 /// meshed on its own, for contact between them (0.8.0).
 pub fn gmsh_script_fine(step: &str, msh: &str, size: f64, fine: &[Fine], fuse: bool) -> String {
     let fragments = if fuse { "If (#v() > 1)\n  BooleanFragments{ Volume{:}; Delete; }{}\nEndIf\n" } else { "" };
+    let volumes = VOLUMES;
     let mut fields = String::new();
     for (i, (lo, hi, h)) in fine.iter().enumerate() {
         let pad = h * 0.5;
@@ -177,11 +203,10 @@ pub fn gmsh_script_fine(step: &str, msh: &str, size: f64, fine: &[Fine], fuse: b
         r#"SetFactory("OpenCASCADE");
 Merge "{step}";
 v() = Volume{{:}};
-{fragments}s() = Surface{{:}};
+{fragments}{volumes}s() = Surface{{:}};
 For i In {{0:#s()-1}}
   Physical Surface(Sprintf("S%g", s(i))) = {{s(i)}};
 EndFor
-Physical Volume("solid") = Volume{{:}};
 {fields}Mesh.MeshSizeMax = {size};
 Mesh.MeshSizeMin = {min};
 Mesh.MeshSizeFromCurvature = 12;
@@ -195,8 +220,110 @@ Save "{msh}";
     )
 }
 
+/// How to run Gmsh (0.11.5): the program, the time limit for one job, and a question asked
+/// while it runs, "stop now?" (the window's Stop button).
+pub struct Gmsh<'a> {
+    pub path: &'a Path,
+    pub limit: Duration,
+    pub stop: &'a dyn Fn() -> bool,
+}
+
+/// Gmsh's time limit when none is set: the engine's default.
+pub fn default_limit() -> Duration {
+    Duration::from_secs_f64(datum_core::model::GMSH_LIMIT)
+}
+
+fn never() -> bool {
+    false
+}
+
+impl<'a> Gmsh<'a> {
+    /// The program with the default time limit, never stopped.
+    pub fn at(path: &'a Path) -> Gmsh<'a> {
+        Gmsh { path, limit: default_limit(), stop: &never }
+    }
+}
+
+/// A fresh folder for one meshing job inside `parent`, removed when it goes out of scope (also
+/// when the job fails or is stopped).
+pub struct WorkDir(PathBuf);
+
+impl WorkDir {
+    pub fn new(parent: &Path) -> Result<WorkDir, String> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let dir = parent.join(format!("job-{}-{}-{t}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        std::fs::create_dir_all(&dir).map_err(|e| format!("The mesh folder could not be made ({}): {e}", dir.display()))?;
+        Ok(WorkDir(dir))
+    }
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for WorkDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The last lines of Gmsh's output, for a message: its error lines if it printed any, else
+/// its last few lines.
+pub fn tail(log: &str) -> String {
+    let lines: Vec<&str> = log.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let errors: Vec<&str> = lines.iter().copied().filter(|l| l.starts_with("Error")).collect();
+    let pick: Vec<&str> = if errors.is_empty() { lines.iter().rev().take(4).rev().copied().collect() } else { errors.iter().rev().take(4).rev().copied().collect() };
+    if pick.is_empty() { "no output".into() } else { pick.join(" / ") }
+}
+
+/// Run Gmsh on the script `geo` in `dir` (0.11.5): its output goes to a file there; a non-zero
+/// exit status is an error quoting the end of the output; past the time limit, or when `stop`
+/// says so, the process is killed. Returns the output.
+pub fn run_gmsh(g: &Gmsh, geo: &Path, dir: &Path) -> Result<String, String> {
+    let log_path = dir.join("gmsh.log");
+    let log = std::fs::File::create(&log_path).map_err(|e| format!("The mesher's log could not be made: {e}"))?;
+    let err = log.try_clone().map_err(|e| e.to_string())?;
+    let mut child = std::process::Command::new(g.path)
+        .arg(geo)
+        .arg("-parse_and_exit")
+        .current_dir(dir)
+        .stdin(std::process::Stdio::null())
+        .stdout(log)
+        .stderr(err)
+        .spawn()
+        .map_err(|e| format!("The mesher (Gmsh) could not be started from {}: {e}", g.path.display()))?;
+    let t0 = Instant::now();
+    let read = || std::fs::read_to_string(&log_path).unwrap_or_default();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let out = read();
+                if !status.success() {
+                    let code = status.code().map(|c| c.to_string()).unwrap_or_else(|| "none (ended by a signal)".into());
+                    return Err(format!("The mesher (Gmsh) failed (exit status {code}): {}", tail(&out)));
+                }
+                return Ok(out);
+            }
+            Ok(None) => {}
+            Err(e) => return Err(format!("The mesher (Gmsh) could not be watched: {e}")),
+        }
+        let stop = (g.stop)();
+        if stop || t0.elapsed() > g.limit {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(if stop {
+                "Meshing was stopped at your request (Gmsh was ended); the model keeps the mesh it had.".into()
+            } else {
+                format!("The mesher (Gmsh) did not finish within {:.0} s, the time limit in the mesh settings, and was stopped. Try a larger element size, simplify small details, or raise the limit.", g.limit.as_secs_f64())
+            });
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// Mesh the solids: STEP out, Gmsh (`gmsh`, a program path), the mesh read back and each of its
-/// faces traced to a model face. `work` is a folder for the files passed between them.
+/// faces traced to a model face. `work` holds a fresh folder for the job's files.
 pub fn mesh(solids: &[Solid], size: f64, gmsh: &Path, work: &Path) -> Result<Meshed, String> {
     mesh_fine(solids, size, &[], true, gmsh, work)
 }
@@ -216,7 +343,7 @@ impl Default for Elements {
 
 /// As `mesh`, finer inside the boxes of `fine` (0.7.7).
 pub fn mesh_fine(solids: &[Solid], size: f64, fine: &[Fine], fuse: bool, gmsh: &Path, work: &Path) -> Result<Meshed, String> {
-    mesh_with(solids, size, fine, fuse, Elements::default(), gmsh, work)
+    mesh_with(solids, size, fine, fuse, Elements::default(), &Gmsh::at(gmsh), work)
 }
 
 /// The Gmsh script that reads the solids and writes their topology (0.11.2), for mapping them
@@ -244,7 +371,6 @@ EndFor
 "#
     )
 }
-
 /// The number of elements along each curve so every volume maps into hexahedra (0.11.2): every
 /// volume must have six faces of four curves each; opposite curves of a face get one count (the
 /// largest any of them needs at `size` mm), shared through every face they touch. Errs, saying
@@ -313,6 +439,7 @@ pub fn hex_divisions(topo: &str, size: f64) -> Result<Vec<(u64, usize)>, String>
 /// and bricks; 20-node bricks for `order` 2 (serendipity: no face or body nodes).
 pub fn gmsh_hex_script(step: &str, msh: &str, divisions: &[(u64, usize)], order: u8, fuse: bool) -> String {
     let fragments = if fuse { "If (#v() > 1)\n  BooleanFragments{ Volume{:}; Delete; }{}\nEndIf\n" } else { "" };
+    let volumes = VOLUMES;
     let mut counts = String::new();
     for (c, n) in divisions {
         counts.push_str(&format!("Transfinite Curve{{{c}}} = {};\n", n + 1));
@@ -322,11 +449,10 @@ pub fn gmsh_hex_script(step: &str, msh: &str, divisions: &[(u64, usize)], order:
         r#"SetFactory("OpenCASCADE");
 Merge "{step}";
 v() = Volume{{:}};
-{fragments}s() = Surface{{:}};
+{fragments}{volumes}s() = Surface{{:}};
 For i In {{0:#s()-1}}
   Physical Surface(Sprintf("S%g", s(i))) = {{s(i)}};
 EndFor
-Physical Volume("solid") = Volume{{:}};
 {counts}Transfinite Surface{{:}};
 Recombine Surface{{:}};
 Transfinite Volume{{:}};
@@ -338,31 +464,33 @@ Save "{msh}";
     )
 }
 
-/// As `mesh_fine`, with the elements asked for (0.11.2). Hexahedra are mapped (no local sizes);
-/// solids that cannot be mapped are refused, never meshed with other shapes.
-pub fn mesh_with(solids: &[Solid], size: f64, fine: &[Fine], fuse: bool, elements: Elements, gmsh: &Path, work: &Path) -> Result<Meshed, String> {
+/// As `mesh_fine`, with the elements asked for (0.11.2) and Gmsh run as `g` says (0.11.5).
+/// Hexahedra are mapped (no local sizes); solids that cannot be mapped are refused, never
+/// meshed with other shapes. Each element's solid is read from its physical volume and each
+/// mesh face's model face from its physical surface (one per Gmsh surface).
+pub fn mesh_with(solids: &[Solid], size: f64, fine: &[Fine], fuse: bool, elements: Elements, g: &Gmsh, work: &Path) -> Result<Meshed, String> {
     if solids.is_empty() {
         return Err("There is no solid to mesh: model a solid first.".into());
     }
     let size = if size > 0.0 { size } else { auto_size(solids) };
     std::fs::create_dir_all(work).map_err(|e| format!("The mesh folder could not be made: {e}"))?;
+    let job = WorkDir::new(work)?;
+    let dir = job.path();
     let bodies: Vec<&datum_geo_kernel::Body> = solids.iter().map(|s| s.body).collect();
     let step = datum_geo_kernel::step_export(&bodies, "Datum Mesh").map_err(|e| format!("The solids could not be written for meshing: {e}"))?;
-    let (step_path, geo_path, msh_path) = (work.join("model.step"), work.join("mesh.geo"), work.join("mesh.msh"));
+    let (step_path, geo_path, msh_path) = (dir.join("model.step"), dir.join("mesh.geo"), dir.join("mesh.msh"));
     std::fs::write(&step_path, step).map_err(|e| e.to_string())?;
-    let _ = std::fs::remove_file(&msh_path);
     let slash = |p: &Path| p.to_string_lossy().replace('\\', "/");
-    let run = |geo: &str| -> Result<std::process::Output, String> {
+    let run = |geo: &str| -> Result<String, String> {
         std::fs::write(&geo_path, geo).map_err(|e| e.to_string())?;
-        std::process::Command::new(gmsh).arg(&geo_path).arg("-parse_and_exit").output().map_err(|e| format!("The mesher (Gmsh) could not be started from {}: {e}", gmsh.display()))
+        run_gmsh(g, &geo_path, dir).map_err(|e| overlap(&e, solids).unwrap_or(e))
     };
     let script = if elements.hex {
         // 0.11.2: hexahedra by mapping: the topology first, then each curve's count.
         if !fine.is_empty() {
             return Err("Finer Near a Face is for tetrahedra: hexahedra are mapped evenly through each block. Take the finer places off (the tree, under Mesh), or mesh with tetrahedra.".into());
         }
-        let topo_path = work.join("topo.txt");
-        let _ = std::fs::remove_file(&topo_path);
+        let topo_path = dir.join("topo.txt");
         run(&gmsh_topology_script(&slash(&step_path), &slash(&topo_path), fuse))?;
         let topo = std::fs::read_to_string(&topo_path).map_err(|_| "The mesher could not read the solids' faces for mapping them into hexahedra.".to_string())?;
         gmsh_hex_script(&slash(&step_path), &slash(&msh_path), &hex_divisions(&topo, size)?, elements.order, fuse)
@@ -373,31 +501,57 @@ pub fn mesh_with(solids: &[Solid], size: f64, fine: &[Fine], fuse: bool, element
         }
         g
     };
-    let out = run(&script)?;
-    let log = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-    let text = std::fs::read_to_string(&msh_path).map_err(|_| {
-        let last = log.lines().rev().find(|l| l.contains("Error")).unwrap_or("no message");
-        format!("The mesher could not mesh these solids ({last}). Try a larger element size, or simplify small details.")
-    })?;
-    if elements.hex {
-        // A block the mapping failed on is left empty or filled otherwise: refused, never solved.
-        if let Some(l) = log.lines().find(|l| l.contains("Error")) {
-            return Err(format!("The mesher could not map these solids into hexahedra ({}). Hexahedra need blocks of six four-sided faces; mesh with tetrahedra (Mesh › Element Type).", l.trim()));
-        }
-    }
+    let log = run(&script).map_err(|e| if elements.hex { format!("{e} Hexahedra need blocks of six four-sided faces; mesh with tetrahedra (Mesh › Element Type).") } else { e })?;
+    let text = std::fs::read_to_string(&msh_path).map_err(|_| format!("The mesher finished but wrote no mesh ({}). Try a larger element size, or simplify small details.", tail(&log)))?;
     // The design is in millimetres; the solver works in metres.
-    let mesh = datum_core::solids::tet::read_msh(&text, 1e-3).map_err(|e| if elements.hex { format!("{e} Hexahedra need blocks of six four-sided faces; mesh with tetrahedra (Mesh › Element Type).") } else { e })?;
+    let mut mesh = datum_core::solids::tet::read_msh(&text, 1e-3).map_err(|e| if elements.hex { format!("{e} Hexahedra need blocks of six four-sided faces; mesh with tetrahedra (Mesh › Element Type).") } else { e })?;
     if elements.hex != mesh.hex {
         return Err("The mesher did not give the elements asked for; mesh with tetrahedra (Mesh › Element Type).".into());
     }
-    let owner = trace_faces(&mesh, solids);
+    if elements.hex {
+        // A block the mapping failed on is left empty or filled otherwise: refused, never solved.
+        if let Some(l) = log.lines().find(|l| l.trim_start().starts_with("Error")) {
+            return Err(format!("The mesher could not map these solids into hexahedra ({}). Hexahedra need blocks of six four-sided faces; mesh with tetrahedra (Mesh › Element Type).", l.trim()));
+        }
+    }
+    own_bodies(&mut mesh, solids)?;
+    let owner = trace_faces(&mesh, solids)?;
     Ok(Meshed { mesh, owner })
 }
 
-/// The model face each mesh face lies on: by its facets' centres, each matched to the nearest
-/// model surface triangle, the face most of them land on.
-pub fn trace_faces(mesh: &TetMesh, solids: &[Solid]) -> Vec<Option<FaceRef>> {
-    // Model triangles' centres (mm) and faces, in a grid for nearest searches.
+/// Gmsh's refusal of overlapping solids, in words (None: another error).
+fn overlap(e: &str, solids: &[Solid]) -> Option<String> {
+    e.contains("DATUM-OVERLAP").then(|| {
+        let names: Vec<&str> = solids.iter().map(|s| s.name).collect();
+        format!("The solids {} overlap, so the elements where they overlap would belong to two solids: move them so they only touch, or join them into one solid (Combine).", names.join(", "))
+    })
+}
+
+/// 0.11.5: each element's solid by construction: the mesh's physical volumes are `B1`, `B2`, …
+/// in the order the solids were written; every element must carry one.
+pub fn own_bodies(mesh: &mut TetMesh, solids: &[Solid]) -> Result<(), String> {
+    if mesh.el_body.len() != mesh.tets.len() || mesh.bodies.is_empty() {
+        return Err("The mesher's output gives no solid for some elements (no physical volume): the mesh is refused rather than its solids guessed.".into());
+    }
+    let index: Vec<usize> = mesh
+        .bodies
+        .iter()
+        .map(|b| b.strip_prefix('B').and_then(|k| k.parse::<usize>().ok()).filter(|&k| k >= 1 && k <= solids.len()).map(|k| k - 1).ok_or_else(|| format!("The mesher's output names a volume \"{b}\" that is none of the solids: the mesh is refused.")))
+        .collect::<Result<_, _>>()?;
+    for e in mesh.el_body.iter_mut() {
+        *e = index[*e as usize] as u32;
+    }
+    mesh.bodies = solids.iter().map(|s| s.name.to_string()).collect();
+    Ok(())
+}
+
+/// The model face each mesh face lies on (0.11.5). Gmsh gives one physical surface per surface
+/// of the solids, so each mesh face is one Gmsh surface, made of whole facets; which model face
+/// it is, is found by its facets' centres, each matched to the nearest model surface triangle
+/// facing the same way of the solid its element belongs to (from the physical volumes), and
+/// the face most of them land on. A mesh face whose facets land equally on two model faces is
+/// refused, naming both, rather than given to either.
+pub fn trace_faces(mesh: &TetMesh, solids: &[Solid]) -> Result<Vec<Option<FaceRef>>, String> {
     // Each model triangle's centre (mm), outward normal, solid and face.
     let mut pts: Vec<([f64; 3], [f64; 3], usize, u32)> = vec![];
     for (b, s) in solids.iter().enumerate() {
@@ -410,19 +564,19 @@ pub fn trace_faces(mesh: &TetMesh, solids: &[Solid]) -> Vec<Option<FaceRef>> {
             pts.push((c, cross3(sub3(p[1], p[0]), sub3(p[2], p[0])), b, s.surface.tri_face.get(t).copied().unwrap_or(0)));
         }
     }
-    // The nearest model triangle facing the same way (solids meshed apart touch face to face,
-    // their faces facing opposite ways); any nearest if none does.
-    let nearest = |q: [f64; 3], n: [f64; 3]| -> Option<(usize, u32)> {
-        let best = |same: bool| pts.iter().filter(|p| !same || dot3(p.1, n) > 0.0).min_by(|a, b| d2(a.0, q).total_cmp(&d2(b.0, q)));
+    let by_body = mesh.el_body.len() == mesh.tets.len();
+    // The nearest model triangle of the element's solid facing the same way; any nearest of
+    // that solid if none does (a facet across a seam).
+    let nearest = |q: [f64; 3], n: [f64; 3], body: Option<usize>| -> Option<(usize, u32)> {
+        let best = |same: bool| pts.iter().filter(|p| body.is_none_or(|b| p.2 == b) && (!same || dot3(p.1, n) > 0.0)).min_by(|a, b| d2(a.0, q).total_cmp(&d2(b.0, q)));
         best(true).or_else(|| best(false)).map(|p| (p.2, p.3))
     };
-    mesh.faces
-        .iter()
-        .map(|f| {
-            let mut votes: std::collections::HashMap<(usize, u32), usize> = Default::default();
-            // A sample of each face's facets is enough to tell which model face it is.
-            let step = (f.facets.len() / 24).max(1);
-            let nc = mesh.facet_corners();
+    let nc = mesh.facet_corners();
+    let name = |(b, face): (usize, u32)| -> String { solids.get(b).map(|s| format!("{}/{}", s.name, s.face_names.get(face as usize).cloned().unwrap_or_else(|| format!("face {}", face + 1)))).unwrap_or_default() };
+    let mut out = vec![];
+    for f in &mesh.faces {
+        let count = |step: usize| -> Vec<((usize, u32), usize)> {
+            let mut votes: std::collections::BTreeMap<(usize, u32), usize> = Default::default();
             for &(e, k) in f.facets.iter().step_by(step) {
                 let fc = mesh.facet(e as usize, k as usize);
                 let c = fc[..nc].iter().fold([0.0; 3], |a, &i| {
@@ -431,15 +585,29 @@ pub fn trace_faces(mesh: &TetMesh, solids: &[Solid]) -> Vec<Option<FaceRef>> {
                 });
                 // The facet's outward normal (facets are ordered outward; 0.11.2: quadrilaterals too).
                 let n = mesh.facet_normal(e as usize, k as usize);
-                if let Some(hit) = nearest(c, n) {
+                let body = by_body.then(|| mesh.el_body[e as usize] as usize);
+                if let Some(hit) = nearest(c, n, body) {
                     *votes.entry(hit).or_default() += 1;
                 }
             }
-            let ((b, face), _) = votes.into_iter().max_by_key(|x| x.1)?;
+            let mut v: Vec<_> = votes.into_iter().collect();
+            v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+            v
+        };
+        // A sample of each face's facets first; every facet when the sample does not decide.
+        let mut v = count((f.facets.len() / 48).max(1));
+        if v.len() > 1 && v[0].1 == v[1].1 {
+            v = count(1);
+        }
+        if v.len() > 1 && v[0].1 == v[1].1 {
+            return Err(format!("The mesh surface {} lies as much on {} as on {} ({} facets each), so which face it is cannot be told: it is refused rather than given to either. Mesh again with another element size, or split the face.", f.name, name(v[0].0), name(v[1].0), v[0].1));
+        }
+        out.push(v.first().and_then(|&((b, face), _)| {
             let s = solids.get(b)?;
             Some(FaceRef { body: s.name.to_string(), face: s.face_names.get(face as usize)?.clone() })
-        })
-        .collect()
+        }));
+    }
+    Ok(out)
 }
 
 fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
@@ -583,5 +751,153 @@ mod tests {
     fn the_gmsh_script_names_every_surface_and_asks_for_quadratic_tetrahedra() {
         let g = gmsh_script("a/model.step", "a/mesh.msh", 4.0);
         assert!(g.contains("Merge \"a/model.step\";") && g.contains("Physical Surface(Sprintf(\"S%g\", s(i)))") && g.contains("Mesh.ElementOrder = 2;") && g.contains("Mesh.MeshSizeMax = 4;") && g.contains("Save \"a/mesh.msh\";"));
+    }
+
+    #[test]
+    fn each_solid_is_its_own_physical_volume_and_overlaps_are_refused_in_the_script() {
+        // 0.11.5: one physical volume per solid (B1, B2, …), not one for every body.
+        for g in [gmsh_script("a/model.step", "a/mesh.msh", 4.0), gmsh_hex_script("a/model.step", "a/mesh.msh", &[(1, 2)], 2, true)] {
+            assert!(!g.contains("Physical Volume(\"solid\")"), "{g}");
+            assert!(g.contains("Physical Volume(Sprintf(\"B%g\", w(i))) = {w(i)};") && g.contains("DATUM-OVERLAP"), "{g}");
+        }
+    }
+
+    /// A stand-in for Gmsh: a shell script that does what `body` says.
+    #[cfg(unix)]
+    fn fake(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(dir).unwrap();
+        let p = dir.join("fake-gmsh");
+        std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        p
+    }
+
+    /// 0.11.5: a non-zero exit status is an error quoting the end of Gmsh's output (the mesh file
+    /// it may have left is never read).
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_gmsh_is_an_error_that_quotes_its_output() {
+        let root = std::env::temp_dir().join(format!("datum-analysis-exit-{}", std::process::id()));
+        let g = fake(&root, "echo 'Info    : Reading'\necho 'Error   : Unknown entity 7' >&2\necho 'Info    : Done'\n: > mesh.msh\nexit 3");
+        let job = WorkDir::new(&root).unwrap();
+        std::fs::write(job.path().join("mesh.geo"), "").unwrap();
+        let e = run_gmsh(&Gmsh::at(&g), &job.path().join("mesh.geo"), job.path()).unwrap_err();
+        assert!(e.contains("exit status 3") && e.contains("Error   : Unknown entity 7"), "{e}");
+        // A clean run gives its output back.
+        let ok = fake(&root.join("ok"), "echo 'Info    : Done meshing'");
+        assert!(run_gmsh(&Gmsh::at(&ok), &job.path().join("mesh.geo"), job.path()).unwrap().contains("Done meshing"));
+        assert_eq!(tail("Info: a\nInfo: b\n\nInfo: c\nInfo: d\nInfo: e"), "Info: b / Info: c / Info: d / Info: e");
+        drop(job);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 0.11.5: past the time limit Gmsh is killed, and so it is when Stop is pressed; neither waits
+    /// for the program to end by itself.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_gmsh_is_killed_at_the_time_limit_or_when_stopped() {
+        let root = std::env::temp_dir().join(format!("datum-analysis-hang-{}", std::process::id()));
+        // exec: the script becomes the sleeping process, so the kill reaches it.
+        let g = fake(&root, "exec sleep 30");
+        let job = WorkDir::new(&root).unwrap();
+        let geo = job.path().join("mesh.geo");
+        let t0 = Instant::now();
+        let e = run_gmsh(&Gmsh { path: &g, limit: Duration::from_millis(300), stop: &never }, &geo, job.path()).unwrap_err();
+        assert!(e.contains("did not finish within") && e.contains("time limit"), "{e}");
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        let asked = std::sync::atomic::AtomicBool::new(false);
+        let stop = || asked.swap(true, std::sync::atomic::Ordering::SeqCst);
+        let t0 = Instant::now();
+        let e = run_gmsh(&Gmsh { path: &g, limit: Duration::from_secs(60), stop: &stop }, &geo, job.path()).unwrap_err();
+        assert!(e.contains("stopped at your request"), "{e}");
+        assert!(t0.elapsed() < Duration::from_secs(5));
+        // A program that is not there.
+        let e = run_gmsh(&Gmsh::at(&root.join("none")), &geo, job.path()).unwrap_err();
+        assert!(e.contains("could not be started"), "{e}");
+        drop(job);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// 0.11.5: each job has a folder of its own, removed afterwards (also after a failure).
+    #[test]
+    fn each_job_has_a_fresh_folder_removed_afterwards() {
+        let root = std::env::temp_dir().join(format!("datum-analysis-work-{}", std::process::id()));
+        let (a, b) = (WorkDir::new(&root).unwrap(), WorkDir::new(&root).unwrap());
+        assert_ne!(a.path(), b.path());
+        std::fs::write(a.path().join("mesh.msh"), "x").unwrap();
+        let (pa, pb) = (a.path().to_path_buf(), b.path().to_path_buf());
+        drop(a);
+        drop(b);
+        assert!(!pa.exists() && !pb.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A unit cube of tetrahedra (m) whose outer facets are all one mesh face, and a model
+    /// surface (mm) with one triangle at the middle of each side of the cube.
+    fn cube_and_model(faces_of_sides: [u32; 6]) -> (TetMesh, Mesh) {
+        let mut ms = datum_core::solids::tet::grid([2, 2, 2], 1, |p| [p[0] * 1e-3, p[1] * 1e-3, p[2] * 1e-3]).unwrap();
+        let all: Vec<(u32, u8)> = ms.faces.iter().flat_map(|f| f.facets.clone()).collect();
+        ms.faces = vec![datum_core::solids::tet::FaceSet { name: "S7".into(), facets: all }];
+        let mut m = Mesh::default();
+        // Each side: its outward axis and sign; a small triangle at its middle, turned outward.
+        for (side, &face) in faces_of_sides.iter().enumerate() {
+            let (k, out) = (side / 2, if side % 2 == 0 { 0.0 } else { 1.0 });
+            let at = |u: f64, v: f64| {
+                let mut p = [0.5, 0.5, 0.5];
+                p[k] = out;
+                p[(k + 1) % 3] += u;
+                p[(k + 2) % 3] += v;
+                datum_brep_record::Vec3::new(p[0], p[1], p[2])
+            };
+            let n = m.positions.len() as u32;
+            m.positions.extend([at(0.0, 0.0), at(0.01, 0.0), at(0.0, 0.01)]);
+            m.triangles.push(if out > 0.5 { [n, n + 1, n + 2] } else { [n, n + 2, n + 1] });
+            m.tri_face.push(face);
+        }
+        (ms, m)
+    }
+
+    /// 0.11.5: a mesh face whose facets land equally on two model faces is refused, naming both;
+    /// one with a clear majority is given its face; the vote only looks at the element's solid.
+    #[test]
+    fn a_tied_face_is_refused_and_the_vote_keeps_to_the_elements_solid() {
+        let body = datum_geo_kernel::box_solid(datum_brep_record::Vec3::new(0.0, 0.0, 0.0), datum_brep_record::Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let names: Vec<String> = vec!["F1:a".into(), "F1:b".into()];
+        let (mut ms, tied) = cube_and_model([0, 0, 0, 1, 1, 1]);
+        let one = [Solid { name: "Body1", body: &body, surface: &tied, face_names: &names }];
+        let e = trace_faces(&ms, &one).unwrap_err();
+        assert!(e.contains("S7") && e.contains("Body1/F1:a") && e.contains("Body1/F1:b") && e.contains("refused"), "{e}");
+        let (_, most) = cube_and_model([0, 0, 0, 0, 1, 1]);
+        let one = [Solid { name: "Body1", body: &body, surface: &most, face_names: &names }];
+        assert_eq!(trace_faces(&ms, &one).unwrap(), vec![Some(FaceRef { body: "Body1".into(), face: "F1:a".into() })]);
+        // Two solids at the same place: the elements say they are Body2's, so Body2's faces win.
+        let (_, other) = cube_and_model([1, 1, 1, 1, 1, 1]);
+        let two = [Solid { name: "Body1", body: &body, surface: &most, face_names: &names }, Solid { name: "Body2", body: &body, surface: &other, face_names: &names }];
+        ms.bodies = vec!["Body1".into(), "Body2".into()];
+        ms.el_body = vec![1; ms.tets.len()];
+        assert_eq!(trace_faces(&ms, &two).unwrap(), vec![Some(FaceRef { body: "Body2".into(), face: "F1:b".into() })]);
+    }
+
+    /// 0.11.5: each element's solid from its physical volume, mapped to the solids by `B<n>`; a
+    /// mesh with elements and no volume, or a volume that is none of the solids, is refused.
+    #[test]
+    fn bodies_come_from_physical_volumes_or_the_mesh_is_refused() {
+        let body = datum_geo_kernel::box_solid(datum_brep_record::Vec3::new(0.0, 0.0, 0.0), datum_brep_record::Vec3::new(1.0, 1.0, 1.0)).unwrap();
+        let (ms, m) = cube_and_model([0; 6]);
+        let names: Vec<String> = vec!["F1:a".into()];
+        let two = [Solid { name: "Plate", body: &body, surface: &m, face_names: &names }, Solid { name: "Lug", body: &body, surface: &m, face_names: &names }];
+        let mut a = ms.clone();
+        a.bodies = vec!["B2".into(), "B1".into()];
+        a.el_body = (0..a.tets.len() as u32).map(|e| e % 2).collect();
+        own_bodies(&mut a, &two).unwrap();
+        assert_eq!(a.bodies, vec!["Plate".to_string(), "Lug".to_string()]);
+        assert_eq!(&a.el_body[..2], &[1, 0]);
+        let mut none = ms.clone();
+        assert!(own_bodies(&mut none, &two).unwrap_err().contains("no physical volume"));
+        let mut far = ms.clone();
+        far.bodies = vec!["B3".into()];
+        far.el_body = vec![0; far.tets.len()];
+        assert!(own_bodies(&mut far, &two).unwrap_err().contains("\"B3\""));
     }
 }

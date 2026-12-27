@@ -9,6 +9,7 @@ use datum_geo_engine::Session;
 
 pub mod examples;
 pub mod hexmesh;
+mod compare;
 
 /// A straight piece of a frame: its two ends (m, the model's axes).
 pub type Segment = ([f64; 3], [f64; 3]);
@@ -39,12 +40,15 @@ pub struct Body {
     pub closed: bool,
 }
 
-/// 0.10.14: the solid each element of a mesh (nodes in m) lies in, given each solid's closed surface
-/// (mm): by the boxes where only one box holds the element's middle, else by counting where a ray
-/// from it crosses each surface.
-fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&datum_geo_geom::Mesh]) -> Vec<u32> {
+/// The solid each element of a mesh with no solid of its own lies in (0.10.14; 0.11.5 only for
+/// meshes that carry no ids, such as one read from a file with no physical volumes): given each
+/// solid's closed surface (mm), the solids whose box holds the element's middle (nodes in m),
+/// then whether a ray from it crosses that solid's surface an odd number of times. An element
+/// in no solid, or in more than one, is refused, naming the elements, rather than given the
+/// first solid or the first candidate.
+pub fn bodies_by_place(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&datum_geo_geom::Mesh], names: &[String]) -> Result<Vec<u32>, String> {
     if surfaces.len() <= 1 {
-        return vec![0; ms.tets.len()];
+        return Ok(vec![0; ms.tets.len()]);
     }
     let boxes: Vec<([f64; 3], [f64; 3])> = surfaces
         .iter()
@@ -89,25 +93,35 @@ fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&datum_geo_
         }
         hits % 2 == 1
     };
-    ms.tets
-        .iter()
-        .map(|el| {
-            let mut c = [0.0; 3];
-            let corners = if ms.hex { 8 } else { 4 };
-            for &n in el.iter().take(corners) {
-                for (ck, v) in c.iter_mut().zip(ms.nodes[n as usize]) {
-                    *ck += v * 1e3 / corners as f64;
-                }
+    let (mut out, mut none, mut many) = (vec![], vec![], vec![]);
+    for (e, el) in ms.tets.iter().enumerate() {
+        let mut c = [0.0; 3];
+        let corners = if ms.hex { 8 } else { 4 };
+        for &n in el.iter().take(corners) {
+            for (ck, v) in c.iter_mut().zip(ms.nodes[n as usize]) {
+                *ck += v * 1e3 / corners as f64;
             }
-            let tol = 1e-6;
-            let cands: Vec<usize> = boxes.iter().enumerate().filter(|(_, (lo, hi))| (0..3).all(|k| c[k] >= lo[k] - tol && c[k] <= hi[k] + tol)).map(|(i, _)| i).collect();
-            match cands.len() {
-                0 => 0,
-                1 => cands[0] as u32,
-                _ => cands.iter().copied().find(|&i| inside(surfaces[i], c)).unwrap_or(cands[0]) as u32,
-            }
-        })
-        .collect()
+        }
+        let tol = 1e-6;
+        let hits: Vec<usize> = boxes.iter().enumerate().filter(|(i, (lo, hi))| (0..3).all(|k| c[k] >= lo[k] - tol && c[k] <= hi[k] + tol) && inside(surfaces[*i], c)).map(|(i, _)| i).collect();
+        match hits.len() {
+            1 => out.push(hits[0] as u32),
+            0 => none.push(e + 1),
+            _ => many.push((e + 1, hits)),
+        }
+    }
+    let list = |v: &[usize]| {
+        let shown: Vec<String> = v.iter().take(8).map(|e| e.to_string()).collect();
+        format!("{}{}", shown.join(", "), if v.len() > 8 { format!(" and {} more", v.len() - 8) } else { String::new() })
+    };
+    if !none.is_empty() {
+        return Err(format!("Elements {} lie in none of the solids, so which solid they belong to cannot be told: the mesh is refused rather than given to the first.", list(&none)));
+    }
+    if let Some((_, w)) = many.first() {
+        let who: Vec<&str> = w.iter().filter_map(|&i| names.get(i).map(String::as_str)).collect();
+        return Err(format!("Elements {} lie in more than one solid ({}), so which they belong to cannot be told: the mesh is refused rather than given to either.", list(&many.iter().map(|m| m.0).collect::<Vec<_>>()), who.join(", ")));
+    }
+    Ok(out)
 }
 
 /// A curve of a sketch: its points in the sketch's plane (mm).
@@ -344,6 +358,12 @@ impl Cad {
     /// (quadratic) or 1 (linear).
     #[allow(clippy::too_many_arguments)]
     pub fn mesh_as(&self, size: f64, fine: &[(String, f64)], fuse: bool, hex: bool, order: u8, gmsh: &std::path::Path, work: &std::path::Path) -> Result<datum_core::solids::tet::TetMesh, String> {
+        self.mesh_gmsh(size, fine, fuse, hex, order, &datum_analysis::Gmsh::at(gmsh), work)
+    }
+
+    /// As `mesh_as`, with Gmsh run as `g` says (0.11.5: its time limit and stop question).
+    #[allow(clippy::too_many_arguments)]
+    pub fn mesh_gmsh(&self, size: f64, fine: &[(String, f64)], fuse: bool, hex: bool, order: u8, g: &datum_analysis::Gmsh, work: &std::path::Path) -> Result<datum_core::solids::tet::TetMesh, String> {
         let st = self.session.world_state().map_err(|e| e.to_string())?;
         let parts: Vec<_> = st.bodies.iter().map(|b| (b.name.clone(), b.body.clone(), (*b.mesh()).clone(), (*datum_geo_engine::doc::naming::face_names(b)).clone())).collect();
         if parts.is_empty() {
@@ -379,7 +399,7 @@ impl Cad {
         if hex && !fine.is_empty() {
             return Err("Finer Near a Face is for tetrahedra: hexahedra are mapped evenly through each block. Take the finer places off (the tree, under Mesh), or mesh with tetrahedra.".into());
         }
-        let meshed = datum_analysis::mesh_with(&list, size, &boxes, fuse, datum_analysis::Elements { hex, order: if order == 1 { 1 } else { 2 } }, gmsh, work)?;
+        let meshed = datum_analysis::mesh_with(&list, size, &boxes, fuse, datum_analysis::Elements { hex, order: if order == 1 { 1 } else { 2 } }, g, work)?;
         let mut ms = meshed.mesh;
         for (f, o) in ms.faces.iter_mut().zip(&meshed.owner) {
             if let Some(o) = o {
@@ -395,10 +415,14 @@ impl Cad {
             }
         }
         ms.faces = merged;
-        // 0.10.14: each element's solid, so each solid can have its own material: the solid whose
-        // box holds the element's middle, or, where boxes overlap, the one whose surface encloses it.
-        ms.bodies = parts.iter().map(|p| p.0.clone()).collect();
-        ms.el_body = element_bodies(&ms, &parts.iter().map(|p| &p.2).collect::<Vec<_>>());
+        // 0.10.14: each element's solid, so each solid can have its own material. 0.11.5: read
+        // from the mesh's physical volumes (one per solid), by construction; placed by where the
+        // element is only for a mesh that carries none, and refused where that is ambiguous.
+        let names: Vec<String> = parts.iter().map(|p| p.0.clone()).collect();
+        if ms.el_body.len() != ms.tets.len() || ms.bodies != names {
+            ms.el_body = bodies_by_place(&ms, &parts.iter().map(|p| &p.2).collect::<Vec<_>>(), &names)?;
+        }
+        ms.bodies = names;
         // The design is Z up; Datum Mesh's model is Y up (the window shows it Z up again): the
         // same turn as the 3D view's, (X, Y, Z) → (X, Z, −Y), a rotation, so no element turns
         // inside out.
@@ -1091,6 +1115,42 @@ mod tests {
     }
 
     /// A design written to JSON and read back draws the same solid.
+    /// A box's closed surface (mm), twelve triangles turned outward.
+    fn box_surface(lo: [f64; 3], hi: [f64; 3]) -> datum_geo_geom::Mesh {
+        let mut m = datum_geo_geom::Mesh::default();
+        for k in 0..8 {
+            let p = [if k & 1 == 0 { lo[0] } else { hi[0] }, if k & 2 == 0 { lo[1] } else { hi[1] }, if k & 4 == 0 { lo[2] } else { hi[2] }];
+            m.positions.push(datum_brep_record::Vec3::new(p[0], p[1], p[2]));
+        }
+        for q in [[0u32, 2, 3, 1], [4, 5, 7, 6], [0, 1, 5, 4], [2, 6, 7, 3], [0, 4, 6, 2], [1, 3, 7, 5]] {
+            m.triangles.push([q[0], q[1], q[2]]);
+            m.triangles.push([q[0], q[2], q[3]]);
+        }
+        m
+    }
+
+    /// 0.11.5: placing elements in solids by where they are (only for meshes with no ids): an
+    /// element in exactly one solid goes to it; one in none, or in two, refuses the mesh, naming
+    /// the elements, where it was given the first solid or the first candidate.
+    #[test]
+    fn placing_elements_by_where_they_are_refuses_what_is_ambiguous() {
+        // Two cubes side by side, 0–1 and 1–2 mm along x; tetrahedra filling 0–2 mm.
+        let ms = datum_core::solids::tet::grid([4, 2, 2], 1, |p| [2e-3 * p[0], 1e-3 * p[1], 1e-3 * p[2]]).unwrap();
+        let (a, b) = (box_surface([0.0; 3], [1.0, 1.0, 1.0]), box_surface([1.0, 0.0, 0.0], [2.0, 1.0, 1.0]));
+        let names = vec!["Body1".to_string(), "Body2".to_string()];
+        let got = bodies_by_place(&ms, &[&a, &b], &names).unwrap();
+        assert!(got.iter().zip(&ms.tets).all(|(&w, el)| (w == 1) == (el.iter().map(|&n| ms.nodes[n as usize][0]).sum::<f64>() / 4.0 > 1e-3)));
+        // A gap between the two: the elements in it lie in none.
+        let short = box_surface([0.0; 3], [0.9, 1.0, 1.0]);
+        let e = bodies_by_place(&ms, &[&short, &box_surface([1.2, 0.0, 0.0], [2.0, 1.0, 1.0])], &names).unwrap_err();
+        assert!(e.contains("lie in none of the solids") && e.contains("Elements "), "{e}");
+        // Two cubes in the same place: every element is in both.
+        let e = bodies_by_place(&ms, &[&box_surface([0.0; 3], [2.0, 1.0, 1.0]), &box_surface([0.0; 3], [2.0, 1.0, 1.0])], &names).unwrap_err();
+        assert!(e.contains("more than one solid (Body1, Body2)") && e.contains("and ") && e.contains("more"), "{e}");
+        // One solid: every element is its own.
+        assert_eq!(bodies_by_place(&ms, &[&a], &names).unwrap(), vec![0; ms.tets.len()]);
+    }
+
     #[test]
     fn kept_in_the_file() {
         let mut c = Cad::new();
@@ -1368,9 +1428,19 @@ mod tests {
         for e in crate::examples::list() {
             let (c, setup) = crate::examples::build(e.id).unwrap_or_else(|x| panic!("{}: {x}", e.id));
             let work = std::env::temp_dir().join(format!("datum-cad-ex-{}-{}", e.id, std::process::id()));
-            let ms = c.mesh_for(setup.size, &[], true, &setup.model.mesh, &g, &work).map(|x| x.0).unwrap_or_else(|x| panic!("{}: {x}", e.id));
+            let ms = c.mesh_for(setup.size, &[], true, &setup.model, &g, &work).map(|x| x.0).unwrap_or_else(|x| panic!("{}: {x}", e.id));
             let _ = std::fs::remove_dir_all(&work);
-            assert_eq!(ms.hex, e.id == "m-tubehex", "{}: the elements its settings ask for", e.id);
+            // 0.11.5: every modelled example is a new model, so Element Type Automatic: bricks
+            // where our mesher maps or sweeps the solid, else tetrahedra, saying which and why.
+            eprintln!("{}: {} {} ({})", e.id, ms.tets.len(), ms.kind(), ms.choice);
+            assert!(setup.model.mesh.auto && ms.choice.starts_with("Element Type Automatic chose"), "{}: {}", e.id, ms.choice);
+            assert_eq!(ms.hex, ms.choice.contains("chose bricks"), "{}", e.id);
+            if e.id == "m-tubehex" {
+                assert!(ms.hex, "the brick tube: {}", ms.choice);
+            }
+            if e.id == "m-tubecrush" {
+                assert!(!ms.hex && ms.choice.contains("yielding"), "the crush is nonlinear: {}", ms.choice);
+            }
             let bb: Vec<(f64, f64)> = (0..3).map(|a| ms.nodes.iter().fold((f64::MAX, f64::MIN), |b, p| (b.0.min(p[a]), b.1.max(p[a])))).collect();
             let m = crate::examples::place(&setup, ms).unwrap_or_else(|x| panic!("{}: {x} (the mesh spans {bb:?} m)", e.id));
             assert!(!m.supports.is_empty(), "{}", e.id);

@@ -78,7 +78,10 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           if (c === "cad_scene") return window.__cad ?? f.cad.empty;
           if (c === "cad_contacts") return { m: { ...f.cad.meshed_model, contacts: [{ id: 901, a: { on: "face", face: 0 }, b: { on: "face", face: 1 }, friction: 0.2 }] }, path: null, dirty: true, undo: true, redo: false, created: [901], warnings: [] };
           if (c === "cad_mesh" && window.__meshFail) throw window.__meshFail;
-          if (c === "cad_mesh") return { m: f.cad.meshed_model, path: null, dirty: true, undo: true, redo: false, created: [], warnings: [] };
+          // 0.11.5: a Gmsh job that runs until Stop is pressed (the shell kills Gmsh and says so).
+          if (c === "cad_mesh" && window.__meshHang) return new Promise((_, no) => { window.__meshStop = () => no("Meshing was stopped at your request (Gmsh was ended); the model keeps the mesh it had."); });
+          if (c === "stop_solve" && window.__meshStop) { window.__meshStop(); window.__meshStop = null; return true; }
+          if (c === "cad_mesh") return { m: window.__meshChoice ? { ...f.cad.meshed_model, volume: { ...f.cad.meshed_model.volume, choice: window.__meshChoice } } : f.cad.meshed_model, path: null, dirty: true, undo: true, redo: false, created: [], warnings: [] };
           if (c === "cad_auto_size") return 5;
           if (c === "cad_edges") return window.__edges ?? [{ name: "Body1/F2:side:l1|F2:top", length: 100, at: [50, 0, 20], count: 20 }, { name: "Body1/F2:side:l2|F2:top", length: 20, at: [100, 10, 20], count: 4 }];
           if (c === "model_check") return window.__checks ?? (window.__cur === f.checkdemo ? f.checkdemo_findings : []);
@@ -2077,7 +2080,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   // 0.11.3: the button's tooltip covered the menu's first entry; it is put away while the menu is open.
   check("Element Type's tooltip is put away while its menu is open, and back after", (await p.$eval('.ribbon button:has-text("Element Type")', b => b.title)) === "" && (await p.$$(".menu")).length > 0);
   await p.mouse.move(5, 5); await p.waitForTimeout(80);
-  check("…and back once the pointer leaves the button", (await p.$eval('.ribbon button:has-text("Element Type")', b => b.title)).startsWith("Tetrahedra or hexahedra"));
+  check("…and back once the pointer leaves the button", (await p.$eval('.ribbon button:has-text("Element Type")', b => b.title)).startsWith("Automatic, tetrahedra or hexahedra"));
+  check("Mesh › Element Type offers Automatic first: bricks where they map or sweep, else tetrahedra (0.11.5)", etm[0]?.startsWith("Automatic") && etm[0].includes("else tetrahedra"), etm.join(" | "));
   const mc0 = await meshCalls();
   await p.click('.menu button:has-text("Hexahedra")'); await p.waitForTimeout(500);
   const eto = (await ops()).filter(o => o.SetSettings).slice(-1)[0];
@@ -2093,6 +2097,30 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => { window.__meshFail = null; });
   check("bricks refused by the mesher: the reason shown and the element type put back (0.11.2)", etr.length === ns0 + 2 && etr[ns0].SetSettings.s.mesh.hex === true && ett.includes("mapped into bricks") && ett.includes("Element Type is back to"), JSON.stringify(etr.slice(ns0)));
   check("Element Type's bricks are Datum Mesh's own mesher, mapped or swept (0.11.4)", etm.some(t => t.startsWith("Hexahedra") && t.includes("mapped or swept by Datum Mesh")), etm.join(" | "));
+  // 0.11.5: Automatic is kept in the mesh settings and the solids meshed again; what it chose and
+  // why is in Mesh statistics.
+  {
+    const mc1 = await meshCalls();
+    await p.evaluate(() => { window.__meshChoice = "Element Type Automatic chose tetrahedra (meshed by Gmsh), because bricks were refused: Body1 cannot be meshed in bricks by mapping or sweeping."; });
+    await p.click('.ribbon button:has-text("Element Type")'); await p.waitForTimeout(200);
+    await p.click('.menu button:has-text("Automatic")'); await p.waitForTimeout(500);
+    const ato = (await ops()).filter(o => o.SetSettings).slice(-1)[0];
+    check("choosing Automatic keeps it in the mesh settings and meshes the solids again (0.11.5)", ato?.SetSettings?.s?.mesh?.auto === true && (await meshCalls()) === mc1 + 1, JSON.stringify(ato?.SetSettings?.s?.mesh));
+    await p.click('.console header button:has-text("Mesh statistics")').catch(() => {}); await p.waitForTimeout(400);
+    const cht = await p.textContent("[data-choice]").catch(() => "");
+    check("Mesh statistics says which elements Automatic chose and why bricks were refused (0.11.5)", cht.includes("chose tetrahedra") && cht.includes("because bricks were refused"), cht);
+    await p.evaluate(() => { window.__meshChoice = null; });
+    // 0.11.5: Stop in the bottom panel stops meshing too: the shell is asked to stop, Gmsh is
+    // ended, and the window says so and keeps the mesh it had.
+    await p.evaluate(() => { window.__meshHang = true; });
+    await p.click('.ribbon button:has-text("Element Type")'); await p.waitForTimeout(200);
+    await p.click('.menu button:has-text("Tetrahedra")'); await p.waitForTimeout(1300);
+    const stopShown = (await p.$$('.console header button:has-text("Stop")')).length === 1;
+    await p.click('.console header button:has-text("Stop")').catch(() => {}); await p.waitForTimeout(500);
+    await p.evaluate(() => { window.__meshHang = false; });
+    const stx = await p.textContent("body");
+    check("Stop shows while the solids are meshed, and stops the mesher (0.11.5)", stopShown && (await p.evaluate(() => window.__calls.some(c => c[0] === "stop_solve"))) && stx.includes("stopped at your request") && stx.includes("Element Type is back to Automatic"), stx.slice(-300));
+  }
   // 0.11.4: Mesh › Seeds: the solid's edges by name and length, a count or a size on each, kept
   // in the mesh settings by the edge's name (one edit), then meshed again in bricks.
   await p.click('.ribbon button:has-text("Seeds")'); await p.waitForTimeout(400);

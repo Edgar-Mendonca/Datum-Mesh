@@ -17,6 +17,7 @@
 //! twice the density built the same way, so those on edges and faces lie on the true curves and
 //! surfaces.
 
+pub mod auto;
 pub mod corpus;
 pub mod geom;
 pub mod intervals;

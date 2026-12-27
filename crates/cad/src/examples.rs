@@ -139,7 +139,8 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
             run(&mut c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
             material(&mut m, "steel-1020", 0.0)?;
             // 0.11.4: hexahedra, by Datum Mesh's own mesher, at the size it opens with (so Mesh
-            // and Seeds mesh it again the same).
+            // and Seeds mesh it again the same). 0.11.5: Element Type Automatic (as every new
+            // model) chooses the bricks; Hexahedra is kept for when Automatic is turned off.
             m.mesh.hex = true;
             m.mesh.size = 0.005;
             places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Fixed)));

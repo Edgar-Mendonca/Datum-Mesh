@@ -5,9 +5,11 @@
 //! placing points on them. The meshing itself is in `datum-core`. Coordinates come out in
 //! metres in the model's axes (Y up), as the Gmsh path gives them.
 
-use datum_core::model::{HexMesher, MeshSettings};
+use datum_analysis::Gmsh;
+use datum_core::model::{HexMesher, MeshSettings, Model};
 use datum_core::solids::hexmesh::geom::{Curve, Edge, Face, Surf, Topo, P};
-use datum_core::solids::hexmesh::{self, Ask, Seed};
+use datum_core::solids::hexmesh::{self, auto, Ask, Seed};
+use std::time::Duration;
 use datum_core::solids::tet::TetMesh;
 use serde::Serialize;
 
@@ -101,24 +103,33 @@ impl crate::Cad {
         Ok(out)
     }
 
-    /// The solids meshed in hexahedra by our own mesher (0.11.4): `size` mm (0: a twentieth of
-    /// the largest extent), `order` 1 or 2, the seeds of `settings` by their edges' names. Also
-    /// the warnings (seeds on edges the solids no longer have).
-    pub fn mesh_hex(&self, size: f64, settings: &MeshSettings) -> Result<(TetMesh, Vec<String>), String> {
+    /// The one solid of the design read into the mesher's form, refused when the design has no
+    /// solid, a solid not closed, or more than one solid.
+    fn one_topo(&self) -> Result<(Topo, String), String> {
         let st = self.session.world_state().map_err(|e| e.to_string())?;
-        if st.bodies.is_empty() {
-            return Err("There is no solid to mesh yet: make one in step 1 (New Sketch, then Extrude).".into());
-        }
-        if let Some(b) = st.bodies.iter().find(|b| !b.is_closed()) {
-            return Err(format!("{} is not closed, so it cannot be filled with elements. Close it (or delete it) first.", b.name));
-        }
+        check_bodies(&st)?;
         if st.bodies.len() > 1 {
             return Err(format!("Datum Mesh's hex mesher meshes one solid at a time in this release, and the design has {}: mesh them with tetrahedra (Mesh › Element Type), or join them into one solid.", st.bodies.len()));
         }
         let b = &st.bodies[0];
         let faces = (*datum_geo_engine::doc::naming::face_names(b)).clone();
         let edges = datum_geo_engine::doc::naming::edge_names(b);
-        let topo = topo_of(&b.name, &b.body, &faces, &edges)?;
+        Ok((topo_of(&b.name, &b.body, &faces, &edges)?, b.name.clone()))
+    }
+
+    /// The solids meshed in hexahedra by our own mesher (0.11.4): `size` mm (0: a twentieth of
+    /// the largest extent), `order` 1 or 2, the seeds of `settings` by their edges' names. Also
+    /// the warnings (seeds on edges the solids no longer have).
+    pub fn mesh_hex(&self, size: f64, settings: &MeshSettings) -> Result<(TetMesh, Vec<String>), String> {
+        let (topo, name) = self.one_topo()?;
+        let (ask, warnings) = self.ask_for(&topo, size, settings);
+        let m = hexmesh::mesh(&topo, &ask)?;
+        Ok((bricks_mesh(m, &topo, name), warnings))
+    }
+
+    /// The mesher's sizes for a solid: `size` mm (0: automatic), the order and the seeds of the
+    /// settings found by their edges' names; the warnings for seeds on edges it no longer has.
+    fn ask_for(&self, topo: &Topo, size: f64, settings: &MeshSettings) -> (Ask, Vec<String>) {
         let mut warnings = vec![];
         let mut seeds = vec![];
         for s in &settings.seeds {
@@ -134,21 +145,45 @@ impl crate::Cad {
             }
         }
         let size_mm = if size > 0.0 { size } else { self.auto_size() };
-        let ask = Ask { size: size_mm * 1e-3, order: if settings.order == 1 { 1 } else { 2 }, seeds };
-        let m = hexmesh::mesh(&topo, &ask)?;
-        let mut ms = m.mesh;
-        ms.method = m.method;
-        ms.edge_counts = topo.edges.iter().zip(&m.counts).map(|(e, &n)| (e.name.clone(), n)).collect();
-        ms.bodies = vec![b.name.clone()];
-        ms.el_body = vec![0; ms.tets.len()];
-        ms.source = "geometry".into();
-        Ok((ms, warnings))
+        (Ask { size: size_mm * 1e-3, order: if settings.order == 1 { 1 } else { 2 }, seeds }, warnings)
     }
 
-    /// The solids meshed as the mesh settings ask (0.11.4): tetrahedra by Gmsh, hexahedra by our
-    /// own mesher, or (a setting kept for comparing them) hexahedra by Gmsh's transfinite mapping.
+    /// The solids meshed as the model's mesh settings ask (0.11.4; 0.11.5 Automatic): tetrahedra
+    /// by Gmsh, hexahedra by our own mesher, (a setting kept for comparing them) hexahedra by
+    /// Gmsh's transfinite mapping, or, with Element Type Automatic, bricks where our mesher maps
+    /// or sweeps the solid and else tetrahedra, the choice and its reason kept on the mesh
+    /// (`choice`). Gmsh runs with the settings' time limit and stops when the solve's stop flag
+    /// is set (`datum_core::progress`), each job in a fresh folder inside `work`.
     #[allow(clippy::too_many_arguments)]
-    pub fn mesh_for(&self, size: f64, fine: &[(String, f64)], fuse: bool, settings: &MeshSettings, gmsh: &std::path::Path, work: &std::path::Path) -> Result<(TetMesh, Vec<String>), String> {
+    pub fn mesh_for(&self, size: f64, fine: &[(String, f64)], fuse: bool, m: &Model, gmsh: &std::path::Path, work: &std::path::Path) -> Result<(TetMesh, Vec<String>), String> {
+        let settings = &m.mesh;
+        let g = Gmsh { path: gmsh, limit: Duration::from_secs_f64(settings.gmsh_limit()), stop: &datum_core::progress::stopping };
+        if settings.auto {
+            let st = self.session.world_state().map_err(|e| e.to_string())?;
+            check_bodies(&st)?;
+            let warnings = std::cell::RefCell::new(vec![]);
+            let choice = auto::choose(m, st.bodies.len(), !fine.is_empty(), !fuse, &|| self.one_topo().map(|t| t.0), &|t| {
+                let (ask, w) = self.ask_for(t, size, settings);
+                *warnings.borrow_mut() = w;
+                ask
+            });
+            let words = choice.words();
+            datum_core::progress::note(words.clone());
+            let mut ms = match choice {
+                auto::Choice::Bricks(b) => {
+                    let (topo, name) = self.one_topo()?;
+                    bricks_mesh(b, &topo, name)
+                }
+                auto::Choice::Tetrahedra(_) => {
+                    warnings.borrow_mut().clear();
+                    let mut ms = self.mesh_gmsh(size, fine, fuse, false, settings.order, &g, work)?;
+                    ms.method = "tetrahedra by Gmsh".into();
+                    ms
+                }
+            };
+            ms.choice = words;
+            return Ok((ms, warnings.into_inner()));
+        }
         if settings.hex && settings.hex_mesher == HexMesher::Datum {
             if !fine.is_empty() {
                 return Err("Finer Near a Face is for tetrahedra: hexahedra take their sizes from seeds on edges (Mesh › Seeds). Take the finer places off (the tree, under Mesh), or mesh with tetrahedra.".into());
@@ -158,12 +193,33 @@ impl crate::Cad {
             }
             return self.mesh_hex(size, settings);
         }
-        let mut ms = self.mesh_as(size, fine, fuse, settings.hex, settings.order, gmsh, work)?;
-        if settings.hex {
-            ms.method = "mapped by Gmsh's transfinite mapping (two passes)".into();
-        }
+        let mut ms = self.mesh_gmsh(size, fine, fuse, settings.hex, settings.order, &g, work)?;
+        ms.method = if settings.hex { "mapped by Gmsh's transfinite mapping (two passes)" } else { "tetrahedra by Gmsh" }.into();
         Ok((ms, vec![]))
     }
+}
+
+/// The design's solids can be meshed: there is one, and every one is closed.
+fn check_bodies(st: &datum_geo_doc::ModelState) -> Result<(), String> {
+    if st.bodies.is_empty() {
+        return Err("There is no solid to mesh yet: make one in step 1 (New Sketch, then Extrude).".into());
+    }
+    if let Some(b) = st.bodies.iter().find(|b| !b.is_closed()) {
+        return Err(format!("{} is not closed, so it cannot be filled with elements. Close it (or delete it) first.", b.name));
+    }
+    Ok(())
+}
+
+/// Our mesher's bricks as the model's mesh of solid `name`: every element its own (one solid,
+/// by construction), the method and the count on each edge kept.
+fn bricks_mesh(m: hexmesh::Meshed, topo: &Topo, name: String) -> TetMesh {
+    let mut ms = m.mesh;
+    ms.method = m.method;
+    ms.edge_counts = topo.edges.iter().zip(&m.counts).map(|(e, &n)| (e.name.clone(), n)).collect();
+    ms.bodies = vec![name];
+    ms.el_body = vec![0; ms.tets.len()];
+    ms.source = "geometry".into();
+    ms
 }
 
 #[cfg(test)]
@@ -283,13 +339,57 @@ mod tests {
         sketch(&mut c, "XY", |c| run(c, "sketch.circle.center", json!({"center": [0, 0], "radius": 10})));
         run(&mut c, "solid.extrude", json!({"distance": 30.0, "direction": "positive"}));
         let work = std::env::temp_dir().join(format!("datum-cad-hexset-{}", std::process::id()));
-        let mut s = hex(2);
-        s.hex_mesher = datum_core::model::HexMesher::Gmsh;
-        let e = c.mesh_for(4.0, &[], true, &s, &g, &work).unwrap_err();
+        let mut m = datum_core::model::Model::new(datum_core::model::Analysis::Solid);
+        m.mesh = hex(2);
+        m.mesh.hex_mesher = datum_core::model::HexMesher::Gmsh;
+        let e = c.mesh_for(4.0, &[], true, &m, &g, &work).unwrap_err();
         assert!(e.contains("Hexahedra need"), "{e}");
-        s.hex_mesher = datum_core::model::HexMesher::Datum;
-        let (ms, _) = c.mesh_for(4.0, &[], true, &s, &g, &work).unwrap();
+        m.mesh.hex_mesher = datum_core::model::HexMesher::Datum;
+        let (ms, _) = c.mesh_for(4.0, &[], true, &m, &g, &work).unwrap();
         assert!(ms.hex && ms.method.contains("swept"));
+        let _ = std::fs::remove_dir_all(&work);
+    }
+
+    /// 0.11.5: Element Type Automatic in the geometry engine: one block in bricks, saying so; two
+    /// touching solids in tetrahedra, saying why, each element's solid read from Gmsh's physical
+    /// volumes (each solid's elements fill exactly its own volume); overlapping solids refused.
+    #[test]
+    fn automatic_chooses_per_model_and_bodies_come_from_physical_volumes() {
+        let Some(g) = crate::tests::gmsh() else {
+            eprintln!("Gmsh is not installed: automatic_chooses_per_model_and_bodies_come_from_physical_volumes did not run");
+            return;
+        };
+        let work = std::env::temp_dir().join(format!("datum-cad-auto-{}", std::process::id()));
+        let m = datum_core::model::Model::new(datum_core::model::Analysis::Solid);
+        assert!(m.mesh.auto);
+        let mut c = Cad::new();
+        sketch(&mut c, "XY", |c| run(c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [40, 20]})));
+        run(&mut c, "solid.extrude", json!({"distance": 10.0, "direction": "positive"}));
+        let (ms, _) = c.mesh_for(5.0, &[], true, &m, &g, &work).unwrap();
+        assert!(ms.hex && ms.choice.contains("chose bricks") && ms.el_body.iter().all(|&b| b == 0), "{}", ms.choice);
+        // A second, smaller solid against its end: tetrahedra for both, and why.
+        run(&mut c, "sketch.create", json!({"plane": "XY"}));
+        run(&mut c, "sketch.rectangle.two_point", json!({"p0": [40, 0], "p1": [60, 20]}));
+        run(&mut c, "sketch.finish", json!({}));
+        run(&mut c, "solid.extrude", json!({"distance": 10.0, "direction": "positive", "operation": "new"}));
+        let (ms, _) = c.mesh_for(5.0, &[], true, &m, &g, &work).unwrap();
+        assert!(!ms.hex && ms.choice.contains("chose tetrahedra") && ms.choice.contains("2 solids"), "{}", ms.choice);
+        assert_eq!(ms.bodies.len(), 2);
+        assert_eq!(ms.el_body.len(), ms.tets.len());
+        for (b, want) in [(0u32, 40.0 * 20.0 * 10.0 * 1e-9), (1, 20.0 * 20.0 * 10.0 * 1e-9)] {
+            let mut part = ms.clone();
+            part.tets = ms.tets.iter().zip(&ms.el_body).filter(|(_, &e)| e == b).map(|(t, _)| t.clone()).collect();
+            let got = datum_core::solids::hexmesh::mesh_volume(&part);
+            assert!(((got - want) / want).abs() < 1e-9, "{}: {got} m³ against {want} m³", ms.bodies[b as usize]);
+        }
+        assert!(ms.faces.iter().any(|f| f.name.starts_with(&format!("{}/", ms.bodies[0]))) && ms.faces.iter().any(|f| f.name.starts_with(&format!("{}/", ms.bodies[1]))));
+        // A third solid overlapping the first: refused, never shared out.
+        run(&mut c, "sketch.create", json!({"plane": "XY"}));
+        run(&mut c, "sketch.rectangle.two_point", json!({"p0": [10, 5], "p1": [30, 15]}));
+        run(&mut c, "sketch.finish", json!({}));
+        run(&mut c, "solid.extrude", json!({"distance": 10.0, "direction": "positive", "operation": "new"}));
+        let e = c.mesh_for(5.0, &[], true, &m, &g, &work).unwrap_err();
+        assert!(e.contains("overlap"), "{e}");
         let _ = std::fs::remove_dir_all(&work);
     }
 

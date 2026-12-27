@@ -35,6 +35,7 @@ pub fn catalogue() -> Vec<Command> {
         Command { name: "member_values", what: "Axial force, shear, moment and deflection at a distance (m) along a design member, both sides of a jump.", params: || json!({ "type": "object", "properties": { "id": { "type": "integer" }, "at": { "type": "number" }, "case": { "type": "integer" }, "combo": { "type": "integer" } }, "required": ["id", "at"] }) },
         Command { name: "section_table", what: "Every property of a section shape (area, second moments, elastic and plastic moduli, radii of gyration, torsion constant), e.g. {\"shape\": {\"kind\": \"rect\", \"b\": 0.1, \"h\": 0.2}}.", params: || json!({ "type": "object", "properties": { "shape": { "type": "object" } }, "required": ["shape"] }) },
         Command { name: "seed", what: "Seeds on edges of the modelled solids, for the hex mesher (0.11.4): each {\"edge\": name, \"count\": n} (kept as it is) or {\"edge\": name, \"size\": metres} (a target); {\"edge\": name} alone takes that edge's seed off. Edges by their lasting names (Body1/F2:top|F2:side:l1). Kept in the mesh settings and the .dmesh file.", params: || json!({ "type": "object", "properties": { "seeds": { "type": "array", "items": { "type": "object", "properties": { "edge": { "type": "string" }, "count": { "type": "integer" }, "size": { "type": "number" } }, "required": ["edge"] } } }, "required": ["seeds"] }) },
+        Command { name: "element_type", what: "Element Type for the modelled solids (0.11.5), kept in the mesh settings and the .dmesh file: \"automatic\" (the default for new models: bricks where Datum Mesh's own mesher maps or sweeps the solid, otherwise tetrahedra, the choice and its reason kept with the mesh), \"tetrahedra\" or \"hexahedra\"; order 2 (10-node tetrahedra, 20-node bricks) or 1 (4-node, 8-node); gmsh_limit: seconds Gmsh may take on one meshing job (0: ten minutes). The window meshes the solids; with no type given, returns the settings as they are.", params: || json!({ "type": "object", "properties": { "type": { "type": "string", "enum": ["automatic", "tetrahedra", "hexahedra"] }, "order": { "type": "integer", "enum": [1, 2] }, "gmsh_limit": { "type": "number" } } }) },
         Command { name: "mesh_quality", what: "The quality report of the open model's 3D mesh (0.11.4): scaled Jacobian, aspect ratio and Knupp's shape and skew (each smallest, mean, largest, histogram, definition), elements inside out, repeated, faces on three elements, unused nodes, an outer surface not closed, and the mesh's volume against the geometry's.", params: none },
         Command { name: "verify", what: "Run the verification benchmarks (every element and solver path against a known answer); returns the counts and any row that failed.", params: || json!({ "type": "object", "properties": { "all": { "type": "boolean", "description": "every row, not only the failures" } } }) },
     ]
@@ -174,9 +175,37 @@ impl Session {
                 self.doc.apply(Op::Seed { seeds })?;
                 Ok(json!({ "seeds": to(&self.doc.m.mesh.seeds)? }))
             }
+            "element_type" => {
+                let m = &self.doc.m;
+                let mut mesh = m.mesh.clone();
+                match p.get("type").and_then(Value::as_str) {
+                    Some("automatic") => mesh.auto = true,
+                    Some("tetrahedra") => (mesh.auto, mesh.hex) = (false, false),
+                    Some("hexahedra") => (mesh.auto, mesh.hex) = (false, true),
+                    Some(x) => return Err(format!("{x}: the element type is automatic, tetrahedra or hexahedra.")),
+                    None => {}
+                }
+                if let Some(o) = p.get("order") {
+                    mesh.order = match o.as_u64() { Some(1) => 1, Some(2) => 2, _ => return Err("The order is 1 (linear) or 2 (quadratic).".into()) };
+                }
+                if let Some(l) = p.get("gmsh_limit") {
+                    mesh.gmsh_limit = l.as_f64().filter(|x| x.is_finite() && *x >= 0.0).ok_or("Gmsh's time limit is a number of seconds, 0 or more (0: ten minutes).")?;
+                }
+                if mesh != m.mesh {
+                    // The other settings are left as they are (absent: unchanged).
+                    let s: datum_core::doc::Settings = serde_json::from_value(json!({ "analysis": m.analysis, "units": m.units, "grid": m.grid, "thickness": m.thickness, "mesh": mesh })).map_err(|e| e.to_string())?;
+                    self.doc.apply(Op::SetSettings { s })?;
+                }
+                let ms = &self.doc.m.mesh;
+                Ok(json!({ "type": if ms.auto { "automatic" } else if ms.hex { "hexahedra" } else { "tetrahedra" }, "order": ms.order, "gmsh_limit_s": ms.gmsh_limit(), "chosen": self.doc.m.volume.as_ref().map(|v| v.choice.clone()).filter(|c| !c.is_empty()) }))
+            }
             "mesh_quality" => {
                 let ms = self.doc.m.volume.as_deref().ok_or("The open model has no 3D mesh (mesh its solids in the window, or open a model with one).")?;
-                to(datum_core::solids::quality::report(ms))
+                let mut q = to(datum_core::solids::quality::report(ms))?;
+                // 0.11.5: how it was made, and Automatic's choice and its reason.
+                q["method"] = json!(ms.method);
+                q["choice"] = json!(ms.choice);
+                Ok(q)
             }
             "verify" => {
                 let rows = datum_core::bench::run();
@@ -314,6 +343,29 @@ mod tests {
         assert_eq!(q["inverted"], 0);
         assert_eq!(q["duplicate"], 0);
         assert!(q["metrics"][0]["min"].as_f64().unwrap() > 0.0, "{q}");
+    }
+
+    /// 0.11.5: Element Type by command: Automatic for new models, kept in the file; an old file
+    /// with none keeps what it said; a bad type or order changes nothing.
+    #[test]
+    fn the_element_type_by_command() {
+        let mut s = Session::default();
+        s.run("new", &json!({ "analysis": "solid" })).unwrap();
+        assert_eq!(s.run("element_type", &json!({})).unwrap()["type"], "automatic");
+        let r = s.run("element_type", &json!({ "type": "hexahedra", "order": 1, "gmsh_limit": 30 })).unwrap();
+        assert_eq!((r["type"].as_str(), r["order"].as_u64(), r["gmsh_limit_s"].as_f64()), (Some("hexahedra"), Some(1), Some(30.0)));
+        assert!(s.doc.m.mesh.hex && !s.doc.m.mesh.auto);
+        assert!(s.run("element_type", &json!({ "type": "prisms" })).is_err() && s.run("element_type", &json!({ "order": 3 })).is_err());
+        assert!(s.doc.m.mesh.hex && s.doc.m.mesh.order == 1);
+        s.run("element_type", &json!({ "type": "automatic" })).unwrap();
+        let text = datum_core::model::to_json(&s.doc.m);
+        assert!(text.contains("\"auto\": true") || text.contains("\"auto\":true"), "{text}");
+        assert!(datum_core::model::from_json(&text).unwrap().0.mesh.auto);
+        // A file from before 0.11.5 says nothing of it: as its hex flag says.
+        let mut old = s.doc.m.clone();
+        old.mesh.auto = false;
+        let back = datum_core::model::from_json(&datum_core::model::to_json(&old)).unwrap().0;
+        assert!(!back.mesh.auto && back.mesh.hex);
     }
 
     #[test]

@@ -28,7 +28,8 @@ export const C = {
     // tetrahedra, or in bricks by our own mesher (0.11.4), so the words name neither.
     const gm = !!example?.startsWith("m-");
     if (gm) { beginRun("Opening the example (meshing the solids)"); toast("Opening the example: meshing its solids…", true); }
-    return loadOut("new_model", { example, analysis }).then(o => { if (gm) endRun(!!o); if (o) { fresh3d(); setTimeout(fit, 60); } });
+    // 0.11.5: Element Type Automatic's choice and its reason, in the Messages.
+    return loadOut("new_model", { example, analysis }).then(o => { if (gm) endRun(!!o); if (o) { const ch = o.m.volume?.choice; if (ch) note(ch); fresh3d(); setTimeout(fit, 60); } });
   }),
   print: () => setBackstage("print"),
   undo: async () => { const o = await call<Out>("history", { redo: false }); if (o) { note("Undone", "info", "action"); setOut(o); if (results()) setStale(true); if (meshed()) setMeshStale(true); } },
@@ -121,7 +122,7 @@ export const C = {
     finally { setSolving(false); }
   },
   /** Mesh settings: element size (0 = automatic), element order, local sizes. */
-  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string }>) => {
+  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string; auto: boolean; gmsh_limit: number }>) => {
     const m = model(); if (!m) return;
     return act({ SetSettings: { s: { analysis: m.analysis, units: m.units, grid: m.grid, thickness: m.thickness, mesh: { ...m.mesh, ...s } } } });
   },

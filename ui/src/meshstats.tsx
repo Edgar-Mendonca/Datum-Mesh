@@ -9,10 +9,10 @@ import { model, meshed, results } from "./store";
 import { fmt } from "./units";
 
 /** The mesh's quality: a 2D part's mesh, or a 3D solid's (made by meshing, or after a solve). */
-export const meshQuality = (): { q: Quality; nodes: number; kind: string; report?: MeshReport; method?: string } | null => {
+export const meshQuality = (): { q: Quality; nodes: number; kind: string; report?: MeshReport; method?: string; choice?: string } | null => {
   const m = model(); if (!m) return null;
   if (isSolidA(m.analysis)) {
-    const v = m.volume ?? m.assembly; if (v?.quality?.elements) return { q: v.quality, nodes: v.nodes, kind: (v as { kind?: string }).kind ?? "tetrahedra", report: v.report, method: v.method };
+    const v = m.volume ?? m.assembly; if (v?.quality?.elements) return { q: v.quality, nodes: v.nodes, kind: (v as { kind?: string }).kind ?? "tetrahedra", report: v.report, method: v.method, choice: (v as { choice?: string }).choice };
     const r = results() as { quality?: Quality; nodes?: number; elements?: number } | null;
     return r?.quality?.elements ? { q: r.quality, nodes: r.nodes ?? 0, kind: "elements" } : null;
   }
@@ -28,7 +28,7 @@ const Report = (p: { r: MeshReport; method?: string }) => {
   return <><section data-report><h4>Quality report</h4><table class="tbl ttab" data-table="metrics"><thead><tr><th>Metric</th><th class="r">Smallest</th><th class="r">Mean</th><th class="r">Largest</th></tr></thead><tbody>
       <For each={p.r.metrics}>{m => <tr data-metric={m.key} title={m.definition}><td style={{ "white-space": "normal" }}>{m.name}<br /><span class="muted small">{m.definition}</span></td><td class="r mono">{num(m.min, 4)}</td><td class="r mono">{num(m.mean, 4)}</td><td class="r mono">{num(m.max, 4)}</td></tr>}</For>
     </tbody></table>
-    <Show when={p.method}><p class="muted small" data-method>Made by Datum Mesh's mesher: {p.method}.</p></Show></section>
+    <Show when={p.method}><p class="muted small" data-method>How it was made: {p.method}.</p></Show></section>
     <section><h4>Histograms (elements)</h4><table class="tbl ttab" data-table="hist"><tbody>
       <For each={p.r.metrics}>{m => <tr><td>{m.name}</td><td class="small mono" style={{ "white-space": "normal" }}>{bins(m.edges).map((b, i) => <span class="hbin" title={b}>{b}: <b>{m.counts[i]}</b> </span>)}</td></tr>}</For>
     </tbody></table></section>
@@ -54,6 +54,7 @@ export const MeshStats = () => {
         <section><h4>The mesh</h4><table class="tbl ttab"><tbody>
           <tr><td>Elements</td><td class="r mono">{n()} {st().kind}</td></tr>
           <tr><td>Nodes</td><td class="r mono">{st().nodes}</td></tr>
+          <Show when={st().choice}><tr data-choice><td>Element Type</td><td style={{ "white-space": "normal" }}>{st().choice}</td></tr></Show>
           <tr><td>Edge length: smallest · mean · largest</td><td class="r mono">{(q().edges ?? [0, 0, 0]).map(v => fmt("len", v, 3)).join(" · ")}</td></tr>
           <tr><td>Smallest angle anywhere</td><td class="r mono">{num(q().min_angle, 3)}°</td></tr>
           <tr><td>Worst aspect ratio</td><td class="r mono">{num(q().max_aspect, 3)}</td></tr>

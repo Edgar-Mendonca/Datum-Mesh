@@ -1029,6 +1029,25 @@ pub struct MeshSettings {
     /// transfinite mapping (kept for comparing the two; not offered in the menu).
     #[serde(skip_serializing_if = "HexMesher::is_datum")]
     pub hex_mesher: HexMesher,
+    /// 0.11.5: Element Type Automatic for modelled solids: bricks where Datum Mesh's mesher maps
+    /// or sweeps the solid, else tetrahedra, saying why (`hex` is then not used). New models
+    /// start with it; files from before keep what they say (no field: as `hex` says).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// 0.11.5: how long Gmsh may take on one meshing job (s) before it is stopped; 0: the
+    /// default, [`GMSH_LIMIT`].
+    #[serde(skip_serializing_if = "is_zero")]
+    pub gmsh_limit: f64,
+}
+
+/// 0.11.5: Gmsh's time limit (s) when the mesh settings give none: ten minutes.
+pub const GMSH_LIMIT: f64 = 600.0;
+
+impl MeshSettings {
+    /// Gmsh's time limit for one job (s).
+    pub fn gmsh_limit(&self) -> f64 {
+        if self.gmsh_limit.is_finite() && self.gmsh_limit > 0.0 { self.gmsh_limit } else { GMSH_LIMIT }
+    }
 }
 
 /// A seed on an edge of a modelled solid (0.11.4): a count of elements along it (kept as it is),
@@ -1060,7 +1079,7 @@ impl HexMesher {
 
 impl Default for MeshSettings {
     fn default() -> Self {
-        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum }
+        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum, auto: false, gmsh_limit: 0.0 }
     }
 }
 
@@ -1207,6 +1226,8 @@ impl Model {
         m.materials.push(Material::steel(1));
         m.sections.push(Section { id: 2, name: "I 300 × 150".into(), shape: SectionShape::I { h: 0.3, b: 0.15, tw: 0.0071, tf: 0.0107, r: 0.0 } });
         m.next = 3;
+        // 0.11.5: new models choose their solids' elements (Mesh › Element Type, Automatic).
+        m.mesh.auto = true;
         if analysis.is_plane() {
             m.grid = 0.005;
             m.name = "Untitled part".into();

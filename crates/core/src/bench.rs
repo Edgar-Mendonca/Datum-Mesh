@@ -3505,7 +3505,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.4): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 49;
+pub const BENCHMARKS: u32 = 50;
 pub const ROWS_AT_LEAST: usize = 533;
 
 pub fn run() -> Vec<Check> {
@@ -3558,6 +3558,7 @@ pub fn run() -> Vec<Check> {
     v.extend(setup_essentials());
     v.extend(hexahedra());
     v.extend(hex_mesher());
+    v.extend(element_choice());
     v
 }
 
@@ -3694,6 +3695,125 @@ pub(crate) fn hex_mesher() -> Vec<Check> {
         let (r, l) = (0.005f64, 0.2f64);
         let f1 = 1.875_104_068_7f64.powi(2) / (2.0 * std::f64::consts::PI * l * l) * (e * std::f64::consts::PI * r.powi(4) / 4.0 / (rho * std::f64::consts::PI * r * r)).sqrt();
         v.push(check(49, "Steel rod Ø10 × 200 mm fixed at one end, mesher's 20-node bricks (a disc swept)", "First natural frequency", "ratio", f1, md.modes[0].f, 0.01, "Euler–Bernoulli cantilever: (1.8751²/2πL²)√(EI/ρA); slender, L/D = 20"));
+    }
+    v
+}
+
+/// The cantilever 100 × 20 × 20 mm (x along it, 1 kN down along −z at x = 0.1) and the thick
+/// cylinder quarter (radii 20 and 40 mm, 15 thick, 10 MPa inside, plane strain) solved on a mesh:
+/// the answer's error against Timoshenko or Lamé, and the equations solved.
+pub(crate) fn cantilever_error(ms: crate::solids::tet::TetMesh) -> (f64, usize) {
+    let mut d = Doc::new(Model::new(Analysis::Solid));
+    d.m.volume = Some(Box::new(ms));
+    let (e, nu) = (d.m.materials[0].e, d.m.materials[0].nu);
+    let face = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+    let root = face(&d, &|p| p[0].abs() < 1e-9);
+    let tip = face(&d, &|p| (p[0] - 0.1).abs() < 1e-9);
+    add(&mut d, Op::Add { item: Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }) });
+    load(&mut d, tip, LoadKind::Traction { fx: 0.0, fy: 0.0, fz: -1000.0, total: true });
+    let r = crate::solids::tet::solve(&d.m).expect("cantilever");
+    let w = -r.volume.disp.iter().map(|u| u[2]).fold(f64::INFINITY, f64::min);
+    let (l, h) = (0.1f64, 0.02f64);
+    let want = 1000.0 * l.powi(3) / (3.0 * e * h.powi(4) / 12.0) + 1000.0 * l / (5.0 / 6.0 * e / (2.0 * (1.0 + nu)) * h * h);
+    (((w - want) / want).abs(), r.stats.equations)
+}
+
+pub(crate) fn lame_error(ms: crate::solids::tet::TetMesh) -> (f64, usize) {
+    let mut d = Doc::new(Model::new(Analysis::Solid));
+    d.m.volume = Some(Box::new(ms));
+    let (e, nu) = (d.m.materials[0].e, d.m.materials[0].nu);
+    let face = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+    for f in [&|p: [f64; 3]| p[0].abs() < 1e-9, &|p: [f64; 3]| p[1].abs() < 1e-9, &|p: [f64; 3]| p[2].abs() < 1e-9, &|p: [f64; 3]| (p[2] - 0.015).abs() < 1e-9] as [&dyn Fn([f64; 3]) -> bool; 4] {
+        let at = face(&d, f);
+        add(&mut d, Op::Add { item: Item::Support(Support { id: 0, at, kind: SupportKind::Symmetry }) });
+    }
+    let inner = face(&d, &|p| ((p[0] * p[0] + p[1] * p[1]).sqrt() - 0.02).abs() < 1e-9);
+    load(&mut d, inner, LoadKind::Pressure { p: 10e6 });
+    let r = crate::solids::tet::solve(&d.m).expect("Lamé");
+    let (a, b, pr) = (0.02f64, 0.04f64, 10e6);
+    let ua = (1.0 + nu) * a * pr / e * ((1.0 - 2.0 * nu) * a * a + b * b) / (b * b - a * a);
+    let got = r.volume.nodes.iter().zip(&r.volume.disp).filter(|(p, _)| ((p[0] * p[0] + p[1] * p[1]).sqrt() - a).abs() < 1e-9).map(|(p, u)| (p[0] * u[0] + p[1] * u[1]) / a).fold(0.0, f64::max);
+    (((got - ua) / ua).abs(), r.stats.equations)
+}
+
+/// Benchmark 50 (0.11.5): Element Type Automatic and bricks against tetrahedra. Automatic chooses
+/// bricks for every corpus solid our mesher meshes and tetrahedra, with the mesher's reason, for
+/// the rest; it refuses bricks, saying why, for several solids, a nonlinear step, contact and
+/// Finer Near a Face. Then our 20-node bricks against 10-node tetrahedra on structured grids of
+/// the same solids (each grid cell cut into tetrahedra, mid-edge nodes on the true curves): the
+/// fewest equations a tetrahedral grid needs to come as close to the known answer as our bricks
+/// do, against our bricks' equations, on the cantilever (Timoshenko) and the thick cylinder (Lamé).
+/// The side by side with Gmsh's own meshes needs Gmsh, so it is a record written by hand
+/// (docs/verification/gmsh.md).
+pub(crate) fn element_choice() -> Vec<Check> {
+    use crate::solids::hexmesh::{self, auto, corpus, Ask};
+    let mut v = vec![];
+    let m = Model::new(Analysis::Solid);
+    let src = "Automatic's rule: bricks where our mesher maps or sweeps the solid, else tetrahedra with the reason";
+    for c in corpus::corpus() {
+        let t = c.solid.clone();
+        let ch = auto::choose(&m, 1, false, false, &|| Ok(t.clone()), &|_| Ask { size: c.size, order: 2, seeds: vec![] });
+        let name: &'static str = Box::leak(format!("Automatic on the corpus: {}", c.what).into_boxed_str());
+        let ok = match (&ch, c.meshes) {
+            (auto::Choice::Bricks(b), true) => b.mesh.hex,
+            (auto::Choice::Tetrahedra(why), false) => !why.is_empty() && ch.words().contains("because bricks were refused"),
+            _ => false,
+        };
+        v.push(check(50, name, if c.meshes { "Bricks chosen (1 = yes)" } else { "Tetrahedra chosen, the mesher's reason given (1 = yes)" }, "ratio", 1.0, if ok { 1.0 } else { 0.0 }, 0.0, src));
+    }
+    let block = corpus::corpus().into_iter().find(|c| c.id == "block").expect("block");
+    let t = block.solid.clone();
+    let one = || Ok(t.clone());
+    let ask = |_: &hexmesh::geom::Topo| Ask { size: block.size, order: 2, seeds: vec![] };
+    let tets = |ch: auto::Choice, key: &str| matches!(ch, auto::Choice::Tetrahedra(w) if w.contains(key));
+    let mut nl = m.clone();
+    nl.steps.push(crate::model::Step { id: 9, name: "Crush".into(), kind: crate::model::StepKind::LargePlastic, ..Default::default() });
+    let mut ct = m.clone();
+    ct.contacts.push(crate::model::Contact { id: 1, a: Target::Face { face: 0 }, b: Target::Face { face: 1 }, friction: 0.0 });
+    for (name, ok) in [
+        ("Automatic on two blocks", tets(auto::choose(&m, 2, false, false, &one, &ask), "share nodes")),
+        ("Automatic on a block with a nonlinear step", tets(auto::choose(&nl, 1, false, false, &one, &ask), "linear static")),
+        ("Automatic on a block with contact", tets(auto::choose(&ct, 1, false, false, &one, &ask), "contact")),
+        ("Automatic on a block with Finer Near a Face", tets(auto::choose(&m, 1, true, false, &one, &ask), "seeds")),
+    ] {
+        v.push(check(50, name, "Tetrahedra chosen, saying why bricks were refused (1 = yes)", "ratio", 1.0, if ok { 1.0 } else { 0.0 }, 0.0, src));
+    }
+    // Bricks against tetrahedra at comparable equations.
+    let src_c = "Equations counted by the solver; errors against Timoshenko (κ = 5/6) and Lamé";
+    {
+        let (eb, nb) = cantilever_error(hexmesh::mesh(&block.solid, &Ask { size: block.size, order: 2, seeds: vec![] }).expect("block").mesh);
+        let mut nt = usize::MAX;
+        for k in 1..=8 {
+            let g = crate::solids::tet::grid([5 * k, k, k], 2, |p| [0.1 * p[0], 0.02 * p[1], 0.02 * p[2]]).expect("grid");
+            let (et, n) = cantilever_error(g);
+            eprintln!("cantilever: tets k {k}: error {et:e}, {n} equations (bricks {eb:e}, {nb})");
+            if et <= eb {
+                nt = nt.min(n);
+                break;
+            }
+        }
+        v.push(check(50, "Cantilever 100 × 20 × 20 mm: our 20-node bricks (5 mm) against 10-node tetrahedra on grids", "Tetrahedral grids need more equations for the bricks' error (1 = yes)", "ratio", 1.0, if nt > nb && nt < usize::MAX { 1.0 } else { 0.0 }, 0.0, src_c));
+    }
+    {
+        let q = corpus::corpus().into_iter().find(|c| c.id == "qring").expect("qring");
+        let (eb, nb) = lame_error(hexmesh::mesh(&q.solid, &Ask { size: q.size, order: 2, seeds: vec![] }).expect("qring").mesh);
+        let mut nt = usize::MAX;
+        'k: for k in 1..=10 {
+            for nz in [1, 2] {
+                let g = crate::solids::tet::grid([k, 2 * k, nz], 2, |p| {
+                    let (r, th) = (0.02 + 0.02 * p[0], std::f64::consts::FRAC_PI_2 * p[1]);
+                    [r * th.cos(), r * th.sin(), 0.015 * p[2]]
+                })
+                .expect("grid");
+                let (et, n) = lame_error(g);
+                eprintln!("lame: tets k {k} nz {nz}: error {et:e}, {n} equations (bricks {eb:e}, {nb})");
+                if et <= eb {
+                    nt = nt.min(n);
+                    break 'k;
+                }
+            }
+        }
+        v.push(check(50, "Thick cylinder quarter: our 20-node bricks (4 mm) against 10-node tetrahedra on grids", "Tetrahedral grids need more equations for the bricks' error (1 = yes)", "ratio", 1.0, if nt > nb && nt < usize::MAX { 1.0 } else { 0.0 }, 0.0, src_c));
     }
     v
 }

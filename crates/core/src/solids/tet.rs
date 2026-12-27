@@ -64,6 +64,10 @@ pub struct TetMesh {
     /// 0.11.4: the count of elements along each edge of the solids, by the edge's lasting name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edge_counts: Vec<(String, u32)>,
+    /// 0.11.5: with Element Type Automatic, which elements were chosen and why (bricks refused,
+    /// with the mesher's reason, or bricks made); empty for a type chosen by hand.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub choice: String,
 }
 
 /// Element `e`'s material (its id in the model).
@@ -510,11 +514,16 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
     }
     let num = |s: &str| s.parse::<f64>().map_err(|_| format!("“{s}” in the mesh file is not a number."));
     let int = |s: &str| s.parse::<usize>().map_err(|_| format!("“{s}” in the mesh file is not a whole number."));
-    let names: HashMap<usize, String> = sec("PhysicalNames").map(|l| l.iter().skip(1).filter_map(|x| {
-        let mut p = x.splitn(3, ' ');
-        let (dim, tag, name) = (p.next()?, p.next()?, p.next()?);
-        (dim == "2").then(|| (tag.parse().ok(), name.trim().trim_matches('"').to_string())).and_then(|(t, n)| t.map(|t| (t, n)))
-    }).collect()).unwrap_or_default();
+    let names_of = |d: &str| -> HashMap<usize, String> {
+        sec("PhysicalNames").map(|l| l.iter().skip(1).filter_map(|x| {
+            let mut p = x.splitn(3, ' ');
+            let (dim, tag, name) = (p.next()?, p.next()?, p.next()?);
+            (dim == d).then(|| (tag.parse().ok(), name.trim().trim_matches('"').to_string())).and_then(|(t, n)| t.map(|t| (t, n)))
+        }).collect()).unwrap_or_default()
+    };
+    let names = names_of("2");
+    // 0.11.5: physical volumes, so each element's solid is read, not guessed.
+    let vol_names = names_of("3");
     let mut index: HashMap<usize, u32> = HashMap::new();
     let mut nodes: Vec<[f64; 3]> = vec![];
     let lines = sec("Nodes").ok_or("The mesh file has no $Nodes.")?;
@@ -531,6 +540,8 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
     // (2.2: the first tag; 4.1: by the entity's physical tags), by their corners.
     let mut tets: Vec<Vec<usize>> = vec![];
     let mut hexes: Vec<Vec<usize>> = vec![];
+    // 0.11.5: each tetrahedron's and hexahedron's physical volume (0: none).
+    let (mut tet_vol, mut hex_vol): (Vec<usize>, Vec<usize>) = (vec![], vec![]);
     let mut tris: Vec<(usize, Vec<usize>)> = vec![];
     // Other solid elements (prisms, pyramids, 27-node hexahedra…), and other elements of any kind.
     let (mut solid_other, mut hex27, mut other) = (0usize, 0usize, 0usize);
@@ -551,8 +562,14 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
             let nodes_at = 3 + ntags;
             let phys = if ntags > 0 { *x.get(3).ok_or("An element line is too short.")? } else { 0 };
             match ty {
-                4 | 11 => tets.push(x.get(nodes_at..).ok_or("An element line is too short.")?.to_vec()),
-                5 | 17 => hexes.push(x.get(nodes_at..).ok_or("An element line is too short.")?.to_vec()),
+                4 | 11 => {
+                    tets.push(x.get(nodes_at..).ok_or("An element line is too short.")?.to_vec());
+                    tet_vol.push(phys);
+                }
+                5 | 17 => {
+                    hexes.push(x.get(nodes_at..).ok_or("An element line is too short.")?.to_vec());
+                    hex_vol.push(phys);
+                }
                 2 | 9 if x.len() >= nodes_at + 3 => tris.push((phys, x[nodes_at..nodes_at + 3].to_vec())),
                 3 | 16 if x.len() >= nodes_at + 4 => tris.push((phys, x[nodes_at..nodes_at + 4].to_vec())),
                 15 | 1 | 8 | 2 | 9 | 3 | 16 => {}
@@ -564,13 +581,15 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
     } else {
         // 4.1: the surfaces' physical tags from $Entities.
         let mut surf_phys: HashMap<usize, usize> = HashMap::new();
+        let mut vol_phys: HashMap<usize, usize> = HashMap::new();
         if let Some(ent) = sec("Entities") {
             let c: Vec<usize> = ent.first().ok_or("The $Entities section is empty.")?.split_whitespace().map(int).collect::<Result<_, _>>()?;
             let skip = c.first().copied().unwrap_or(0) + c.get(1).copied().unwrap_or(0);
-            for l in ent.iter().skip(1 + skip).take(c.get(2).copied().unwrap_or(0)) {
+            let ns = c.get(2).copied().unwrap_or(0);
+            for (k, l) in ent.iter().skip(1 + skip).take(ns + c.get(3).copied().unwrap_or(0)).enumerate() {
                 let x: Vec<&str> = l.split_whitespace().collect();
                 if x.len() > 8 && int(x[7]).unwrap_or(0) > 0 {
-                    surf_phys.insert(int(x[0])?, int(x[8])?);
+                    if k < ns { surf_phys.insert(int(x[0])?, int(x[8])?); } else { vol_phys.insert(int(x[0])?, int(x[8])?); }
                 }
             }
         }
@@ -596,8 +615,14 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
             for l in el.get(i + 1..i + 1 + count).ok_or("An $Elements block is cut short.")? {
                 let x: Vec<usize> = l.split_whitespace().map(int).collect::<Result<_, _>>()?;
                 match ty {
-                    4 | 11 => tets.push(x.get(1..).ok_or("An element line is empty.")?.to_vec()),
-                    5 | 17 => hexes.push(x.get(1..).ok_or("An element line is empty.")?.to_vec()),
+                    4 | 11 => {
+                        tets.push(x.get(1..).ok_or("An element line is empty.")?.to_vec());
+                        tet_vol.push(vol_phys.get(&ent).copied().unwrap_or(0));
+                    }
+                    5 | 17 => {
+                        hexes.push(x.get(1..).ok_or("An element line is empty.")?.to_vec());
+                        hex_vol.push(vol_phys.get(&ent).copied().unwrap_or(0));
+                    }
                     2 | 9 if dim == 2 && x.len() >= 4 => tris.push((surf_phys.get(&ent).copied().unwrap_or(0), x[1..4].to_vec())),
                     3 | 16 if dim == 2 && x.len() >= 5 => tris.push((surf_phys.get(&ent).copied().unwrap_or(0), x[1..5].to_vec())),
                     15 | 1 | 8 | 2 | 9 | 3 | 16 => {}
@@ -658,7 +683,22 @@ pub fn read_msh(text: &str, scale: f64) -> Result<TetMesh, String> {
             None => named.push((name, vec![c])),
         }
     }
-    TetMesh { nodes, tets: out, order, faces: vec![], material: 1, source: String::new(), hex, ..Default::default() }.finish_named(named)
+    // 0.11.5: each element's solid from its physical volume, when every element has one.
+    let vols = if hex { &hex_vol } else { &tet_vol };
+    let (mut bodies, mut el_body) = (vec![], vec![]);
+    if !vols.is_empty() && vols.iter().all(|&v| v > 0) {
+        let mut tags: Vec<usize> = vols.clone();
+        tags.sort_unstable();
+        tags.dedup();
+        bodies = tags.iter().map(|t| vol_names.get(t).cloned().unwrap_or_else(|| format!("Volume {t}"))).collect();
+        el_body = vols.iter().map(|v| tags.binary_search(v).unwrap_or(0) as u32).collect();
+    }
+    let mut ms = TetMesh { nodes, tets: out, order, faces: vec![], material: 1, source: String::new(), hex, ..Default::default() }.finish_named(named)?;
+    if ms.tets.len() == el_body.len() {
+        ms.bodies = bodies;
+        ms.el_body = el_body;
+    }
+    Ok(ms)
 }
 
 /// Read an `.inp` mesh in the CalculiX input format (nodes, C3D4 or C3D10 elements, or from
@@ -2364,6 +2404,9 @@ pub struct Preview {
     pub report: super::quality::Report,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub method: String,
+    /// 0.11.5: Automatic's choice of elements and its reason.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub choice: String,
 }
 #[derive(Serialize)]
 pub struct FacePreview {
@@ -2375,7 +2418,7 @@ pub struct FacePreview {
 pub fn preview(ms: &TetMesh) -> Preview {
     let (surface, _, tface) = surface_faces(ms);
     let faces = ms.faces.iter().map(|f| FacePreview { name: f.name.clone(), facets: f.facets.len(), area: f.facets.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).map(|(_, nv, _)| dot(nv, nv).sqrt()).sum() }).collect();
-    Preview { order: ms.order, kind: ms.kind(), elements: ms.tets.len(), nodes: ms.nodes.len(), material: ms.material, source: ms.source.clone(), faces, surface, tface, quality: quality(ms), report: super::quality::report(ms), method: ms.method.clone() }
+    Preview { order: ms.order, kind: ms.kind(), elements: ms.tets.len(), nodes: ms.nodes.len(), material: ms.material, source: ms.source.clone(), faces, surface, tface, quality: quality(ms), report: super::quality::report(ms), method: ms.method.clone(), choice: ms.choice.clone() }
 }
 
 /// The model as the window gets it: an imported mesh replaced by its preview.

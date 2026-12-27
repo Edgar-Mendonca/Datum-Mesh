@@ -176,17 +176,24 @@ fn gmsh_path() -> PathBuf {
 /// across (0: chosen from their size), and the mesh becomes the model's solid. Supports and loads
 /// already on faces stay on the same faces of the solid (found by the face's lasting name); one
 /// whose face is gone is dropped, and said so.
+/// 0.11.5: meshing runs off the window's thread under the solve monitor, so Stop in the bottom
+/// panel ends it (Gmsh is killed) and Automatic's choice reaches the Messages.
 #[tauri::command]
-async fn cad_mesh(st: State<'_, CadSt>, app: State<'_, St>, size: f64) -> R<Out> {
-    remesh(&st, &app, size, false)
+async fn cad_mesh(h: AppHandle, size: f64) -> R<Out> {
+    remesh_watched(h, size, false).await
+}
+
+async fn remesh_watched(h: AppHandle, size: f64, apart: bool) -> R<Out> {
+    let h2 = h.clone();
+    watched(h, move || remesh(&h2.state::<CadSt>(), &h2.state::<St>(), size, apart)).await?
 }
 
 /// Contact between two solids (0.8.0): the solids are meshed apart, the faces where solid `a`
 /// touches solid `b` (closer than half an element) are found, and a contact with friction
 /// coefficient `friction` is made on each pair, finer face first.
 #[tauri::command]
-async fn cad_contacts(st: State<'_, CadSt>, app: State<'_, St>, a: String, b: String, friction: f64, size: f64) -> R<Out> {
-    remesh(&st, &app, size, true)?;
+async fn cad_contacts(h: AppHandle, app: State<'_, St>, a: String, b: String, friction: f64, size: f64) -> R<Out> {
+    remesh_watched(h, size, true).await?;
     let mut d = app.lock();
     let ms = d.doc.m.volume.as_ref().ok_or("The solids could not be meshed.")?;
     let faces_of = |body: &str| ms.faces.iter().enumerate().filter(|(_, f)| f.name.starts_with(&format!("{body}/"))).map(|(i, _)| i as u32).collect::<Vec<u32>>();
@@ -217,9 +224,12 @@ fn remesh(st: &CadSt, app: &St, size: f64, apart: bool) -> R<Out> {
     let fuse = !apart && app.lock().doc.m.contacts.is_empty();
     // 0.11.2: the elements the mesh settings ask for (Mesh › Element Type).
     // 0.11.4: hexahedra by our own mesher (seeds on edges), or Gmsh's mapping when the setting says.
-    let settings = app.lock().doc.m.mesh.clone();
-    let (ms, seed_warnings) = st.lock().mesh_for(if size.is_finite() && size > 0.0 { size } else { 0.0 }, &fine, fuse, &settings, &gmsh_path(), &work)?;
-    let _ = std::fs::remove_dir_all(&work);
+    // 0.11.5: or chosen by Automatic, with Gmsh's time limit from the settings; each job in a
+    // fresh folder inside `work`, removed afterwards.
+    let model = app.lock().doc.m.clone();
+    let meshed = st.lock().mesh_for(if size.is_finite() && size > 0.0 { size } else { 0.0 }, &fine, fuse, &model, &gmsh_path(), &work);
+    let _ = std::fs::remove_dir(&work);
+    let (ms, seed_warnings) = meshed?;
     let mut a = app.lock();
     let mut m = a.doc.m.clone();
     let old: Vec<String> = m.volume.as_ref().map(|v| v.faces.iter().map(|f| f.name.clone()).collect()).unwrap_or_default();
@@ -432,7 +442,7 @@ async fn new_model(st: State<'_, St>, cad: State<'_, CadSt>, example: Option<Str
             let (c, setup) = datum_cad::examples::build(&id)?;
             let work = std::env::temp_dir().join(format!("datum-mesh-{}-{id}", std::process::id()));
             // 0.11.4: in the elements its mesh settings ask for (the tube in bricks by our own mesher).
-            let ms = c.mesh_for(setup.size, &[], true, &setup.model.mesh, &gmsh_path(), &work).map(|x| x.0);
+            let ms = c.mesh_for(setup.size, &[], true, &setup.model, &gmsh_path(), &work).map(|x| x.0);
             let _ = std::fs::remove_dir_all(&work);
             let ms = ms.map_err(|e| format!("This example is meshed when it opens, and meshing failed: {e}"))?;
             Ok((c, datum_cad::examples::place(&setup, ms)?))

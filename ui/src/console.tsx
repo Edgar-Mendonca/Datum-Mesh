@@ -65,7 +65,8 @@ export const endRun = (ok: boolean, why = "") => {
 export const stopRun = () => {
   if (!cur || cur.status !== "running") return;
   cur.stopAsked = true; push();
-  note("Stop asked: the solve ends at its next load increment or time step, keeping what it reached.");
+  // 0.11.5: meshing stops too (Gmsh is ended; the model keeps the mesh it had).
+  note(cur.what.startsWith("Meshing") ? "Stop asked: the mesher is ended, and the model keeps the mesh it had." : "Stop asked: the solve ends at its next load increment or time step, keeping what it reached.");
   invoke("stop_solve").catch(() => {});
 };
 
