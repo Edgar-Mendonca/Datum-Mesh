@@ -2139,7 +2139,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   await p.click('.view3d .xpanel .xok'); await p.waitForTimeout(100);
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
-  { const n = await meshCalls(); check("Solve after the solids changed meshes them again first", n === mc0 + 3, `${n} after ${mc0}`); } // the refused bricks above meshed once more
+  { const n = await meshCalls(); check("Solve after the solids changed meshes them again first", n === mc0 + 4, `${n} after ${mc0}`); } // the refused bricks above: their failed mesh, then a mesh on entering Supports & Loads (the mock drops the volume when settings change)
   check("the File page's Roadmap icon follows the text colour like the others (0.7.3, the user)", await p.evaluate(() => document.querySelector("#i-roadmap path")?.getAttribute("stroke") === "currentColor" && [...document.querySelectorAll(".bs aside button use, .tabs use")].length >= 0));
   await open("portal");
   {
