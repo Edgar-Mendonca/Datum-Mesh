@@ -2127,6 +2127,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.evaluate(() => { window.__meshHang = false; });
     const stx = await p.textContent("body");
     check("Stop shows while the solids are meshed, and stops the mesher (0.11.5)", stopShown && (await p.evaluate(() => window.__calls.some(c => c[0] === "stop_solve"))) && stx.includes("stopped at your request") && stx.includes("Element Type is back to Automatic"), stx.slice(-300));
+    check("…and the monitor says Stopped, not Failed (0.11.5, found in the real app)", (await p.textContent(".console header")).includes("Stopped"), await p.textContent(".console header"));
   }
   // 0.11.4: Mesh › Seeds: the solid's edges by name and length, a count or a size on each, kept
   // in the mesh settings by the edge's name (one edit), then meshed again in bricks.

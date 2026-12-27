@@ -27,7 +27,8 @@ export const meshSolids = (quiet = false): Promise<boolean> => {
     try {
       const t0 = performance.now();
       beginRun("Meshing the solids");
-      const o = await _i<Out>("cad_mesh", { size: (m.mesh.size || 0) * 1e3 }).catch(e => { endRun(false, String(e)); throw e; });
+      // 0.11.5: meshing ended by Stop reads "stopped" in the monitor, not "failed".
+      const o = await _i<Out>("cad_mesh", { size: (m.mesh.size || 0) * 1e3 }).catch(e => { endRun(String(e).includes("at your request"), String(e)); throw e; });
       endRun(true);
       setOut({ ...o, warnings: [] }); setMeshOld(false); if (results()) setStale(true);
       const v = o.m.volume;
