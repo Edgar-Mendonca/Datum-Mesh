@@ -120,7 +120,7 @@ export const C = {
     finally { setSolving(false); }
   },
   /** Mesh settings: element size (0 = automatic), element order, local sizes. */
-  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean }>) => {
+  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string }>) => {
     const m = model(); if (!m) return;
     return act({ SetSettings: { s: { analysis: m.analysis, units: m.units, grid: m.grid, thickness: m.thickness, mesh: { ...m.mesh, ...s } } } });
   },

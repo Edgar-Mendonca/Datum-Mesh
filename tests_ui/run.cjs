@@ -80,6 +80,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           if (c === "cad_mesh" && window.__meshFail) throw window.__meshFail;
           if (c === "cad_mesh") return { m: f.cad.meshed_model, path: null, dirty: true, undo: true, redo: false, created: [], warnings: [] };
           if (c === "cad_auto_size") return 5;
+          if (c === "cad_edges") return window.__edges ?? [{ name: "Body1/F2:side:l1|F2:top", length: 100, at: [50, 0, 20], count: 20 }, { name: "Body1/F2:side:l2|F2:top", length: 20, at: [100, 10, 20], count: 4 }];
           if (c === "model_check") return window.__checks ?? (window.__cur === f.checkdemo ? f.checkdemo_findings : []);
           if (c === "combos_preview") return f.braced_rule_preview;
           if (c === "design_member") return f.dmdemo_info;
@@ -1103,6 +1104,14 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("elbowhex"); await p.waitForTimeout(400);
   const hv = fix.elbowhex.m.volume;
   check("a mesh of bricks says what it is in the tree and above the view (0.11.2)", (await p.textContent(".tree")).includes(`${hv.elements} 20-node hexahedra`) && (await p.textContent(".planebar")).includes("20-node hexahedra"), await p.textContent(".planebar"));
+  // 0.11.4: the engine's quality report in Mesh statistics: four metrics with their definitions,
+  // histograms, the validity checks and the volume.
+  await p.click('.console header button:has-text("Mesh statistics")'); await p.waitForTimeout(400);
+  const rep = hv.report;
+  const rmet = await p.$$eval("[data-table=metrics] tr[data-metric]", els => els.map(e => e.getAttribute("data-metric")));
+  const rval = await p.textContent("[data-table=validity]").catch(() => "");
+  check("Mesh statistics shows the quality report: scaled Jacobian, aspect, Knupp's shape and skew, each with its definition (0.11.4)", JSON.stringify(rmet) === JSON.stringify(["sj", "aspect", "shape", "skew"]) && (await p.textContent("[data-table=metrics]")).includes("harmonic mean") && rep && rep.metrics.length === 4, JSON.stringify(rmet));
+  check("…its histograms and validity: nothing inside out, repeated or open, and the volume (0.11.4)", (await p.$$("[data-table=hist] .hbin")).length === 24 && rval.includes("inside out") && rval.includes("Volume") && rep.inverted === 0 && rep.duplicate === 0 && rep.open_edges === 0, rval.slice(0, 200));
   await p.click(`button[title="Shaded with the elements' edges"]`); await p.waitForTimeout(300);
   check("a brick mesh's lines are the bricks' edges, not the drawn triangles' (0.11.2)", (await p.evaluate(() => window.__meshLines)) === hv.surface.edges.length && hv.surface.edges.length < hv.surface.tris.length, `${await p.evaluate(() => window.__meshLines)} lines, ${hv.surface.edges.length} edges, ${hv.surface.tris.length} triangles`);
   await p.evaluate(() => { window.__solveKey = "elbowhex_results"; document.activeElement?.blur?.(); });
@@ -2083,6 +2092,26 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const ett = await p.textContent("body");
   await p.evaluate(() => { window.__meshFail = null; });
   check("bricks refused by the mesher: the reason shown and the element type put back (0.11.2)", etr.length === ns0 + 2 && etr[ns0].SetSettings.s.mesh.hex === true && ett.includes("mapped into bricks") && ett.includes("Element Type is back to"), JSON.stringify(etr.slice(ns0)));
+  check("Element Type's bricks are Datum Mesh's own mesher, mapped or swept (0.11.4)", etm.some(t => t.startsWith("Hexahedra") && t.includes("mapped or swept by Datum Mesh")), etm.join(" | "));
+  // 0.11.4: Mesh › Seeds: the solid's edges by name and length, a count or a size on each, kept
+  // in the mesh settings by the edge's name (one edit), then meshed again in bricks.
+  await p.click('.ribbon button:has-text("Seeds")'); await p.waitForTimeout(400);
+  const srows = await p.$$("[data-table=seeds] tbody tr");
+  check("Mesh › Seeds lists the solid's edges with their lengths and counts now (0.11.4)", srows.length === 2 && (await p.textContent("[data-table=seeds]")).includes("F2:side:l1|F2:top") && (await p.textContent("[data-table=seeds]")).includes("100"), `${srows.length} rows`);
+  await p.selectOption('[data-table=seeds] tr[data-edge="Body1/F2:side:l1|F2:top"] select', "count");
+  await p.fill('[data-table=seeds] tr[data-edge="Body1/F2:side:l1|F2:top"] input', "6");
+  await p.selectOption('[data-table=seeds] tr[data-edge="Body1/F2:side:l2|F2:top"] select', "size");
+  await p.fill('[data-table=seeds] tr[data-edge="Body1/F2:side:l2|F2:top"] input', "2.5");
+  await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(400);
+  const sop = (await ops()).filter(o => o.Seed).slice(-1)[0];
+  check("…Apply keeps a count and a size (in m) on the edges by name, as one edit (0.11.4)", sop && JSON.stringify(sop.Seed.seeds) === JSON.stringify([{ edge: "Body1/F2:side:l1|F2:top", count: 6 }, { edge: "Body1/F2:side:l2|F2:top", size: 0.0025 }]), JSON.stringify(sop));
+  await p.click('.ribbon button:has-text("Seeds")'); await p.waitForTimeout(400);
+  await p.selectOption('[data-table=seeds] tr[data-edge="Body1/F2:side:l1|F2:top"] select', "count");
+  await p.fill('[data-table=seeds] tr[data-edge="Body1/F2:side:l1|F2:top"] input', "2.5");
+  const nseed = (await ops()).filter(o => o.Seed).length;
+  await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(300);
+  check("…a count that is not a whole number is refused before anything is changed (0.11.4)", (await ops()).filter(o => o.Seed).length === nseed && (await p.textContent("body")).includes("whole number"));
+  if (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(150); }
   await stepHead(3); await p.waitForTimeout(300);
   check("a modelled solid has no 3D/Section switch in the analysis steps either", !(await p.$('.planebar button:text-is("Section")')));
   check("Supports & Loads on a solid offers Move a Face and Face Force (crushing, 0.7.3)", (await p.$$('.ribbon button:has-text("Move a Face")')).length === 1 && (await p.$$('.ribbon button:has-text("Face Force")')).length === 1);

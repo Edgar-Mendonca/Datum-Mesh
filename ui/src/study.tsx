@@ -26,7 +26,7 @@ export const meshSolids = (quiet = false): Promise<boolean> => {
   busy = (async () => {
     try {
       const t0 = performance.now();
-      beginRun("Meshing the solids (Gmsh)");
+      beginRun("Meshing the solids");
       const o = await _i<Out>("cad_mesh", { size: (m.mesh.size || 0) * 1e3 }).catch(e => { endRun(false, String(e)); throw e; });
       endRun(true);
       setOut({ ...o, warnings: [] }); setMeshOld(false); if (results()) setStale(true);
