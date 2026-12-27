@@ -16,9 +16,9 @@
 //! = 0 exactly under 2 × 2 × 2 Gauss points and a distorted element still passes the constant
 //! strain patch test. The modes are condensed out element by element (K = K_dd − K_dα K_αα⁻¹ K_αd)
 //! and recovered for the stresses (α = −K_αα⁻¹ K_αd d). Why this form and not a general enhanced
-//! assumed strain family (Simo and Rifai 1990): for the small-strain linear analyses built here the
-//! two give the same element (Simo and Rifai show the corrected incompatible modes are an EAS
-//! element with these nine modes), and this one needs no choice of mode set or rank study; it
+//! assumed strain family (Simo and Rifai 1990): for the small-strain linear analyses built here
+//! Simo and Rifai show that incompatible modes corrected this way are a particular enhanced
+//! strain element, and this form needs no choice of mode set or rank study of our own; it
 //! removes the shear locking of the plain 8-node brick in bending (benchmark 48 shows both). It is
 //! not the enhanced form needed for large strains, which hex meshes refuse in this release.
 //!

@@ -59,7 +59,7 @@ pub fn list() -> Vec<Example> {
         e("vessel3d", "Vessel in 3D", "The pressure vessel revolved a quarter turn about its axis: a 3D solid with symmetry on its cut faces.", Analysis::Solid),
         e("elbowheat", "Hot pipe elbow (tetrahedra)", "The pipe elbow carrying oil at 120 °C, cooled by still air at 20 °C outside: temperatures and heat flow through the wall of an imported-style tetrahedral mesh.", Analysis::SolidHeat),
         e("elbow", "Pipe elbow (tetrahedra)", "A 90° steel pipe elbow, 120 mm across with a 10 mm wall, fixed at one end and pulled 4 kN at the other: a mesh of 10-node tetrahedra as a mesher makes one (File › Import Mesh reads yours), faces found by themselves, half of it by symmetry.", Analysis::Solid),
-        e("elbowhex", "Pipe elbow (bricks)", "The same steel pipe elbow meshed in 20-node bricks (hexahedra), two through the wall: the same supports and load, the same stresses as the tetrahedra give, from a quarter as many elements.", Analysis::Solid),
+        e("elbowhex", "Pipe elbow (bricks)", "The same steel pipe elbow meshed in 20-node bricks (hexahedra), two through the wall: the same supports and load, a sixth as many elements as the tetrahedra, the same movement, and the stress on the bend as finer meshes give it.", Analysis::Solid),
         e("yield3d", "Holed plate yielding in 3D", "A steel plate 100 mm wide and 10 mm thick with a 20 mm hole, pulled at 250 MPa: as a 3D solid, the plastic zones grow from the hole's edges across the net section (Equivalent plastic strain; Results › Load–Deflection).", Analysis::Solid),
         e("rubber", "Rubber finger bending far", "A soft rubber finger 100 mm long, 10 × 10 mm, held at its root and pushed down 0.75 N at its tip: a large-deformation step follows it as it curls down, drawn true to size (Results › Load–Deflection).", Analysis::Solid),
         e("tubeplates", "Tube between two plates (parts)", "An aluminium tube 50 mm across with a 2 mm wall, 100 mm tall, standing between two steel plates 80 × 80 × 10 mm: three parts, the tube's wall revolved a full turn and each plate extruded, placed and tied where they touch. The bottom plate is held underneath and 1 MPa presses on the top one.", Analysis::Solid),
@@ -539,7 +539,7 @@ fn build(id: &str, d: &mut Doc) -> Result<(), String> {
             d.m.notes = if id == "elbow" {
                 "A 90° elbow of steel pipe: bend radius 300 mm, outside radius 60 mm, wall 10 mm. The half above the bend's plane is meshed in 10-node tetrahedra (this is how an imported mesh is solved; File › Import Mesh reads Gmsh .msh and CalculiX-format .inp files). Fixed at its lower end; 2 kN (4 kN on the whole elbow) pulls its other end along y, opening the bend; symmetry on the cut faces. The stress gathers on the bend's flanks, where the pipe's section ovalises."
             } else {
-                "The pipe elbow of the tetrahedra example (bend radius 300 mm, outside radius 60 mm, wall 10 mm, the half above the bend's plane) meshed in 384 20-node bricks, two through the wall, their mid-edge nodes on the pipe's arcs. Bricks need a solid that maps onto blocks, as this swept ring does; meshed solids of any shape use tetrahedra (Mesh › Element Type). Fixed at its lower end, 2 kN pulls its other end along y; symmetry on the cut faces. The largest stress, on the bend's flanks, agrees with the tetrahedra's to within a few per cent."
+                "The pipe elbow of the tetrahedra example (bend radius 300 mm, outside radius 60 mm, wall 10 mm, the half above the bend's plane) meshed in 384 20-node bricks, two through the wall, their mid-edge nodes on the pipe's arcs. Bricks need a solid that maps onto blocks, as this swept ring does; meshed solids of any shape use tetrahedra (Mesh › Element Type). Fixed at its lower end, 2 kN pulls its other end along y; symmetry on the cut faces. The movement agrees with the tetrahedra's within 1 %. On the inside of the bend's flank half way round, the bricks give 13.6 MPa, as finer meshes of either kind do (13.4 to 13.6 MPa); the tetrahedra on the same grid give 12.8. The highest stress is at the corners of the fixed end, where it grows as the mesh is made finer."
             }
             .into();
             let ms = elbow_of(id == "elbowhex")?;
@@ -749,19 +749,24 @@ mod tests {
 
     #[test]
     fn the_elbow_in_bricks_agrees_with_the_elbow_in_tetrahedra() {
-        // 0.11.2: the same pipe elbow, 10-node tetrahedra and 20-node bricks: the same reactions,
-        // and the largest stress and movement within a few per cent.
+        // 0.11.2: the same pipe elbow on the same grid, 10-node tetrahedra and 20-node bricks: the
+        // largest movement within 1 %, and the stress inside the flank half way round (0.3 cos 45°,
+        // 0.3 sin 45°, 0.05) as the example says: 13.6 MPa in bricks, 12.8 in tetrahedra (finer
+        // meshes of either give 13.4 to 13.6, measured with 2304 bricks and 13 824 tetrahedra).
         let solve = |id: &str| match crate::solve_for(&super::get(id).unwrap(), None).unwrap() {
             crate::Results::Solid(r) => r,
             _ => panic!("{id}"),
         };
         let (t, h) = (solve("elbow"), solve("elbowhex"));
         assert!(h.imbalance < 1e-8 && h.warnings.is_empty(), "{:e} {:?}", h.imbalance, h.warnings);
-        for k in ["vm", "umag"] {
-            let (a, b) = (t.field(k).max, h.field(k).max);
-            eprintln!("{k}: tetrahedra {a:e}, bricks {b:e}");
-            assert!((a - b).abs() < 0.05 * a, "{k}: tetrahedra {a:e}, bricks {b:e}");
-        }
+        let (a, b) = (t.field("umag").max, h.field("umag").max);
+        assert!((a - b).abs() < 0.01 * a, "movement: tetrahedra {a:e}, bricks {b:e}");
+        let flank = |r: &crate::solid::SolidResults| {
+            let p = [0.3 * std::f64::consts::FRAC_1_SQRT_2, 0.3 * std::f64::consts::FRAC_1_SQRT_2, 0.05];
+            let i = r.volume.nodes.iter().enumerate().min_by(|x, y| crate::model::dist3(*x.1, p).total_cmp(&crate::model::dist3(*y.1, p))).unwrap().0;
+            r.volume.v[r.fields.iter().position(|f| f.key == "vm").unwrap()][i]
+        };
+        assert!((flank(&h) - 13.6e6).abs() < 0.05e6 && (flank(&t) - 12.8e6).abs() < 0.05e6, "flank: tetrahedra {:e}, bricks {:e}", flank(&t), flank(&h));
     }
 
     #[test]
