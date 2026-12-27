@@ -3550,6 +3550,7 @@ pub fn run() -> Vec<Check> {
     v.extend(resultant());
     v.extend(timoshenko());
     v.extend(setup_essentials());
+    v.extend(hexahedra());
     v
 }
 
@@ -3898,6 +3899,274 @@ pub fn rubber2d() -> Vec<Check> {
     v
 }
 
+/// Benchmark 48 (0.11.2): hexahedra. The 8-node brick with incompatible modes (the default), the
+/// 8-node brick with full integration only, and the 20-node brick, each against a known answer:
+/// a uniform strain on the unit cube, patch tests on distorted patches, pure bending of one
+/// element (the plain brick's shear locking, from the closed form), the MacNeal–Harder straight
+/// cantilever, NAFEMS LE10, Lamé's thick cylinder with the rate of convergence, the axial
+/// frequencies of a bar, and heat conduction with heat made inside.
+pub(crate) fn hexahedra() -> Vec<Check> {
+    use crate::solids::hex;
+    use crate::solids::tet::{hex_grid, solve_pinned, TetMesh};
+    let mut v = vec![];
+    let solid = |ms: TetMesh, e: f64, nu: f64, rho: f64| {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0].e = e;
+        d.m.materials[0].nu = nu;
+        d.m.materials[0].rho = rho;
+        d.m.volume = Some(Box::new(ms));
+        d
+    };
+    let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+    let at3 = |r: &crate::solid::SolidResults, k: &str, p: [f64; 3]| { let i = r.volume.nodes.iter().enumerate().min_by(|a, b| crate::model::dist3(*a.1, p).total_cmp(&crate::model::dist3(*b.1, p))).unwrap().0; r.volume.v[r.fields.iter().position(|f| f.key == k).unwrap()][i] };
+    let kinds: [(u8, bool, &'static str); 3] = [(1, false, "8-node bricks, incompatible modes"), (1, true, "8-node bricks, full integration"), (2, false, "20-node bricks")];
+    let mesh = |n: [usize; 3], order: u8, full: bool, map: &dyn Fn([f64; 3]) -> [f64; 3]| { let mut ms = hex_grid(n, order, map).expect("hex mesh"); ms.full = full; ms };
+    let statics = "Statics: the loads and reactions balance";
+
+    // A. The unit cube (E = 1000 Pa, ν = 0.25, ρ = 2 kg/m³) moved u = (0.001x, 0, 0) at every node.
+    for (order, full, kind) in kinds {
+        let name: &'static str = Box::leak(format!("Unit cube, one element, u = (0.001x, 0, 0) at every node: {kind}").into_boxed_str());
+        let src = "Uniform strain εxx = 0.001: σxx = (λ + 2μ)ε, σyy = σzz = λε (exact)";
+        let ms = mesh([1, 1, 1], order, full, &|q| q);
+        let d = solid(ms.clone(), 1000.0, 0.25, 2.0);
+        let right: Vec<(usize, [Option<f64>; 3])> = (0..ms.nodes.len()).filter(|&q| ms.nodes[q][0] > 0.5 + 1e-9).map(|q| (q, [Some(0.001), Some(0.0), Some(0.0)])).collect();
+        let rest: Vec<(usize, [Option<f64>; 3])> = (0..ms.nodes.len()).filter(|&q| ms.nodes[q][0] <= 0.5 + 1e-9).map(|q| (q, [Some(0.001 * ms.nodes[q][0]), Some(0.0), Some(0.0)])).collect();
+        let r = solve_pinned(&d.m, &[(1, right), (2, rest)]).expect("cube");
+        let (sx, sy) = (r.field("sx"), r.field("sy"));
+        v.push(check(48, name, "σxx at every node, the largest", "stress", 1.2, sx.max, 1e-10, src));
+        v.push(check(48, name, "σxx at every node, the smallest", "stress", 1.2, sx.min, 1e-10, src));
+        v.push(check(48, name, "σyy (= σzz), the largest", "stress", 0.4, sy.max.max(r.field("sz").max), 1e-10, src));
+        let fx = r.reactions.iter().find(|x| x.support == 1).map(|x| x.f[0]).unwrap_or(0.0);
+        v.push(check(48, name, "Force on the right face, 1.2 N", "force", 1.2, fx, 1e-10, "σxx × 1 m²"));
+        let xyz: Vec<[f64; 3]> = ms.tets[0].iter().map(|&q| ms.nodes[q as usize]).collect();
+        let k = hex::stiffness(&xyz, 400.0, 400.0, !full).expect("stiffness").k;
+        let dv: Vec<f64> = xyz.iter().flat_map(|p| [0.001 * p[0], 0.0, 0.0]).collect();
+        let n = dv.len();
+        let energy = 0.5 * (0..n).map(|i| dv[i] * (0..n).map(|j| k[i * n + j] * dv[j]).sum::<f64>()).sum::<f64>();
+        v.push(check(48, name, "Strain energy ½ dᵀKd, 0.0006 J", "ratio", 0.0006, energy, 1e-10, "½ σxx εxx × 1 m³"));
+        v.push(check(48, name, "Mass along each direction, 2 kg", "ratio", 2.0, hex::mass(&xyz, 2.0).iter().sum::<f64>(), 1e-12, "ρ × 1 m³ (consistent mass)"));
+        v.push(check(48, name, "Rigid-body modes of the free element (zero pivots)", "ratio", 6.0, hex::null_count(&k, n, 1e-10) as f64, 0.0, "Three translations and three turns, no spurious modes"));
+        v.push(check(48, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, statics));
+    }
+
+    // B. Patch tests on a distorted patch: 2 × 2 × 2 elements of the unit cube with the middle node
+    //    at (0.55, 0.48, 0.53) (straight edges, mid-edge nodes half way), u = a + Lx on the outside.
+    for (order, full, kind) in kinds {
+        let name: &'static str = Box::leak(format!("Patch test, 2 × 2 × 2 distorted patch: {kind}").into_boxed_str());
+        let src = "Affine movement u = a + Lx reproduced exactly (MacNeal–Harder patch test; brief §17.1)";
+        let mut ms = mesh([2, 2, 2], order, full, &|q| q);
+        let mid = ms.nodes.iter().position(|p| (0..3).all(|c| (p[c] - 0.5).abs() < 1e-12)).expect("middle");
+        ms.nodes[mid] = [0.55, 0.48, 0.53];
+        if order == 2 {
+            for el in ms.tets.clone() {
+                for (e, (a, b)) in hex::EDGES.iter().enumerate() {
+                    let (pa, pb) = (ms.nodes[el[*a] as usize], ms.nodes[el[*b] as usize]);
+                    ms.nodes[el[8 + e] as usize] = [0, 1, 2].map(|c| 0.5 * (pa[c] + pb[c]));
+                }
+            }
+        }
+        let ms = TetMesh { faces: vec![], ..ms }.finish(vec![]).expect("patch");
+        let a0 = [0.01, -0.02, 0.03];
+        let lm = [[0.001, 0.002, 0.0], [0.0, -0.0005, 0.0], [0.0, 0.0, 0.0]];
+        let field = |p: [f64; 3]| [0, 1, 2].map(|i| a0[i] + lm[i][0] * p[0] + lm[i][1] * p[1] + lm[i][2] * p[2]);
+        let outside = |p: [f64; 3]| p.iter().any(|&c| c.abs() < 1e-12 || (c - 1.0).abs() < 1e-12);
+        let pins: Vec<(usize, [Option<f64>; 3])> = (0..ms.nodes.len()).filter(|&q| outside(ms.nodes[q])).map(|q| (q, field(ms.nodes[q]).map(Some))).collect();
+        let inner: Vec<usize> = (0..ms.nodes.len()).filter(|&q| !outside(ms.nodes[q])).collect();
+        let d = solid(ms.clone(), 1000.0, 0.25, 0.0);
+        let r = solve_pinned(&d.m, &[(1, pins)]).expect("patch");
+        let want = [("sx", 1.0), ("sy", -0.2), ("sz", 0.2), ("txy", 0.8), ("tyz", 0.0), ("tzx", 0.0)];
+        let err = want.iter().map(|(k, w)| { let f = r.field(k); (f.max - w).abs().max((f.min - w).abs()) }).fold(0.0, f64::max);
+        v.push(check(48, name, "Stresses at every node (σxx 1.0, σyy −0.2, σzz 0.2, τxy 0.8 Pa): largest error over 1 Pa", "ratio", 1.0, 1.0 + err, 1e-9, src));
+        let uerr = inner.iter().map(|&q| { let w = field(ms.nodes[q]); (0..3).map(|c| (r.volume.disp[q][c] - w[c]).abs()).fold(0.0, f64::max) }).fold(0.0, f64::max);
+        v.push(check(48, name, "Movement of the inner nodes: largest error over |a|", "ratio", 1.0, 1.0 + uerr / 0.03, 1e-9, src));
+    }
+
+    // C. One brick bent purely: u = κxy held on its two ends, v and w free. The incompatible
+    //    modes carry the exact field; the plain brick can only shear (Cook et al., §6.13): its
+    //    moment is EIκ × [(λ + 2μ)b² + μa² − λ²b⁴/((λ + 2μ)b² + μc²)] / (E b²).
+    {
+        let (e, nu, a, b, c, kap): (f64, f64, f64, f64, f64, f64) = (200e9, 0.3, 0.5, 0.05, 0.05, 1e-3);
+        let (lam, mu) = (e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)), e / (2.0 * (1.0 + nu)));
+        let exact = e * (2.0 * c) * (2.0 * b).powi(3) / 12.0 * kap;
+        for (order, full, kind) in kinds.into_iter().take(2) {
+            let name: &'static str = Box::leak(format!("One brick 1 × 0.1 × 0.1 m bent purely, curvature 0.001 /m: {kind}").into_boxed_str());
+            let ms = mesh([1, 1, 1], order, full, &|q| [a * (2.0 * q[0] - 1.0), b * (2.0 * q[1] - 1.0), c * (2.0 * q[2] - 1.0)]);
+            let d = solid(ms.clone(), e, nu, 0.0);
+            let end = |s: f64| -> Vec<(usize, [Option<f64>; 3])> { (0..ms.nodes.len()).filter(|&q| (ms.nodes[q][0] - s * a).abs() < 1e-12).map(|q| { let p = ms.nodes[q]; (q, [Some(kap * p[0] * p[1]), None, None]) }).collect() };
+            let mut left = end(-1.0);
+            // The rigid movements across: v and w at one corner, v at the corner above it.
+            let c0 = (0..ms.nodes.len()).find(|&q| { let p = ms.nodes[q]; (p[0] + a).abs() < 1e-12 && (p[1] + b).abs() < 1e-12 && (p[2] + c).abs() < 1e-12 }).unwrap();
+            let c4 = (0..ms.nodes.len()).find(|&q| { let p = ms.nodes[q]; (p[0] + a).abs() < 1e-12 && (p[1] + b).abs() < 1e-12 && (p[2] - c).abs() < 1e-12 }).unwrap();
+            for x in left.iter_mut() {
+                if x.0 == c0 {
+                    x.1 = [x.1[0], Some(0.0), Some(0.0)];
+                }
+                if x.0 == c4 {
+                    x.1 = [x.1[0], Some(0.0), None];
+                }
+            }
+            let r = solve_pinned(&d.m, &[(1, end(1.0)), (2, left)]).expect("bent brick");
+            // The moment the right end takes about z: −Σ R_x y (the reactions hold the curvature).
+            let ms2 = d.m.volume.as_ref().unwrap();
+            let mz: f64 = {
+                // Reactions node by node are not kept: the moment from the work, M κ L = 2U, with
+                // U = ½ dᵀKd of the element at the solved movements.
+                let el = &ms2.tets[0];
+                let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms2.nodes[q as usize]).collect();
+                let dv: Vec<f64> = el.iter().flat_map(|&q| r.volume.disp[q as usize]).collect();
+                let k = hex::stiffness(&xyz, lam, mu, !full).expect("k").k;
+                let n = dv.len();
+                let u2: f64 = (0..n).map(|i| dv[i] * (0..n).map(|j| k[i * n + j] * dv[j]).sum::<f64>()).sum();
+                u2 / (kap * 2.0 * a)
+            };
+            if full {
+                let keff = (lam + 2.0 * mu) * b * b + mu * a * a - lam * lam * b.powi(4) / ((lam + 2.0 * mu) * b * b + mu * c * c);
+                v.push(check(48, name, "Bending moment over beam theory's EIκ: locked, by the closed form", "ratio", keff / (e * b * b), mz / exact, 1e-9, "Parasitic shear of the plain brick under 2 × 2 × 2 points (energy with v = 0, w = βyz)"));
+            } else {
+                v.push(check(48, name, "Bending moment over beam theory's EIκ (exact)", "ratio", 1.0, mz / exact, 1e-9, "Pure bending: u = κxy, v = −κ(x² + ν(y² − z²))/2, w = −κνyz, all in the element's space"));
+            }
+            v.push(check(48, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, statics));
+        }
+    }
+
+    // D. The MacNeal–Harder straight cantilever: 6 × 0.2 × 0.1 m, E = 10⁷ Pa, ν = 0.3, six regular
+    //    bricks, 1 N across its width at the tip: 0.1081 m.
+    for (order, full, kind) in kinds {
+        let name: &'static str = Box::leak(format!("MacNeal–Harder straight cantilever, 6 × 1 × 1 regular elements, in-plane shear: {kind}").into_boxed_str());
+        let mut d = solid(mesh([6, 1, 1], order, full, &|q| [6.0 * q[0], 0.2 * q[1], 0.1 * q[2]]), 1e7, 0.3, 0.0);
+        let root = on(&d, &|q| q[0].abs() < 1e-9);
+        add_id(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+        let tip = on(&d, &|q| (q[0] - 6.0).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: tip, kind: LoadKind::Traction { fx: 0.0, fy: 1.0, fz: 0.0, total: true } }));
+        let r = crate::solids::tet::solve(&d.m).expect("MacNeal–Harder");
+        let tipv = mean_at(&r, &|q| (q[0] - 6.0).abs() < 1e-9, 1);
+        let src = "MacNeal and Harder (1985), test 1: 0.1081 (beam theory with shear)";
+        if full {
+            // Locked: far stiffer than the beam (the reason the incompatible modes are the default).
+            let q: &'static str = Box::leak(format!("Tip deflection {:.4} m, {:.0} % of 0.1081 m: locked (1 = under 40 %)", tipv, 100.0 * tipv / 0.1081).into_boxed_str());
+            v.push(check(48, name, q, "ratio", 1.0, if tipv > 0.0 && tipv < 0.4 * 0.1081 { 1.0 } else { 0.0 }, 0.0, "The plain brick locks in bending (the closed form above); MacNeal and Harder (1985), test 1"));
+        } else {
+            // One element through the width: within 3 % (the 3D answer with the root clamped,
+            // found on finer meshes below, is 0.5 % stiffer than beam theory).
+            v.push(check(48, name, "Tip deflection along the width (mean over the tip), 0.1081 m", "len", 0.1081, tipv, 0.035, src));
+        }
+        v.push(check(48, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, statics));
+    }
+    {
+        let name = "MacNeal–Harder straight cantilever, 24 × 4 × 2 elements: 20-node bricks";
+        let mut d = solid(mesh([24, 4, 2], 2, false, &|q| [6.0 * q[0], 0.2 * q[1], 0.1 * q[2]]), 1e7, 0.3, 0.0);
+        let root = on(&d, &|q| q[0].abs() < 1e-9);
+        add_id(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+        let tip = on(&d, &|q| (q[0] - 6.0).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: tip, kind: LoadKind::Traction { fx: 0.0, fy: 1.0, fz: 0.0, total: true } }));
+        let r = crate::solids::tet::solve(&d.m).expect("MacNeal–Harder fine");
+        v.push(check(48, name, "Tip deflection along the width (mean over the tip), 0.1081 m", "len", 0.1081, mean_at(&r, &|q| (q[0] - 6.0).abs() < 1e-9, 1), 0.01, "MacNeal and Harder (1985), test 1 (the clamped root a little stiffer than beam theory)"));
+        v.push(check(48, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, statics));
+    }
+
+    // E. NAFEMS LE10: the thick plate (a quarter of an elliptic ring, 0.6 m thick), 1 MPa on top,
+    //    in 20-node bricks with their mid-edge nodes on the ellipses; σyy at D = (2, 0, 0.6) m, on a
+    //    coarse mesh and a finer one.
+    for (nr, nt, nz) in [(4usize, 8usize, 2usize), (8, 16, 6)] {
+        let ring = |q: [f64; 3]| { let th = std::f64::consts::FRAC_PI_2 * q[1]; let (ci, si) = (th.cos(), th.sin()); [(1.0 - q[0]) * 2.0 * ci + q[0] * 3.25 * ci, (1.0 - q[0]) * si + q[0] * 2.75 * si, 0.6 * q[2]] };
+        let ms = mesh([nr, nt, nz], 2, false, &ring);
+        let on_outer = |p: [f64; 3]| ((p[0] / 3.25).powi(2) + (p[1] / 2.75).powi(2) - 1.0).abs() < 1e-9;
+        // The outer face's mid-thickness line held vertically.
+        let outer_mid: Vec<(usize, [Option<f64>; 3])> = (0..ms.nodes.len()).filter(|&q| on_outer(ms.nodes[q]) && (ms.nodes[q][2] - 0.3).abs() < 1e-9).map(|q| (q, [None, None, Some(0.0)])).collect();
+        let mut d = solid(ms, 210e9, 0.3, 0.0);
+        for t in [on(&d, &|q| q[1].abs() < 1e-9), on(&d, &|q| q[0].abs() < 1e-9)] {
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+        }
+        let outer = on(&d, &on_outer);
+        add_id(&mut d, Item::Support(Support { id: 0, at: outer, kind: SupportKind::hold(true, true, false) }));
+        let top = on(&d, &|q| (q[2] - 0.6).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: top, kind: LoadKind::Pressure { p: 1e6 } }));
+        let r = solve_pinned(&d.m, &[(9_000, outer_mid)]).expect("LE10");
+        let name: &'static str = Box::leak(format!("NAFEMS LE10: thick plate under pressure, {nr} × {nt} × {nz} 20-node bricks").into_boxed_str());
+        v.push(check(48, name, "σyy at D (inner edge, top face)", "stress", -5.38e6, at3(&r, "sy", [2.0, 0.0, 0.6]), 2e-2, "NAFEMS LE10 (Linear elastic benchmarks, 1990)"));
+        v.push(check(48, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, statics));
+    }
+
+    // F. Lamé's thick cylinder (a = 0.1, b = 0.2 m, plane strain, 100 MPa inside) on 2, 4 and 8
+    //    elements through the wall: the largest error of the radial movement and the order it falls at.
+    // The order: 2 for the 8-node bricks; 4 for the 20-node bricks, faster than the textbook 3
+    //    because the nodes of quadratic elements on regular meshes are superconvergent points
+    //    (Strang and Fix, *An Analysis of the Finite Element Method*); the rate is measured, 0.11.2.
+    for (order, kind, want, tol) in [(1u8, "8-node bricks, incompatible modes", 2.0, 0.05), (2, "20-node bricks", 4.0, 0.05)] {
+        let (a, b, p, e, nu) = (0.1, 0.2, 100e6, 200e9, 0.3);
+        let exact = |rr: f64| (1.0 + nu) / e * p * a * a / (b * b - a * a) * ((1.0 - 2.0 * nu) * rr + b * b / rr);
+        let mut errs = vec![];
+        let mut steps = vec![];
+        let mut imb = 0.0f64;
+        for n in [2usize, 4, 8] {
+            let ms = mesh([n, 2 * n, 1], order, false, &|q| { let r = a + (b - a) * q[0]; let t = std::f64::consts::FRAC_PI_2 * q[1]; [r * t.cos(), r * t.sin(), 0.02 * q[2]] });
+            let els = ms.tets.len();
+            let mut d = solid(ms, e, nu, 0.0);
+            for t in [on(&d, &|q| q[1].abs() < 1e-9), on(&d, &|q| q[0].abs() < 1e-9), on(&d, &|q| q[2].abs() < 1e-9), on(&d, &|q| (q[2] - 0.02).abs() < 1e-9)] {
+                add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+            }
+            let bore = on(&d, &|q| (q[0].hypot(q[1]) - a).abs() < 1e-9);
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: bore, kind: LoadKind::Pressure { p } }));
+            let r = crate::solids::tet::solve(&d.m).expect("cylinder");
+            let err = r.volume.nodes.iter().zip(&r.volume.disp).map(|(q, u)| { let rr = q[0].hypot(q[1]); ((u[0] * q[0] + u[1] * q[1]) / rr - exact(rr)).abs() }).fold(0.0, f64::max) / exact(a);
+            errs.push(err);
+            steps.push([els as f64, err]);
+            imb = imb.max(r.imbalance);
+        }
+        let name: &'static str = Box::leak(format!("Thick cylinder in plane strain, 2, 4, 8 elements through the wall: {kind}").into_boxed_str());
+        let src = "Lamé thick-cylinder equations, plane strain; the textbook order of the movement's error";
+        let rate = (errs[1] / errs[2]).log2();
+        v.push(with_steps(check(48, name, "Largest radial movement error on the finest mesh, over the bore's (under 1 %)", "ratio", 1.0, 1.0 + errs[2], 0.01, src), steps));
+        v.push(check(48, name, "The order the error falls at, 4 → 8 elements", "ratio", want, rate, tol, src));
+        v.push(check(48, name, "Equilibrium, the worst of the three (load over reactions)", "ratio", 1.0, 1.0 + imb, 1e-8, statics));
+    }
+
+    // G. Natural frequencies of a bar 1 m long, 0.1 × 0.1 m, held across on its four sides and
+    //    along at one end: one-dimensional waves at the constrained modulus,
+    //    f_n = (2n − 1)/(4L) √((λ + 2μ)/ρ) (steel).
+    for (order, full, kind) in [kinds[0], kinds[2]] {
+        let (e, nu, rho) = (200e9, 0.3, 7850.0);
+        let n = if order == 2 { 10 } else { 20 };
+        let mut d = solid(mesh([n, 1, 1], order, full, &|q| [q[0], 0.1 * q[1], 0.1 * q[2]]), e, nu, rho);
+        for t in [on(&d, &|q| q[0].abs() < 1e-9), on(&d, &|q| q[1].abs() < 1e-9), on(&d, &|q| (q[1] - 0.1).abs() < 1e-9), on(&d, &|q| q[2].abs() < 1e-9), on(&d, &|q| (q[2] - 0.1).abs() < 1e-9)] {
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+        }
+        let md = crate::solids::tet::modes(&d.m, 2).expect("modes");
+        let c = ((e * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)) + e / (1.0 + nu)) / rho).sqrt();
+        let name: &'static str = Box::leak(format!("Bar held across, fixed at one end along: axial vibration, {n} {kind}").into_boxed_str());
+        let src = "One-dimensional waves at the constrained modulus λ + 2μ (exact for this bar)";
+        v.push(check(48, name, "First natural frequency c/4L", "ratio", c / 4.0, md.modes[0].f, if order == 2 { 1e-5 } else { 1e-3 }, src));
+        v.push(check(48, name, "Second natural frequency 3c/4L", "ratio", 3.0 * c / 4.0, md.modes[1].f, if order == 2 { 1e-4 } else { 6e-3 }, src));
+    }
+
+    // H. Heat: the same bar with 1000 W/m³ made inside and both ends at 0 °C, k = 50 W/m·K:
+    //    T = q x (L − x)/2k, the largest qL²/8k = 2.5 K, and qL/2 out of each end.
+    for (order, full, _) in [kinds[0], kinds[2]] {
+        let mut d = solid(mesh([10, 1, 1], order, full, &|q| [q[0], 0.1 * q[1], 0.1 * q[2]]), 200e9, 0.3, 0.0);
+        d.m.analysis = Analysis::SolidHeat;
+        d.m.materials[0].k = 50.0;
+        for t in [on(&d, &|q| q[0].abs() < 1e-9), on(&d, &|q| (q[0] - 1.0).abs() < 1e-9)] {
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Temperature { t: 0.0 } }));
+        }
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Heat { q: 1000.0 } }));
+        let r = crate::solids::tet::heat(&d.m).expect("heat");
+        let name: &'static str = Box::leak(format!("Bar with heat made inside, both ends at 0 °C, 10 {}-node bricks", if order == 2 { 20 } else { 8 }).into_boxed_str());
+        let src = "Steady conduction in one dimension with uniform generation (exact; the nodes of both elements carry it exactly)";
+        v.push(check(48, name, "Largest temperature qL²/8k", "dtemp", 2.5, r.field("t").max, 1e-9, src));
+        if order == 2 {
+            v.push(check(48, name, "Heat flux out of an end qL/2", "flux", 500.0, r.field("qmag").max, 1e-9, src));
+        }
+        v.push(check(48, name, "Heat balance (made inside against out of the ends)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Conservation of energy"));
+    }
+    v
+}
+
+/// The mean of a movement component over the nodes where `at` holds.
+fn mean_at(r: &crate::solid::SolidResults, at: &dyn Fn([f64; 3]) -> bool, c: usize) -> f64 {
+    let ids: Vec<usize> = (0..r.volume.nodes.len()).filter(|&q| at(r.volume.nodes[q])).collect();
+    ids.iter().map(|&q| r.volume.disp[q][c]).sum::<f64>() / ids.len().max(1) as f64
+}
+
 /// What the benchmarks do not yet check, said in the report beside what they do (0.10.6).
 #[derive(Clone, Debug, Serialize)]
 pub struct Gap {
@@ -3918,6 +4187,11 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Sets through every kind of edit", why: "Sets follow the geometry engine's lasting face names: a new mesh, a taller extrusion and a split top keep their faces and their total load (benchmark 47 on named meshes; datum-cad's tests through Gmsh when it is installed). A face merged from two, or renamed by an edit whose history the engine does not follow, is reported as missing, not matched by its shape: there is no geometric fallback matching yet." },
         Gap { what: "Couplings on some directions only", why: "A coupling ties all six directions of its point, with the faces' areas as weights; choosing directions, and other weights, are not offered (0.11.1)." },
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
+        Gap { what: "Hexahedra beyond linear statics, frequencies and heat", why: "The 8- and 20-node bricks are checked in linear static solves, natural frequencies and steady heat conduction (benchmark 48, and against CalculiX). Yielding, large deformation, contact, explicit dynamics and assemblies refuse hexahedral meshes (0.11.2): the incompatible modes as built are for small strains only." },
+        Gap { what: "Reduced integration of hexahedra", why: "Not built: the 20-node brick under 2 × 2 × 2 points has spurious zero-energy modes that need checks (and hourglass control for the 8-node one) first. Files asking for C3D8R or C3D20R are refused (0.11.2)." },
+        Gap { what: "Meshes of tetrahedra and hexahedra together", why: "Not read: a mesh with both, or with prisms or pyramids (a hex-dominant mesh), is refused with a message (0.11.2); transition elements are not built." },
+        Gap { what: "20-node bricks with curved faces from Gmsh", why: "The bricks with mid-edge nodes on curved edges are checked on generated meshes (the thick cylinder and NAFEMS LE10, benchmark 48); the curved hexahedra Gmsh maps from modelled solids are checked only for positive Jacobians when read, not against a known answer." },
+        Gap { what: "The incompatible-mode brick on distorted meshes against CalculiX", why: "On regular meshes Datum Mesh's 8-node brick with incompatible modes and CalculiX's C3D8I agree to rounding; on distorted ones the two may differ, as the modes can be corrected for distortion in more than one published way (docs/verification/calculix.md). Datum Mesh's passes the patch test on distorted patches (benchmark 48)." },
     ]
 }
 
@@ -4087,6 +4361,18 @@ pub fn timings() -> Vec<Timing> {
     let tall = building(10, 12, 8);
     time("3D building frame, 10 × 8 bays, 12 storeys: solve", 10_000.0, &mut || crate::space::solve(&tall).unwrap().stats.equations);
     time("3D building frame, 10 × 8 bays, 12 storeys: 6 natural frequencies", 10_000.0, &mut || crate::space::modes(&tall, 6).unwrap().equations);
+    // 0.11.2: a cantilever 2 × 0.2 × 0.2 m in 40 × 8 × 8 20-node bricks (12 537 nodes), fixed at one end, pressed on top.
+    let hex = {
+        let mut m = Model::new(Analysis::Solid);
+        m.volume = Some(Box::new(crate::solids::tet::hex_grid([40, 8, 8], 2, |q| [2.0 * q[0], 0.2 * q[1], 0.2 * q[2]]).unwrap()));
+        let ms = m.volume.as_ref().unwrap();
+        let (root, top) = (ms.face_where(|q| q[0].abs() < 1e-9).unwrap(), ms.face_where(|q| (q[1] - 0.2).abs() < 1e-9).unwrap());
+        m.supports.push(Support { id: 100, at: Target::Face { face: root }, kind: SupportKind::Fixed });
+        m.loads.push(Load { case: 0, id: 101, at: Target::Face { face: top }, kind: LoadKind::Pressure { p: 1e6 } });
+        m.next = 102;
+        m
+    };
+    time("Cantilever in 40 × 8 × 8 20-node bricks: solve", 10_000.0, &mut || crate::solids::tet::solve(&hex).unwrap().stats.equations);
     out
 }
 
@@ -4209,6 +4495,16 @@ mod tests {
     #[test]
     fn yielding_with_large_movements_on_its_own() {
         for r in super::yielding_large() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn hexahedra_on_their_own() {
+        for r in super::hexahedra() {
+            eprintln!("{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+        for r in super::hexahedra() {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
     }

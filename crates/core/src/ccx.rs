@@ -119,10 +119,23 @@ fn inp3(m: &Model, ms: &TetMesh, freq: usize) -> String {
     for (i, p) in ms.nodes.iter().enumerate() {
         let _ = writeln!(s, "{}, {:.12e}, {:.12e}, {:.12e}", i + 1, p[0], p[1], p[2]);
     }
-    let typ = if ms.order == 2 { "C3D10" } else { "C3D4" };
+    // 0.11.2: hexahedra as C3D8 (full integration), C3D8I (incompatible modes) or C3D20, whose
+    // node order is ours.
+    let typ = match (ms.hex, ms.order, ms.full) {
+        (true, 2, _) => "C3D20",
+        (true, _, true) => "C3D8",
+        (true, _, false) => "C3D8I",
+        (false, 2, _) => "C3D10",
+        _ => "C3D4",
+    };
     let _ = writeln!(s, "*ELEMENT, TYPE={typ}, ELSET=EALL");
     for (e, el) in ms.tets.iter().enumerate() {
-        let _ = writeln!(s, "{}, {}", e + 1, el.iter().map(|n| (n + 1).to_string()).collect::<Vec<_>>().join(", "));
+        // At most 16 entries on a line (the 20-node bricks run on to a second line).
+        let ids: Vec<String> = el.iter().map(|n| (n + 1).to_string()).collect();
+        let _ = writeln!(s, "{}, {}", e + 1, ids[..ids.len().min(15)].join(", "));
+        if ids.len() > 15 {
+            let _ = writeln!(s, "{}", ids[15..].join(", "));
+        }
     }
     let mat = &m.materials[0];
     let _ = writeln!(s, "*MATERIAL, NAME=M\n*ELASTIC\n{:.12e}, {}\n*DENSITY\n{:.12e}\n*SOLID SECTION, ELSET=EALL, MATERIAL=M", mat.e, mat.nu, mat.rho.max(1e-12));
@@ -152,8 +165,9 @@ fn inp3(m: &Model, ms: &TetMesh, freq: usize) -> String {
             let (Target::Face { face }, LoadKind::Pressure { p }) = (l.at.clone(), l.kind.clone()) else { continue };
             for &(e, k) in &ms.faces[face as usize].facets {
                 let el = &ms.tets[e as usize];
-                let corners: Vec<u32> = ms.facet(e as usize, k as usize)[..3].to_vec();
-                let cf = CFACES.iter().position(|f| { let mut a: Vec<u32> = f.iter().map(|&i| el[i]).collect(); let mut b = corners.clone(); a.sort(); b.sort(); a == b }).unwrap() + 1;
+                let corners: Vec<u32> = ms.facet(e as usize, k as usize)[..ms.facet_corners()].to_vec();
+                let same = |f: &[usize]| { let mut a: Vec<u32> = f.iter().map(|&i| el[i]).collect(); let mut b = corners.clone(); a.sort(); b.sort(); a == b };
+                let cf = if ms.hex { crate::solids::hex::FACES.iter().position(|f| same(f)) } else { CFACES.iter().position(|f| same(f)) }.unwrap() + 1;
                 let _ = writeln!(s, "{}, P{cf}, {:.12e}", e + 1, p);
             }
         }
@@ -182,7 +196,7 @@ fn solid_static(dir: &Path, name: &str, case: &str, d: &Doc, rows: &mut Vec<Row>
     assert_eq!(r.volume.nodes, ms.nodes, "the results' nodes are the mesh's");
     let t = table(&ccx(dir, name, &inp3(&d.m, ms, 0)), "displacements");
     let (big, bigt, diff) = compare(&r.volume.disp, &t);
-    let what = format!("Largest movement ({} {}-node tetrahedra, {} nodes)", ms.tets.len(), if ms.order == 2 { 10 } else { 4 }, ms.nodes.len());
+    let what = format!("Largest movement ({} {}, {} nodes)", ms.tets.len(), ms.kind(), ms.nodes.len());
     rows.push(Row { case: case.into(), what, ours: big, theirs: bigt, diff, unit: "m" });
 }
 
@@ -339,12 +353,79 @@ fn side_by_side_with_calculix() {
     }
     md += "\nThe plane-stress L-bracket differs by 0.7 %: CalculiX solves a plane part as a slice of 3D elements as thick as the part, so along the clamped edge the slice cannot thin as plane stress lets it, and it is a little stiffer there. The same bracket in plane strain, where that slice is exact, agrees to the digits shown.\n\nNot compared here: stresses (CalculiX prints them at its integration points, Datum Mesh at the nodes, smoothed), plasticity, contact, large movement and dynamics.\n";
     md += &rate_table();
+    let hrows = hex_rows(&dir);
+    md += "\n## Hexahedra (0.11.2)\n\nThe same comparison on hexahedral meshes: Datum Mesh's 8-node brick with full integration against CalculiX's C3D8, its 8-node brick with incompatible modes (the default) against C3D8I, and its 20-node brick against C3D20 (both 3 × 3 × 3 Gauss points). The distorted cantilever has every inner node moved off the grid, so no element is a parallelepiped.\n\n| Case | Quantity | Datum Mesh | CalculiX | Difference |\n| --- | --- | --- | --- | --- |\n";
+    for r in &hrows {
+        let _ = writeln!(md, "| {} | {} | {:.6e} {} | {:.6e} {} | {:.1e} |", r.case, r.what, r.ours, r.unit, r.theirs, r.unit, r.diff);
+    }
+    md += HEX_NOTE;
     println!("{md}");
     std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/verification/calculix.md"), &md).unwrap();
     let _ = std::fs::remove_dir_all(&dir);
     for r in rows.iter().filter(|r| !r.case.contains("plane stress")) {
         assert!(r.diff < 1e-3, "{}: {} differs by {:.2} %", r.case, r.what, r.diff * 100.0);
     }
+    // The incompatible-mode bricks: movements on regular meshes only, and no frequencies (below).
+    for r in hrows.iter().filter(|r| !r.what.contains("C3D8I") || (!r.case.contains("distorted") && !r.what.contains("frequency"))) {
+        assert!(r.diff < 1e-3, "{}: {} differs by {:.2} %", r.case, r.what, r.diff * 100.0);
+    }
+}
+
+/// What the hexahedra's comparison shows, under its table (0.11.2).
+const HEX_NOTE: &str = "\nOn the regular meshes the full-integration and 20-node bricks agree with CalculiX's to rounding, movements and frequencies; the incompatible-mode bricks agree too, since on parallelepipeds every form of the nine modes is the same element. On the distorted mesh the incompatible-mode bricks are compared but not required to agree: the modes can be corrected for distortion in more than one published way (Datum Mesh uses Taylor, Beresford and Wilson's, which passes the patch test on any shape, benchmark 48), and the table says how far apart the two forms are there.\n\nThe incompatible-mode bricks' natural frequencies differ from C3D8I's by 0.02 to 0.3 % although their stiffness agrees to rounding (the static rows), so the two differ in the mass. Datum Mesh gives the nine modes no mass: its consistent mass is the 8-node brick's own, the same as with full integration, whose frequencies agree with C3D8's to rounding. How CalculiX's C3D8I forms its mass is not compared here. Datum Mesh's is checked against the exact axial frequencies of a bar in benchmark 48.\n";
+
+/// 0.11.2: hexahedral meshes against CalculiX: a cantilever regular and distorted in each of the
+/// three bricks, a thick cylinder in 20-node bricks with curved faces, and frequencies.
+fn hex_rows(dir: &Path) -> Vec<Row> {
+    use crate::solids::tet::hex_grid;
+    let mut rows = vec![];
+    // Every inner node moved off the grid by a smooth field (no element a parallelepiped).
+    let wavy = |q: [f64; 3]| {
+        let (s, t, w) = (q[0], q[1], q[2]);
+        let b = |v: f64| v * (1.0 - v);
+        [s + 0.15 * b(t) * b(w) * (6.0 * std::f64::consts::PI * s).sin() / 6.0, 0.1 * (t + 0.6 * b(t) * (s - 0.5) * (1.0 - 2.0 * w)), 0.1 * (w + 0.6 * b(w) * b(s) * (1.0 - 2.0 * t))]
+    };
+    for distorted in [false, true] {
+        for (order, full, name) in [(1u8, true, "8-node bricks, full integration (C3D8)"), (1, false, "8-node bricks, incompatible modes (C3D8I)"), (2, false, "20-node bricks (C3D20)")] {
+            let mut ms = if distorted { hex_grid([20, 2, 2], order, wavy) } else { hex_grid([20, 2, 2], order, |q| [q[0], 0.1 * q[1], 0.1 * q[2]]) }.unwrap();
+            ms.full = full;
+            let mut d = solid_model(ms);
+            let root = face(&d, &|q| q[0].abs() < 1e-9);
+            let top = face(&d, &|q| (q[1] - 0.1).abs() < 1e-9);
+            add(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+            add(&mut d, Item::Load(Load { case: 0, id: 0, at: top, kind: LoadKind::Pressure { p: 1e6 } }));
+            let case = format!("Cantilever 1 × 0.1 × 0.1 m{}, fixed at one end, 1 MPa on its top", if distorted { ", distorted mesh" } else { "" });
+            let n0 = rows.len();
+            solid_static(dir, &format!("hx{}{}{}", order, full as u8, distorted as u8), &case, &d, &mut rows);
+            rows[n0].what = format!("{} — {name}", rows[n0].what);
+        }
+    }
+    // The thick cylinder in 20-node bricks, mid-edge nodes on the arcs.
+    {
+        let (a, b) = (0.1, 0.2);
+        let ms = hex_grid([4, 8, 1], 2, |q| { let r = a + (b - a) * q[0]; let t = std::f64::consts::FRAC_PI_2 * q[1]; [r * t.cos(), 0.05 * q[2], r * t.sin()] }).unwrap();
+        let mut d = solid_model(ms);
+        for f in [face(&d, &|q| q[2].abs() < 1e-9), face(&d, &|q| q[0].abs() < 1e-9), face(&d, &|q| q[1].abs() < 1e-9), face(&d, &|q| (q[1] - 0.05).abs() < 1e-9)] {
+            add(&mut d, Item::Support(Support { id: 0, at: f, kind: SupportKind::Symmetry }));
+        }
+        let inner = face(&d, &|q| (q[0].hypot(q[2]) - a).abs() < 1e-6);
+        add(&mut d, Item::Load(Load { case: 0, id: 0, at: inner, kind: LoadKind::Pressure { p: 100e6 } }));
+        solid_static(dir, "hcyl", "Quarter thick cylinder a = 0.1, b = 0.2 m, 100 MPa inside, plane strain (C3D20)", &d, &mut rows);
+    }
+    // Frequencies of the regular cantilever, each brick.
+    for (order, full, name) in [(1u8, true, "8-node bricks, full integration (C3D8)"), (1u8, false, "8-node bricks, incompatible modes (C3D8I)"), (2, false, "20-node bricks (C3D20)")] {
+        let mut ms = hex_grid([20, 2, 2], order, |q| [q[0], 0.1 * q[1], 0.1 * q[2]]).unwrap();
+        ms.full = full;
+        let mut d = solid_model(ms);
+        let root = face(&d, &|q| q[0].abs() < 1e-9);
+        add(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+        let ours = crate::solids::tet::modes(&d.m, 4).expect("modes");
+        let theirs = frequencies(&ccx(dir, &format!("hf{order}{}", full as u8), &inp3(&d.m, d.m.volume.as_ref().unwrap(), 4)));
+        for (i, (o, t)) in ours.modes.iter().zip(&theirs).enumerate() {
+            rows.push(Row { case: "Cantilever 1 × 0.1 × 0.1 m, steel, fixed at one end".into(), what: format!("Natural frequency {} — {name}", i + 1), ours: o.f, theirs: *t, diff: (o.f - t).abs() / t, unit: "Hz" });
+        }
+    }
+    rows
 }
 
 /// 0.10.26: the thick cylinder on finer meshes, Datum Mesh and CalculiX each against Lamé: the
