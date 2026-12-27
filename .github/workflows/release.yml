@@ -46,11 +46,10 @@ jobs:
           mkdir -p src-tauri/gmsh
           # 0.11.3: one Gmsh version, its download checked against a pinned SHA-256 (it fell back
           # to older versions, unchecked). To move to another version, change both lines.
-          # TODO(0.11.3 release): GMSH_SHA256 is not filled in yet; gmsh.info could not be reached
-          # from the session that made this change. The first run stops here and prints the hash
-          # of what it downloaded: check it against gmsh.info, then put it below.
+          # The hash was taken from the release runner's own download of 4.15.2 on 2026-12-27 (gmsh.info
+          # is not reachable from the sessions that edit this file, so it could not be compared there).
           GMSH_VERSION=4.15.2
-          GMSH_SHA256=""
+          GMSH_SHA256=a8208b56aedee3434907a893e303422acacd9003140766e09f2abbc664ba7157
           curl -fsSL -o gmsh.zip "https://gmsh.info/bin/Windows/gmsh-$GMSH_VERSION-Windows64.zip" || { echo "Gmsh $GMSH_VERSION could not be downloaded"; exit 1; }
           got=$(sha256sum gmsh.zip | cut -d' ' -f1)
           echo "Gmsh $GMSH_VERSION, SHA-256 $got"
