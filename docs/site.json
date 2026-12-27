@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.2: hexahedra, 8-node and 20-node bricks, for static, frequency and heat solves; Gmsh and CalculiX-format hex meshes read; solids that map onto blocks meshed in bricks",
     "0.11.1: named sets that survive a remesh; reference points with rigid or distributing couplings; springs, dampers and point masses on solids; IGES, FreeCAD and Rhino files",
     "0.11.0: every solve about twice as fast, with the same answers; each timed solve's speed and memory in the verification record",
     "The audit's open items closed: friction that holds, shear in deep beams, the 3D crush, tiny loads in large-deformation steps; tetrahedron convergence matched with CalculiX",
@@ -80,18 +81,19 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.2–0.11.5",
+      "v": "0.11.3–0.11.7",
       "title": "Meshing, materials, and proof on every result",
       "when": "Next",
       "items": [
-        "0.11.2 Hexahedra (8 and 20 nodes), mapped and swept hex meshes, edge seeds, a mesh quality report",
-        "0.11.3 Materials: Johnson–Cook, kinematic hardening, more rubber models, orthotropic",
-        "0.11.4 An accuracy card on every result, and meshes that refine by themselves",
-        "0.11.5 Heat and stress solved together; beams and plates joined to solids"
+        "0.11.3 Our own mapped and swept hexahedral mesher, edge seeds and intervals, a mesh quality report",
+        "0.11.4 Hexahedra compared with Gmsh's on a set of solids; the element chosen for each solid",
+        "0.11.5 Materials: Johnson–Cook, kinematic hardening, more rubber models, orthotropic",
+        "0.11.6 An accuracy card on every result, and meshes that refine by themselves",
+        "0.11.7 Heat and stress solved together; beams and plates joined to solids"
       ]
     },
     {
-      "v": "0.11.6+",
+      "v": "0.11.8+",
       "title": "More physics",
       "when": "After",
       "items": [

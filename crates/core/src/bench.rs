@@ -3953,7 +3953,7 @@ pub(crate) fn hexahedra() -> Vec<Check> {
     //    at (0.55, 0.48, 0.53) (straight edges, mid-edge nodes half way), u = a + Lx on the outside.
     for (order, full, kind) in kinds {
         let name: &'static str = Box::leak(format!("Patch test, 2 × 2 × 2 distorted patch: {kind}").into_boxed_str());
-        let src = "Affine movement u = a + Lx reproduced exactly (MacNeal–Harder patch test; brief §17.1)";
+        let src = "Affine movement u = a + Lx reproduced exactly (the MacNeal–Harder patch test)";
         let mut ms = mesh([2, 2, 2], order, full, &|q| q);
         let mid = ms.nodes.iter().position(|p| (0..3).all(|c| (p[c] - 0.5).abs() < 1e-12)).expect("middle");
         ms.nodes[mid] = [0.55, 0.48, 0.53];

@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.11.2 — 2026-12-27
+
+Hexahedra: the first of three meshing releases. This one adds the brick elements; 0.11.3 adds our own hexahedral mesher, and 0.11.4 compares it with Gmsh's.
+
+- **8-node and 20-node bricks for meshed solids.**
+  - The 8-node brick has incompatible modes (Wilson, Taylor, Doherty and Ghaboussi, with the correction of Taylor, Beresford and Wilson), so it bends without the shear locking of the plain element and still passes the patch test when distorted. Files that ask for the plain element (C3D8) get it, fully integrated.
+  - The 20-node brick is fully integrated, 3 × 3 × 3, with curved edges.
+  - Both have consistent mass, loads and supports on their four- and eight-node faces, sets and reference points on those faces, and stresses extrapolated to the nodes.
+- **What they solve:** linear static, natural frequencies and steady heat. Nonlinear, explicit and contact solves refuse a hex mesh with the reason, and assemblies stay in tetrahedra.
+- **Meshes read:** Gmsh files with 8- and 20-node hexahedra, and .inp files with C3D8, C3D8I and C3D20 (surfaces S1 to S6). Every element is checked for a positive Jacobian; a mirrored one is renumbered and a folded one refused. Mixed tetrahedra and hexahedra, prisms, pyramids, 27-node bricks and reduced integration are refused with the reason.
+- **Mesh › Element Type for solids:** tetrahedra or hexahedra, quadratic or linear. Hexahedra are meshed by Gmsh's mapped meshing where the solid is a block of six four-sided faces (an extruded rectangle, a swept ring, boxes side by side). Any other solid is refused with the reason and tetrahedra are offered: never a mesh filled out with other shapes. The view, the tree and the results show the element kind, and brick meshes are drawn with their own edges.
+- **A new worked example:** the pipe elbow in 384 20-node bricks.
+- **Benchmark 48, hexahedra (61 checks):**
+
+  | Check | Result |
+  | --- | --- |
+  | Unit cube in tension: stresses, force, energy, mass, six rigid modes (all three elements) | exact to 2e-15 |
+  | Distorted patch test | exact to 1.4e-13 |
+  | One brick in pure bending | incompatible modes exact; the plain element 39.6 times too stiff, as the closed form says |
+  | Thin cantilever, 6 × 1 × 1 bricks | incompatible modes 2.2 %, 20-node 3.0 %; the plain element gives 9 % of the deflection (locked) |
+  | NAFEMS LE10 thick plate, σyy at D (−5.38 MPa) | −5.42 MPa coarse, −5.30 MPa fine (within 2 %) |
+  | Thick cylinder under pressure, convergence rate | 1.96 for 8 nodes (2 expected), 3.90 for 20 nodes (4 at the nodes) |
+  | Bar's axial frequencies | within 2.3e-3 (8 nodes) and 3.4e-5 (20 nodes) |
+  | Heat with generation: peak temperature, end flux, balance | exact to 7e-15 |
+
+- **Side by side with CalculiX 2.21** (added to the CalculiX record): cantilevers, regular and distorted, and a curved thick cylinder agree to 8e-8 for C3D8 and C3D20, and the regular C3D8I one to 7e-8; frequencies agree to 8e-8 for C3D8 and C3D20. The distorted C3D8I movement differs by 4e-4, and C3D8I frequencies by up to 2.8e-3: recorded as found, not explained.
+- **Not built or not yet verified, and listed in the record:** reduced integration with hourglass control; mixed and transition meshes; bricks in nonlinear, explicit or contact solves; local mesh sizes with hexahedra; Gmsh's curved 20-node meshes are checked only for their Jacobians. The cutting plane and VTU export show bricks split into tetrahedra, and the Steps dialog still offers nonlinear steps on a hex mesh (the solve then refuses them).
+
 ## 0.11.1 — 2026-12-26
 
 Setup essentials: the first of three releases that close the biggest gaps in setting up a model.
