@@ -630,10 +630,10 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     } else {
         sys.solve(&held, &vec![0.0; 2 * nn])?
     };
-    if stats.residual > 1e-8 {
+    if let Some(res) = stats.residual.filter(|r| *r > 1e-8) {
         // Rollers on curved or sloping edges are stiff springs, so a part they hold only nearly
         // (a roller on one arc lets it turn about the arc's centre) is not caught as a mechanism.
-        warnings.push(format!("The supports barely hold the part (the equations were solved only to {:.0e}): it can probably turn or slide. Add a fixed or pinned support, or rollers on edges at an angle to each other.", stats.residual));
+        warnings.push(format!("The supports barely hold the part (the equations were solved only to {:.0e}): it can probably turn or slide. Add a fixed or pinned support, or rollers on edges at an angle to each other.", res));
     }
     // Reactions: K u − f at held unknowns (each node counted once, for the support that holds it
     // first), plus the stiff springs of rollers on sloping edges and the springs.

@@ -115,7 +115,7 @@ export const num = (v: number, sig = 4) => {
 // ---------- results ----------
 export interface MemberResult { id: number; length: number; x: number[]; n: number[]; v: number[]; m: number[]; d: Pt[]; stress: number; util: number; ends: number[] }
 export interface Reaction { node: number; fx: number; fy: number; m: number }
-export interface SolveStats { equations: number; nonzeros: number; residual: number; ms: number }
+export interface SolveStats { equations: number; nonzeros: number; /** null: not measured (0.11.3; nonlinear and explicit solves). */ residual: number | null; ms: number }
 export interface FrameResults { disp: [number, number, number][]; reactions: Reaction[]; members: MemberResult[]; applied: [number, number, number]; reacted: [number, number, number]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[]; path?: Curve; dynamic?: DynInfo; slack?: number[] }
 export interface Check { bench: number; name: string; quantity: string; q: string; reference: number; result: number; error: number; tolerance: number; source: string; pass: boolean; steps: [number, number][] }
 

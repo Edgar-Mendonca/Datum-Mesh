@@ -205,6 +205,19 @@ mod tests {
         assert!(crate::solve_for(&crate::examples::get("hotplate").unwrap(), None).is_ok());
     }
 
+    /// 0.11.3 (audit DM-16): solves that never measure ‖Ku − f‖ / ‖f‖ (elastic-plastic, explicit)
+    /// reported 0, shown as if exact; they say None now, and the linear solves keep their number.
+    #[test]
+    fn a_residual_not_measured_is_none_not_zero() {
+        let stats = |id: &str| match crate::solve_for(&crate::examples::get(id).unwrap(), None).unwrap() {
+            crate::Results::Plane(r) => r.stats,
+            crate::Results::Solid(r) => r.stats,
+            _ => unreachable!(),
+        };
+        assert!(stats("tube").residual.is_none() && stats("yield3d").residual.is_none());
+        assert!(stats("bracket").residual.is_some_and(|r| r < 1e-8) && stats("elbow").residual.is_some_and(|r| r < 1e-8));
+    }
+
     #[test]
     fn every_example_vibrates_with_rising_frequencies() {
         for e in crate::examples::list().into_iter().filter(|e| !e.id.starts_with("blank") && e.id != "crushtube" && !matches!(e.analysis, crate::model::Analysis::Heat | crate::model::Analysis::SolidHeat)) {

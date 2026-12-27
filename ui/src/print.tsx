@@ -7,7 +7,7 @@ import { For, Show, JSX, createSignal, createMemo, onMount } from "solid-js";
 import { Portal } from "solid-js/web";
 import { createStore } from "solid-js/store";
 import { Model, Pt, num, isFrame, isSolidA } from "./api";
-import { SolidResultsPage, SolidHeatResultsPage, EqTable } from "./resultspage";
+import { SolidResultsPage, SolidHeatResultsPage, EqTable, residualText } from "./resultspage";
 import { out, opts, call, toast, model, frameRes as results, partRes, spaceRes, solidRes, stale, setBackstage, modes, modesStale } from "./store";
 import { fieldDef, fieldsFor, curField, contourImage, palette, rangeOf, ColourBar, deformOf } from "./parts";
 import { Help } from "./help";
@@ -150,7 +150,7 @@ const Report = (p: { m: Model }) => {
       <h4>Members</h4>
       <table class="tbl"><thead><tr><th>Member</th><th class="r">N max / min</th><th class="r">|T|</th><th class="r">|Mz| · |My|</th><th class="r">Deflection</th><th class="r">Stress</th><th class="r">Utilisation</th></tr></thead><tbody>
         <For each={r.members}>{(x, i) => <tr><td>{i() + 1}</td><td class="r">{fmt("force", Math.max(...x.n))} / {fmt("force", Math.min(...x.n))}</td><td class="r">{fmt("moment", Math.max(...x.t.map(Math.abs)))}</td><td class="r">{fmt("moment", Math.max(...x.mz.map(Math.abs)))} · {fmt("moment", Math.max(...x.my.map(Math.abs)))}</td><td class="r">{fmt("len", Math.max(...x.d.map(d => Math.hypot(d[0], d[1], d[2]))))}</td><td class="r">{fmt("stress", x.stress)}</td><td class="r">{x.util ? `${num(x.util * 100, 3)} %` : "—"}</td></tr>}</For></tbody></table>
-      <p class="muted">Solved by Datum Mesh {version()}: {r.stats.equations} equations, residual {r.stats.residual.toExponential(1)}. {r.path ? `Large rotations: corotational 3D beams and truss bars, ${r.path.load.length - 1} increments; first limit at ${num(r.path.peak, 4)} times the load.` : "3D beam elements (axial, torsion, bending about both axes) and truss bars."}</p>
+      <p class="muted">Solved by Datum Mesh {version()}: {r.stats.equations} equations, residual {residualText(r.stats.residual)}. {r.path ? `Large rotations: corotational 3D beams and truss bars, ${r.path.load.length - 1} increments; first limit at ${num(r.path.peak, 4)} times the load.` : "3D beam elements (axial, torsion, bending about both axes) and truss bars."}</p>
     </>; }}</Show></Show>
     <Show when={results() && !stale() && m.analysis === "frame"} fallback={<Show when={m.analysis === "frame"}><p class="muted">Solve the model (F5) to add its results, reactions and the equilibrium check to this page.</p></Show>}>{_ => { const r = results()!; return <>
       <h4>Equilibrium check</h4>
@@ -162,7 +162,7 @@ const Report = (p: { m: Model }) => {
       <h4>Members</h4>
       <table class="tbl"><thead><tr><th>Member</th><th class="r">N max / min</th><th class="r">|M| max</th><th class="r">Deflection</th><th class="r">Stress</th><th class="r">Utilisation</th></tr></thead><tbody>
         <For each={r.members}>{(x, i) => <tr><td>{i() + 1}</td><td class="r">{fmt("force", Math.max(...x.n))} / {fmt("force", Math.min(...x.n))}</td><td class="r">{fmt("moment", Math.max(...x.m.map(Math.abs)))}</td><td class="r">{fmt("len", Math.max(...x.d.map(d => Math.hypot(d[0], d[1]))))}</td><td class="r">{fmt("stress", x.stress)}</td><td class="r">{x.util ? `${num(x.util * 100, 3)} %` : "—"}</td></tr>}</For></tbody></table>
-      <p class="muted">Solved by Datum Mesh {version()}: {r.stats.equations} equations, residual {r.stats.residual.toExponential(1)}. {r.path ? `Large deflection: corotational 2D beam and truss elements, ${r.path.load.length - 1} increments; first limit at ${num(r.path.peak, 4)} times the load.` : "2D Euler–Bernoulli beam and truss elements."}</p>
+      <p class="muted">Solved by Datum Mesh {version()}: {r.stats.equations} equations, residual {residualText(r.stats.residual)}. {r.path ? `Large deflection: corotational 2D beam and truss elements, ${r.path.load.length - 1} increments; first limit at ${num(r.path.peak, 4)} times the load.` : "2D Euler–Bernoulli beam and truss elements."}</p>
     </>; }}</Show>
     </>,
     pictures: () => <Show when={!isFrame(m.analysis) && !isSolidA(m.analysis)}><PartReport m={m} show="pictures" /></Show>,
@@ -220,7 +220,7 @@ const PartReport = (p: { m: Model; show: "results" | "pictures" }) => {
       <table class="tbl"><thead><tr><th>Where</th><th class="r">Heat into the part</th></tr></thead><tbody><For each={[...hr.supports, ...hr.loads]}>{(x: any) => <tr><td>{itemName(p.m, x.id)}</td><td class="r">{fmt("power", x.q)}</td></tr>}</For></tbody></table>
       <p class={hr.imbalance > 1e-6 ? "badline" : "okline"}>{hr.imbalance > 1e-6 ? `Heat in and out differ by ${num(hr.imbalance * 100, 2)} %.` : `Heat flowing in equals heat flowing out (difference ${num(hr.imbalance * 100, 2)} %).`}</p>
     </>; }}</Show>
-    <p class="muted">Solved by Datum Mesh {version()}: {rr().stats.equations.toLocaleString()} equations, residual {rr().stats.residual.toExponential(1)}. {rr().kind === "heat" ? "Steady heat conduction" : p.m.analysis === "strain" ? "Plane strain" : "Plane stress"} with {rr().mesh.order === 2 ? "6-node" : "3-node"} triangles; stresses averaged at nodes. Help › Verification lists the benchmarks this version passes.</p>
+    <p class="muted">Solved by Datum Mesh {version()}: {rr().stats.equations.toLocaleString()} equations, residual {residualText(rr().stats.residual)}. {rr().kind === "heat" ? "Steady heat conduction" : p.m.analysis === "strain" ? "Plane strain" : "Plane stress"} with {rr().mesh.order === 2 ? "6-node" : "3-node"} triangles; stresses averaged at nodes. Help › Verification lists the benchmarks this version passes.</p>
     </Show>
   </>}</Show>;
 };

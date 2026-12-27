@@ -29,8 +29,9 @@ pub struct Stats {
     pub equations: usize,
     /// Stored entries of the reduced stiffness matrix (lower triangle).
     pub nonzeros: usize,
-    /// ‖K u − f‖ / ‖f‖ on the free unknowns.
-    pub residual: f64,
+    /// ‖K u − f‖ / ‖f‖ on the free unknowns; None where the solve does not measure it (0.11.3:
+    /// it was 0 there, shown as if exact; nonlinear and explicit solves check their balance).
+    pub residual: Option<f64>,
     pub ms: f64,
 }
 
@@ -76,7 +77,7 @@ impl System {
         }
         let mut u: Vec<f64> = (0..self.n).map(|i| if held[i] { fixed[i] } else { 0.0 }).collect();
         if m == 0 {
-            return Ok((u, Stats { ms: t0.elapsed().as_secs_f64() * 1e3, ..Default::default() }));
+            return Ok((u, Stats { residual: Some(0.0), ms: t0.elapsed().as_secs_f64() * 1e3, ..Default::default() }));
         }
         // Right-hand side: f minus the effect of prescribed values.
         let mut rhs = vec![0.0; m];
@@ -163,7 +164,7 @@ impl System {
             }
         }
         let residual = if f2 > 0.0 { (r2 / f2).sqrt() } else { r2.sqrt() };
-        Ok((u, Stats { equations: m, nonzeros, residual, ms: t0.elapsed().as_secs_f64() * 1e3 }))
+        Ok((u, Stats { equations: m, nonzeros, residual: Some(residual), ms: t0.elapsed().as_secs_f64() * 1e3 }))
     }
 }
 
@@ -392,7 +393,7 @@ mod tests {
         s.f[3] = 1.0;
         let held = [true, false, false, false];
         let (u, st) = s.solve(&held, &[0.0; 4]).unwrap();
-        assert!((u[3] - 1.75).abs() < 1e-12 && st.equations == 3 && st.residual < 1e-12);
+        assert!((u[3] - 1.75).abs() < 1e-12 && st.equations == 3 && st.residual.unwrap() < 1e-12);
         // A prescribed end movement instead of the force.
         let mut s2 = System { f: vec![0.0; 4], ..s };
         s2.f[3] = 0.0;

@@ -220,7 +220,7 @@ fn frame(m: &Model, which: Option<Which>) -> Result<Results, String> {
     }
     let residual = if f2 > 0.0 { (r2 / f2).sqrt() } else { r2.sqrt() };
     let nonzeros = k.k.iter().filter(|e| e.0 >= e.1 && !held[e.0] && !held[e.1]).count();
-    let stats = Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros, residual, ms: t0.elapsed().as_secs_f64() * 1e3 };
+    let stats = Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros, residual: Some(residual), ms: t0.elapsed().as_secs_f64() * 1e3 };
     let mut r = c.results(m, &u, &base, stats, warnings);
     r.path = Some(curve);
     // Frames to play (0.6.4): the members' shapes at each converged point.
@@ -318,7 +318,7 @@ fn space(m: &Model, which: Option<Which>) -> Result<Results, String> {
     }
     let residual = if f2 > 0.0 { (r2 / f2).sqrt() } else { r2.sqrt() };
     let nonzeros = k.k.iter().filter(|e| e.0 >= e.1 && !held[e.0] && !held[e.1]).count();
-    let stats = Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros, residual, ms: t0.elapsed().as_secs_f64() * 1e3 };
+    let stats = Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros, residual: Some(residual), ms: t0.elapsed().as_secs_f64() * 1e3 };
     let mut r = c.results(m, &u, &base, stats, warnings)?;
     r.path = Some(curve);
     let keep = crate::engine::frames::pick(points.len());

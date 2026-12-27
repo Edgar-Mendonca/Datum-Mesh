@@ -444,7 +444,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
         scale,
         imbalance,
         unchecked: None,
-        stats: crate::sparse::Stats { equations, nonzeros: 0, residual: 0.0, ms: t0.elapsed().as_secs_f64() * 1e3 },
+        stats: crate::sparse::Stats { equations, nonzeros: 0, residual: None, ms: t0.elapsed().as_secs_f64() * 1e3 },
         warnings,
         path: Some(ppath),
         frames: Some(frames),

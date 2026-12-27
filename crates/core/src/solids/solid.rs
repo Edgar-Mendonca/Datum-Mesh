@@ -766,12 +766,12 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
             let nz = sys.k.len();
             let u = p.u.clone();
             pl = Some(p);
-            (u, Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros: nz, residual: 0.0, ms: t0.elapsed().as_secs_f64() * 1e3 })
+            (u, Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros: nz, residual: None, ms: t0.elapsed().as_secs_f64() * 1e3 })
         }
         None => sys.solve(&held, &vec![0.0; 3 * nn]).map_err(|e| format!("{e} A 3D solid also needs holding so it cannot turn about any axis: a fixed face, or rollers on three faces at angles to each other."))?,
     };
-    if stats.residual > 1e-8 {
-        warnings.push(format!("The supports barely hold the part (the equations were solved only to {:.0e}): it can probably turn or slide. Add a fixed face, or rollers on faces at angles to each other.", stats.residual));
+    if let Some(res) = stats.residual.filter(|r| *r > 1e-8) {
+        warnings.push(format!("The supports barely hold the part (the equations were solved only to {:.0e}): it can probably turn or slide. Add a fixed face, or rollers on faces at angles to each other.", res));
     }
     // Where each node is for the balance of moments: moved, after a large deformation.
     let pos = |q: usize| { let x = sw.at(q); if large { [x[0] + u[3 * q], x[1] + u[3 * q + 1], x[2] + u[3 * q + 2]] } else { x } };

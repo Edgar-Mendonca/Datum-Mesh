@@ -13,6 +13,8 @@ import { toD } from "./axes";
 import { Icon } from "./ui";
 import { faceLabel } from "./study";
 import type { Target } from "./api";
+/** The residual in words: its value, or "not measured" (0.11.3: it was shown as 0). */
+export const residualText = (r: number | null | undefined) => r == null ? "not measured" : r.toExponential(1);
 /** A contact face's name (results.tsx stays clear of the tree's module, which imports it). */
 const faceName = (m: Model, t: Target) => { if (t.on !== "face") return "A face"; const n = m.volume?.faces[t.face]?.name; return n ? (m.volume?.source === "geometry" ? faceLabel(n) : n) : `Face ${t.face + 1}`; };
 import { ModesTable } from "./modes";
@@ -60,7 +62,7 @@ export const ResultsPage = () => {
         <h2>Solver</h2>
         <table class="tbl"><tbody>
           <tr><td>Equations</td><td class="r">{rr().stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{rr().stats.nonzeros.toLocaleString()}</td></tr>
-          <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{rr().stats.residual.toExponential(1)}</td></tr><tr><td>Time</td><td class="r">{num(rr().stats.ms, 3)} ms</td></tr>
+          <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{residualText(rr().stats.residual)}</td></tr><tr><td>Time</td><td class="r">{num(rr().stats.ms, 3)} ms</td></tr>
           <Show when={rr().path}>{c => <tr><td>Path</td><td class="r">{c().load.length - 1} increments, {c().iterations} Newton iterations</td></tr>}</Show>
           <tr><td>Method</td><td>{rr().path ? "Large deflection: corotational 2D beam and truss elements, every beam cut into pieces; Newton or arc-length path; sparse Cholesky, or LU past a limit load" : "2D Euler–Bernoulli beam and truss elements; sparse Cholesky with a fill-reducing ordering"}</td></tr></tbody></table>
       </>}</Show></Show>
@@ -110,7 +112,7 @@ export const SpaceResultsPage = (p: { r: SpaceResults }) => {
     <h2>Solver</h2>
     <table class="tbl"><tbody>
       <tr><td>Equations</td><td class="r">{r().stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{r().stats.nonzeros.toLocaleString()}</td></tr>
-      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{r().stats.residual.toExponential(1)}</td></tr><tr><td>Time</td><td class="r">{num(r().stats.ms, 3)} ms</td></tr>
+      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{residualText(r().stats.residual)}</td></tr><tr><td>Time</td><td class="r">{num(r().stats.ms, 3)} ms</td></tr>
       <Show when={r().path}>{c => <tr><td>Path</td><td class="r">{c().load.length - 1} increments, {c().iterations} Newton iterations</td></tr>}</Show>
       <tr><td>Method</td><td>{r().path ? "Large rotations: corotational 3D beams (every beam cut into pieces that turn as rigid bodies in space) and truss bars; Newton or arc-length path; sparse LU" : "3D beam elements (axial, torsion, bending about both axes) and truss bars"}{r().plates ? "; flat shell triangles for the plates (Allman's membrane with drilling rotations, Discrete Kirchhoff bending)" : ""}; sparse Cholesky with a fill-reducing ordering</td></tr></tbody></table>
   </>;
@@ -188,7 +190,7 @@ export const SolidResultsPage = (p: { r: SolidResults }) => {
     <h2>Solver</h2>
     <table class="tbl"><tbody>
       <tr><td>Equations</td><td class="r">{r().stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{r().stats.nonzeros.toLocaleString()}</td></tr>
-      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{r().stats.residual.toExponential(1)}</td></tr><tr><td>Time</td><td class="r">{num(r().stats.ms, 3)} ms</td></tr>
+      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{residualText(r().stats.residual)}</td></tr><tr><td>Time</td><td class="r">{num(r().stats.ms, 3)} ms</td></tr>
       <tr><td>Method</td><td>{model()?.parts?.length ? "An assembly of parts: each part's sketch swept into prisms cut into 4- or 10-node tetrahedra, placed and joined, parts tied where they touch (penalty); linear elastic, stresses averaged at the nodes, sparse Cholesky" : model()?.volume?.kind.includes("hexa") ? `${model()!.volume!.source === "geometry" ? "The modelled solids mapped by Gmsh into" : "A mesh of"} ${model()!.volume!.kind} (isoparametric; 8-node with nine incompatible modes and 2 × 2 × 2 Gauss points, or 20-node with 3 × 3 × 3), linear elastic, stresses from the 2 × 2 × 2 points averaged at the nodes, sparse Cholesky` : model()?.volume?.source === "geometry" ? "The modelled solids meshed by Gmsh into 10-node tetrahedra (isoparametric, volume coordinates; 4 Gauss points), linear elastic, stresses averaged at the nodes, sparse Cholesky" : model()?.volume ? "An imported mesh of 4- or 10-node tetrahedra (isoparametric, volume coordinates; 1 and 4 Gauss points), linear elastic, stresses averaged at the nodes, sparse Cholesky" : <>The section's triangle mesh swept through the thickness (or round the turn) into wedges (triangle × line), linear elasticity; sparse Cholesky with a fill-reducing ordering, on every core</>}</td></tr></tbody></table>
   </>;
 };
@@ -233,7 +235,7 @@ export const PartResultsPage = (p: { r: PartResults }) => {
       <tr><td>Element size</td><td class="r">{fmt("len", p.r.mesh.size)}</td></tr>
       <tr><td>Smallest angle · worst aspect</td><td class="r">{num(p.r.mesh.quality.min_angle, 3)}° · {num(p.r.mesh.quality.max_aspect, 3)}</td></tr>
       <tr><td>Equations</td><td class="r">{p.r.stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{p.r.stats.nonzeros.toLocaleString()}</td></tr>
-      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{p.r.stats.residual.toExponential(1)}</td></tr><tr><td>Time</td><td class="r">{num(p.r.stats.ms, 3)} ms</td></tr>
+      <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{residualText(p.r.stats.residual)}</td></tr><tr><td>Time</td><td class="r">{num(p.r.stats.ms, 3)} ms</td></tr>
       <tr><td>Method</td><td>{p.r.kind === "heat" ? "Steady heat conduction" : m().analysis === "strain" ? "Plane strain" : "Plane stress"}, {p.r.mesh.order === 2 ? "6-node (quadratic)" : "3-node (linear)"} triangles; sparse Cholesky with a fill-reducing ordering</td></tr></tbody></table>
   </>;
 };

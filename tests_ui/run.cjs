@@ -1046,6 +1046,10 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   }
   check("Results › Load–Deflection for a part says when it first yields and whether it carries the load", tpd.includes("first yields") && tpd.includes("carries the whole load") && (await p.$$(".dlg svg.curve circle.unstable")).length > 0, tpd.slice(0, 200));
   await p.keyboard.press("Escape");
+  // 0.11.3 (audit DM-16): an elastic-plastic solve does not measure ‖Ku − f‖ / ‖f‖; it showed 0.0e0.
+  await go(p, "Results"); await p.waitForTimeout(250);
+  { const pg = await p.textContent(".page").catch(() => ""); check("an elastic-plastic part's Results page says its residual was not measured, not 0", fix.tube_results.stats.residual === null && pg.includes("not measured") && !pg.includes("0.0e+0"), pg.slice(0, 200)); }
+  await go(p, "Model"); await p.waitForTimeout(150);
   await stepHead(1); await p.click('.ribbon button:has-text("Materials")').catch(() => {}); await p.waitForTimeout(200);
   await p.click('.dlg .dtabs button[data-mtab="yield"]').catch(() => {}); await p.waitForTimeout(100);
   check("the material editor has hardening past yield, on its Yielding tab (0.10.2)", (await p.textContent(".dlg").catch(() => "")).includes("Hardening (past yield)"));

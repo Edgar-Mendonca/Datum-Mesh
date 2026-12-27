@@ -1670,7 +1670,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
             warnings.push(format!("Explicit dynamics: {} time steps of {:.3e} s (the largest stable is {:.3e} s); the stresses shown are at {:.4e} s, when the solid moved most. The balance below counts the inertia forces then.", hist.steps, hist.dt, hist.dt_stable, hist.peak));
             dynamic = Some((snaps, hist));
             let nz = sys.k.len();
-            (u, crate::engine::sparse::Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros: nz, residual: 0.0, ms: t0.elapsed().as_secs_f64() * 1e3 })
+            (u, crate::engine::sparse::Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros: nz, residual: None, ms: t0.elapsed().as_secs_f64() * 1e3 })
         }
         Some((inc, big)) => {
             let t0 = std::time::Instant::now();
@@ -1693,7 +1693,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
             let u = p.u.clone();
             let nz = sys.k.len();
             pl = Some(p);
-            (u, crate::engine::sparse::Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros: nz, residual: 0.0, ms: t0.elapsed().as_secs_f64() * 1e3 })
+            (u, crate::engine::sparse::Stats { equations: held.iter().filter(|h| !**h).count(), nonzeros: nz, residual: None, ms: t0.elapsed().as_secs_f64() * 1e3 })
         }
         None if !m.contacts.is_empty() => {
             let (u, st, fnode, outs, cp) = super::contact::solve(m, ms, &sys, &held, &presc, &mut warnings)?;
@@ -1706,8 +1706,8 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
         }
         .map_err(|e| format!("{e} A 3D solid needs holding so it cannot turn about any axis: a fixed face, rollers on three faces at angles to each other, or a support or spring on a reference point."))?,
     };
-    if stats.residual > 1e-8 {
-        warnings.push(format!("The supports barely hold the solid (solved only to {:.0e}): it can probably turn or slide.", stats.residual));
+    if let Some(res) = stats.residual.filter(|r| *r > 1e-8) {
+        warnings.push(format!("The supports barely hold the solid (solved only to {:.0e}): it can probably turn or slide.", res));
     }
     // Reactions and the balance (from the true internal forces past yield; moments about the
     // moved nodes after a large deformation).
