@@ -97,7 +97,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           if (c === "cad_run") { const id = a.id; const k = id === "sketch.create" ? "sketch" : id === "sketch.finish" ? "finished" : id === "sketch.cancel" ? "empty" : id.startsWith("sketch.") ? "drawn" : id === "solid.extrude" ? "extruded" : id === "solid.revolve" ? "revolved" : null; if (k) window.__cad = f.cad[k]; return window.__cad ?? f.cad.empty; }
           if (c === "state") return window.__cur;
           if (c === "new_model" && window.__next) { window.__cur = window.__next; window.__next = null; return window.__cur; }
-          if (c === "new_model") { window.__cur = { blank: f.frame, "blank-frame": f.frame, portal: f.portal, truss: f.truss, bracket: f.bracket, lug: f.lug, fin: f.fin, hotplate: f.hotplate, vessel: f.vessel, platform: f.platform, "blank-space": f.space, bracket3d: f.bracket3d, "blank-solid": f.solid, vessel3d: f.vessel3d, braced: f.braced, fin3d: f.fin3d, lee: f.lee, slab: f.slab, quake: f.quake, xbrace: f.xbrace, building: f.building, tube: f.tube, yield3d: f.yield3d, rubber: f.rubber, elbow: f.elbow, elbowheat: f.elbowheat, bend45: f.bend45, tubeplates: f.tubeplates }[a.example] ?? f.frame; return window.__cur; }
+          if (c === "new_model") { window.__cur = { blank: f.frame, "blank-frame": f.frame, portal: f.portal, truss: f.truss, bracket: f.bracket, lug: f.lug, fin: f.fin, hotplate: f.hotplate, vessel: f.vessel, platform: f.platform, "blank-space": f.space, bracket3d: f.bracket3d, "blank-solid": f.solid, vessel3d: f.vessel3d, braced: f.braced, fin3d: f.fin3d, lee: f.lee, slab: f.slab, quake: f.quake, xbrace: f.xbrace, building: f.building, tube: f.tube, yield3d: f.yield3d, rubber: f.rubber, elbow: f.elbow, elbowhex: f.elbowhex, elbowheat: f.elbowheat, bend45: f.bend45, tubeplates: f.tubeplates }[a.example] ?? f.frame; return window.__cur; }
           if (c === "apply") { window.__cur = { ...window.__cur, dirty: true, undo: true, created: [999] }; return window.__cur; }
           if (c === "history") return window.__cur;
           if (c === "solve" && window.__hold) await window.__hold;
@@ -1085,6 +1085,19 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.keyboard.press("F5"); await p.waitForTimeout(600);
   await p.evaluate(() => { window.__solveKey = null; });
   check("a solved mesh is coloured and balanced", (await p.textContent(".legend")).includes("reactions balance the loads") && (await p.textContent(".legend")).includes("Von Mises"), (await p.textContent(".legend")).slice(0, 200));
+  // 0.11.2: a mesh of 20-node bricks: what it is in the tree and above the view, its mesh lines
+  // the bricks' own edges (not the diagonals of the triangles drawn), solved and balanced.
+  await open("elbowhex"); await p.waitForTimeout(400);
+  const hv = fix.elbowhex.m.volume;
+  check("a mesh of bricks says what it is in the tree and above the view (0.11.2)", (await p.textContent(".tree")).includes(`${hv.elements} 20-node hexahedra`) && (await p.textContent(".planebar")).includes("20-node hexahedra"), await p.textContent(".planebar"));
+  await p.click(`button[title="Shaded with the elements' edges"]`); await p.waitForTimeout(300);
+  check("a brick mesh's lines are the bricks' edges, not the drawn triangles' (0.11.2)", (await p.evaluate(() => window.__meshLines)) === hv.surface.edges.length && hv.surface.edges.length < hv.surface.tris.length, `${await p.evaluate(() => window.__meshLines)} lines, ${hv.surface.edges.length} edges, ${hv.surface.tris.length} triangles`);
+  await p.evaluate(() => { window.__solveKey = "elbowhex_results"; document.activeElement?.blur?.(); });
+  await p.keyboard.press("F5"); await p.waitForTimeout(600);
+  await p.evaluate(() => { window.__solveKey = null; });
+  const hxl = await p.textContent(".legend").catch(() => "");
+  check("a solved brick mesh is coloured and balanced, drawn with the bricks' edges (0.11.2)", hxl.includes("reactions balance the loads") && hxl.includes("Von Mises") && (await p.evaluate(() => window.__meshLines)) === unpack(fix.elbowhex_results).surface.edges.length, hxl.slice(0, 200));
+  await p.click(`button[title="Shaded"]`); await p.waitForTimeout(100);
   // 0.5.6: heat conduction in an imported mesh.
   await open("elbowheat"); await p.waitForTimeout(400);
   check("a heat model on an imported mesh lists its faces and its convection", (await p.textContent(".tree")).includes("Imported mesh") && (await p.textContent(".tree")).includes("Convection"));
@@ -2033,6 +2046,17 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("the bar over the view says the mesh is from the solids", (await p.textContent("body")).includes("Meshed from the solids"));
   check("the mesh's faces are named after the feature that made them", (await p.textContent(".tree")).includes("Body1: Extrude1 top") && !(await p.textContent(".tree")).includes("F2:"));
   check("the Mesh step counts the tetrahedra", (await p.textContent(".tree .step:nth-of-type(4)")).includes("10-node tetrahedra"));
+  // 0.11.2: Mesh › Element Type for modelled solids: tetrahedra or bricks, quadratic or linear;
+  // a choice is kept in the mesh settings and the solids are meshed again at once.
+  await stepHead(4); await p.waitForTimeout(200);
+  await p.click('.ribbon button:has-text("Element Type")'); await p.waitForTimeout(200);
+  const etm = await p.$$eval(".menu button span", els => els.map(e => e.textContent)).catch(() => []);
+  check("Mesh › Element Type offers tetrahedra or bricks, quadratic or linear (0.11.2)", ["Tetrahedra", "Hexahedra", "Quadratic", "Linear"].every(w => etm.some(t => t.startsWith(w))), etm.join(" | "));
+  const mc0 = await meshCalls();
+  await p.click('.menu button:has-text("Hexahedra")'); await p.waitForTimeout(500);
+  const eto = (await ops()).filter(o => o.SetSettings).slice(-1)[0];
+  check("choosing bricks keeps it in the mesh settings and meshes the solids again (0.11.2)", eto?.SetSettings?.s?.mesh?.hex === true && (await meshCalls()) === mc0 + 1, JSON.stringify(eto));
+  await stepHead(3); await p.waitForTimeout(300);
   check("a modelled solid has no 3D/Section switch in the analysis steps either", !(await p.$('.planebar button:text-is("Section")')));
   check("Supports & Loads on a solid offers Move a Face and Face Force (crushing, 0.7.3)", (await p.$$('.ribbon button:has-text("Move a Face")')).length === 1 && (await p.$$('.ribbon button:has-text("Face Force")')).length === 1);
   check("Supports & Loads on a solid offers Remote Force (0.7.7)", (await p.$$('.ribbon button:has-text("Remote Force")')).length === 1);
@@ -2104,7 +2128,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(1); await p.click('.ribbon button[title^="Extrude the sketch selected"]'); await p.waitForTimeout(400);
   await p.click('.view3d .xpanel .xok'); await p.waitForTimeout(100);
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
-  check("Solve after the solids changed meshes them again first", (await meshCalls()) === 2);
+  check("Solve after the solids changed meshes them again first", (await meshCalls()) === mc0 + 2);
   check("the File page's Roadmap icon follows the text colour like the others (0.7.3, the user)", await p.evaluate(() => document.querySelector("#i-roadmap path")?.getAttribute("stroke") === "currentColor" && [...document.querySelectorAll(".bs aside button use, .tabs use")].length >= 0));
   await open("portal");
   {

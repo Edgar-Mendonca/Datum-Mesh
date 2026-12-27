@@ -503,6 +503,16 @@ export const View3D = () => {
     }
     scene.background = darkBg;
   };
+  /** The mesh lines (0.11.2): a hexahedral mesh's own element edges when the engine gives them
+   *  (its faces are drawn as triangles whose diagonals are not element edges), else the triangles'. */
+  const edgesOf = (g: THREE.BufferGeometry, edges: [number, number][] | undefined, pos: ArrayLike<number>) => {
+    if (!edges?.length) { const w = new THREE.WireframeGeometry(g); (window as any).__meshLines = w.attributes.position.count / 2; return w; }
+    const pts = new Float32Array(edges.length * 6);
+    edges.forEach(([a, b], i) => { for (let k = 0; k < 3; k++) { pts[6 * i + k] = pos[3 * a + k]; pts[6 * i + 3 + k] = pos[3 * b + k]; } });
+    const l = new THREE.BufferGeometry(); l.setAttribute("position", new THREE.BufferAttribute(pts, 3));
+    (window as any).__meshLines = edges.length;
+    return l;
+  };
   const buildSolid = (m: Model) => {
     const ink = css("--text"), green = css("--green"), load = css("--load"), accent = css("--blue");
     ground(!!solidRes() && !stale());
@@ -565,7 +575,7 @@ export const View3D = () => {
       const surf = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ map: bm.tex, side: THREE.DoubleSide, clippingPlanes: clip }));
       surf.userData.pick = true;
       world.add(surf);
-      if (show().mesh) world.add(new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: new THREE.Color(ink), transparent: true, opacity: 0.18, clippingPlanes: clip })));
+      if (show().mesh) world.add(new THREE.LineSegments(edgesOf(g, r.surface.edges, pos), new THREE.LineBasicMaterial({ color: new THREE.Color(ink), transparent: true, opacity: 0.18, clippingPlanes: clip })));
       const pts: number[] = [];
       for (const [a, b] of r.surface.lines) pts.push(pos[3 * a], pos[3 * a + 1], pos[3 * a + 2], pos[3 * b], pos[3 * b + 1], pos[3 * b + 2]);
       if (pts.length) { const l = fat(pts, null, ink, 1.5), lm = l.material as LineMaterial; lm.clippingPlanes = clip; lm.clipping = clip.length > 0; }
@@ -586,7 +596,7 @@ export const View3D = () => {
       const o = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: asm ? 0xffffff : new THREE.Color(css("--sky")), vertexColors: !!asm, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
       o.userData.pick = true;
       world.add(o);
-      if (show().mesh) world.add(new THREE.LineSegments(new THREE.WireframeGeometry(g), new THREE.LineBasicMaterial({ color: new THREE.Color(ink), transparent: true, opacity: 0.18 })));
+      if (show().mesh) world.add(new THREE.LineSegments(edgesOf(g, vp.surface.edges, vp.surface.nodes.flat()), new THREE.LineBasicMaterial({ color: new THREE.Color(ink), transparent: true, opacity: 0.18 })));
       const pts: number[] = [];
       for (const [a, b] of vp.surface.lines) pts.push(...vp.surface.nodes[a], ...vp.surface.nodes[b]);
       if (pts.length) fat(pts, null, ink, 1.2);

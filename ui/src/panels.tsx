@@ -253,7 +253,7 @@ export const Tree = () => {
   const drawn = () => frame() ? (m()?.members.length ?? 0) > 0 : parts().some(s => !s.hole);
   const sups = () => (m()?.supports ?? []).filter(s => heat() ? s.kind.kind === "temperature" : s.kind.kind !== "temperature");
   const fs = flowSteps;
-  const mesh = () => solidRes() && !solidRes()!.layers ? `${solidRes()!.elements.toLocaleString()} tetrahedra` : m()?.assembly ? `${m()!.assembly!.elements.toLocaleString()} tetrahedra in ${m()!.parts!.length} parts` : solidRes() ? `${solidRes()!.elements.toLocaleString()} wedges, ${solidRes()!.layers} ${solidRes()!.layers === 1 ? "layer" : "layers"}` : (meshed() ?? partRes()?.mesh) ? `${(meshed() ?? partRes()!.mesh).tris.length.toLocaleString()} ${isSolidA(m()!.analysis) ? "triangles in the section" : "elements"}` : "Not meshed yet: made when you solve";
+  const mesh = () => solidRes() && !solidRes()!.layers ? `${solidRes()!.elements.toLocaleString()} ${m()?.volume?.kind ?? "tetrahedra"}` : m()?.assembly ? `${m()!.assembly!.elements.toLocaleString()} tetrahedra in ${m()!.parts!.length} parts` : solidRes() ? `${solidRes()!.elements.toLocaleString()} wedges, ${solidRes()!.layers} ${solidRes()!.layers === 1 ? "layer" : "layers"}` : (meshed() ?? partRes()?.mesh) ? `${(meshed() ?? partRes()!.mesh).tris.length.toLocaleString()} ${isSolidA(m()!.analysis) ? "triangles in the section" : "elements"}` : "Not meshed yet: made when you solve";
   const noYield = () => plastic() ? (m()?.materials ?? []).filter(x => !(x.fy > 0) && (frame() ? m()!.members.some(b => b.material === x.id) : parts().some(s => s.material === x.id))) : [];
   return (
     <aside class="tree">
@@ -318,7 +318,7 @@ export const Tree = () => {
           <Show when={mm().analysis !== "heat" && (frame() || mm().analysis === "solid" || mm().analysis === "solidheat")}><Branch t="Sets" icon="list" n={(mm().sets ?? []).length} help="sets" add={() => import("./setup").then(k => k.setsDialog())} addText="A named group of faces (or nodes and members) to load and hold together">
             <For each={mm().sets ?? []}>{x => <Leaf id={x.id} icon="list" label={x.name} sub={x.faces?.length ? `${x.faces.length} faces` : `${(x.nodes ?? []).length} nodes, ${(x.members ?? []).length} members`} />}</For></Branch></Show>
           <Show when={!frame()}><Branch t="Mesh" icon="mesh" n={mm().mesh.refine.length || undefined} help="mesh">
-            <Show when={mm().volume}>{v => <Row2 icon="solid" label={`${v().elements.toLocaleString()} ${v().order === 2 ? "10-node" : "4-node"} tetrahedra`} sub={geoMesh() ? (meshOld() ? "the solids changed: meshed again when you solve" : `${v().nodes.toLocaleString()} nodes, from the solids`) : `${v().nodes.toLocaleString()} nodes, imported`} />}</Show>
+            <Show when={mm().volume}>{v => <Row2 icon="solid" label={`${v().elements.toLocaleString()} ${v().kind}`} sub={geoMesh() ? (meshOld() ? "the solids changed: meshed again when you solve" : `${v().nodes.toLocaleString()} nodes, from the solids`) : `${v().nodes.toLocaleString()} nodes, imported`} />}</Show>
             <Show when={!mm().volume}><Row2 icon={mm().mesh.order === 2 ? "tri6" : "tri3"} label={mesh()} sub={mm().mesh.size > 0 ? fmt("len", mm().mesh.size) : "automatic size"} run={() => C.mesh()} /></Show>
             <For each={mm().mesh.refine}>{(r, i) => <div class="ti refrow"><Ic n="refine" /><span>Finer near {targetName(mm(), r.at)}</span>
               <input class="mono" title={`Element size there (${unit("len")})`} value={num(toU("len", r.size), 4)} onChange={numIn(v => { if (v > 0) { C.meshSettings({ refine: mm().mesh.refine.map((x, k) => k === i() ? { ...x, size: fromU("len", v) } : x) }); if (geoMesh()) setMeshOld(true); } }, () => num(toU("len", r.size), 4))} />
@@ -658,7 +658,7 @@ const ModelInsp = (p: { m: Model }) => {
     </Show>
     <Row label="Notes"><textarea rows="4" value={p.m.notes} onChange={e => act({ SetMeta: { name: p.m.name, notes: e.currentTarget.value } })} /></Row>
     <table class="vmini"><tbody>
-      <Show when={isFrame(p.m.analysis)} fallback={cadSolid(p.m) ? <><tr><td>Solids</td><td class="r">{cad()?.bodies.length ?? 0}</td></tr><tr><td>Features</td><td class="r">{cad()?.features.length ?? 0}</td></tr></> : p.m.volume ? <tr><td>Imported mesh</td><td class="r">{p.m.volume.elements.toLocaleString()} tetrahedra, {p.m.volume.faces.length} faces</td></tr> : <tr><td>Shapes</td><td class="r">{p.m.shapes.filter(s => !s.hole).length} + {p.m.shapes.filter(s => s.hole).length} holes</td></tr>}>
+      <Show when={isFrame(p.m.analysis)} fallback={cadSolid(p.m) ? <><tr><td>Solids</td><td class="r">{cad()?.bodies.length ?? 0}</td></tr><tr><td>Features</td><td class="r">{cad()?.features.length ?? 0}</td></tr></> : p.m.volume ? <tr><td>Imported mesh</td><td class="r">{p.m.volume.elements.toLocaleString()} {p.m.volume.kind}, {p.m.volume.faces.length} faces</td></tr> : <tr><td>Shapes</td><td class="r">{p.m.shapes.filter(s => !s.hole).length} + {p.m.shapes.filter(s => s.hole).length} holes</td></tr>}>
         <tr><td>Nodes</td><td class="r">{p.m.nodes.length}</td></tr><tr><td>Members</td><td class="r">{p.m.members.length}</td></tr></Show>
       <tr><td>Supports</td><td class="r">{p.m.supports.length}</td></tr><tr><td>Loads</td><td class="r">{p.m.loads.length}</td></tr>
     </tbody></table>

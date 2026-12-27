@@ -9,7 +9,7 @@ import { fmt } from "./units";
 export const meshQuality = (): { q: Quality; nodes: number; kind: string } | null => {
   const m = model(); if (!m) return null;
   if (isSolidA(m.analysis)) {
-    const v = m.volume ?? m.assembly; if (v?.quality?.elements) return { q: v.quality, nodes: v.nodes, kind: "tetrahedra" };
+    const v = m.volume ?? m.assembly; if (v?.quality?.elements) return { q: v.quality, nodes: v.nodes, kind: (v as { kind?: string }).kind ?? "tetrahedra" };
     const r = results() as { quality?: Quality; nodes?: number; elements?: number } | null;
     return r?.quality?.elements ? { q: r.quality, nodes: r.nodes ?? 0, kind: "elements" } : null;
   }

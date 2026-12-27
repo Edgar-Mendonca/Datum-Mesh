@@ -148,6 +148,9 @@ fn main() {
         "elbowheat": out("elbowheat"),
         "elbowheat_results": sent(&datum_core::solve_for(&examples::get("elbowheat").unwrap(), None).unwrap()),
         "elbow_modes": sent(&datum_core::modes(&examples::get("elbow").unwrap(), 4).unwrap()),
+        // 0.11.2: the elbow in 20-node bricks, and solved.
+        "elbowhex": out("elbowhex"),
+        "elbowhex_results": sent(&datum_core::solve_for(&examples::get("elbowhex").unwrap(), None).unwrap()),
         "rubber_results": sent(&datum_core::solve_for(&examples::get("rubber").unwrap(), None).unwrap()),
         "yield3d_results": sent(&datum_core::solve_for(&examples::get("yield3d").unwrap(), None).unwrap()),
         "building_results": sent(&datum_core::solve_for(&examples::get("building").unwrap(), None).unwrap()),

@@ -23,7 +23,7 @@ fn group_of(id: &str) -> &'static str {
         "portal" | "truss" | "braced" | "xbrace" => "Frames and trusses",
         "platform" | "slab" | "bend45" => "3D frames",
         "lug" | "bracket" | "flange" | "fin" | "vessel" | "hotplate" => "Plane parts and heat",
-        "bracket3d" | "fin3d" | "vessel3d" | "elbow" | "elbowheat" | "tubeplates" => "3D solids and assemblies",
+        "bracket3d" | "fin3d" | "vessel3d" | "elbow" | "elbowhex" | "elbowheat" | "tubeplates" => "3D solids and assemblies",
         "lee" | "tube" | "crushtube" | "rubberpipe" | "yield3d" | "rubber" => "Nonlinear: large deflection, yielding, rubber",
         "quake" | "building" => "Dynamics",
         _ => "Blank",
@@ -59,6 +59,7 @@ pub fn list() -> Vec<Example> {
         e("vessel3d", "Vessel in 3D", "The pressure vessel revolved a quarter turn about its axis: a 3D solid with symmetry on its cut faces.", Analysis::Solid),
         e("elbowheat", "Hot pipe elbow (tetrahedra)", "The pipe elbow carrying oil at 120 °C, cooled by still air at 20 °C outside: temperatures and heat flow through the wall of an imported-style tetrahedral mesh.", Analysis::SolidHeat),
         e("elbow", "Pipe elbow (tetrahedra)", "A 90° steel pipe elbow, 120 mm across with a 10 mm wall, fixed at one end and pulled 4 kN at the other: a mesh of 10-node tetrahedra as a mesher makes one (File › Import Mesh reads yours), faces found by themselves, half of it by symmetry.", Analysis::Solid),
+        e("elbowhex", "Pipe elbow (bricks)", "The same steel pipe elbow meshed in 20-node bricks (hexahedra), two through the wall: the same supports and load, the same stresses as the tetrahedra give, from a quarter as many elements.", Analysis::Solid),
         e("yield3d", "Holed plate yielding in 3D", "A steel plate 100 mm wide and 10 mm thick with a 20 mm hole, pulled at 250 MPa: as a 3D solid, the plastic zones grow from the hole's edges across the net section (Equivalent plastic strain; Results › Load–Deflection).", Analysis::Solid),
         e("rubber", "Rubber finger bending far", "A soft rubber finger 100 mm long, 10 × 10 mm, held at its root and pushed down 0.75 N at its tip: a large-deformation step follows it as it curls down, drawn true to size (Results › Load–Deflection).", Analysis::Solid),
         e("tubeplates", "Tube between two plates (parts)", "An aluminium tube 50 mm across with a 2 mm wall, 100 mm tall, standing between two steel plates 80 × 80 × 10 mm: three parts, the tube's wall revolved a full turn and each plate extruded, placed and tied where they touch. The bottom plate is held underneath and 1 MPa presses on the top one.", Analysis::Solid),
@@ -75,13 +76,19 @@ pub fn list() -> Vec<Example> {
 /// The half pipe elbow of the tetrahedra examples: bend radius 300 mm, outside radius 60 mm, wall
 /// 10 mm, 10-node tetrahedra.
 fn elbow_mesh() -> Result<crate::solids::tet::TetMesh, String> {
+    elbow_of(false)
+}
+
+/// The elbow's half in 10-node tetrahedra, or (0.11.2) in 20-node bricks.
+fn elbow_of(hex: bool) -> Result<crate::solids::tet::TetMesh, String> {
     let (rb, ro, ri) = (0.3, 0.06, 0.05);
-    let mut ms = crate::solids::tet::grid([2, 12, 16], 2, |q| {
+    let map = |q: [f64; 3]| {
         let (r, th, ph) = (ri + (ro - ri) * q[0], q[1] * std::f64::consts::PI, q[2] * std::f64::consts::FRAC_PI_2);
         let rr = rb + r * th.cos();
         [rr * ph.cos(), rr * ph.sin(), r * th.sin()]
-    })?;
-    ms.source = "Structured mesh of 10-node tetrahedra".into();
+    };
+    let mut ms = if hex { crate::solids::tet::hex_grid([2, 12, 16], 2, map)? } else { crate::solids::tet::grid([2, 12, 16], 2, map)? };
+    ms.source = format!("Structured mesh of {}", ms.kind());
     Ok(ms)
 }
 
@@ -528,13 +535,18 @@ fn build(id: &str, d: &mut Doc) -> Result<(), String> {
             d.m.grid = 10.0 * mm;
             d.apply(Op::Batch(vec![load(Target::Face { face: inner }, LoadKind::Convection { h: 200.0, t_inf: 393.15 }), load(Target::Face { face: outer }, LoadKind::Convection { h: 10.0, t_inf: 293.15 })]))?;
         }
-        "elbow" => {
-            d.m.notes = "A 90° elbow of steel pipe: bend radius 300 mm, outside radius 60 mm, wall 10 mm. The half above the bend's plane is meshed in 10-node tetrahedra (this is how an imported mesh is solved; File › Import Mesh reads Gmsh .msh and CalculiX-format .inp files). Fixed at its lower end; 2 kN (4 kN on the whole elbow) pulls its other end along y, opening the bend; symmetry on the cut faces. The stress gathers on the bend's flanks, where the pipe's section ovalises.".into();
-            let ms = elbow_mesh()?;
+        "elbow" | "elbowhex" => {
+            d.m.notes = if id == "elbow" {
+                "A 90° elbow of steel pipe: bend radius 300 mm, outside radius 60 mm, wall 10 mm. The half above the bend's plane is meshed in 10-node tetrahedra (this is how an imported mesh is solved; File › Import Mesh reads Gmsh .msh and CalculiX-format .inp files). Fixed at its lower end; 2 kN (4 kN on the whole elbow) pulls its other end along y, opening the bend; symmetry on the cut faces. The stress gathers on the bend's flanks, where the pipe's section ovalises."
+            } else {
+                "The pipe elbow of the tetrahedra example (bend radius 300 mm, outside radius 60 mm, wall 10 mm, the half above the bend's plane) meshed in 384 20-node bricks, two through the wall, their mid-edge nodes on the pipe's arcs. Bricks need a solid that maps onto blocks, as this swept ring does; meshed solids of any shape use tetrahedra (Mesh › Element Type). Fixed at its lower end, 2 kN pulls its other end along y; symmetry on the cut faces. The largest stress, on the bend's flanks, agrees with the tetrahedra's to within a few per cent."
+            }
+            .into();
+            let ms = elbow_of(id == "elbowhex")?;
             let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
             let fixed = ms.face_where(|p| near(p[1], 0.0)).ok_or("elbow face")?;
             let free = ms.face_where(|p| near(p[0], 0.0)).ok_or("elbow face")?;
-            let cut: Vec<u32> = (0..ms.faces.len() as u32).filter(|&f| ms.faces[f as usize].facets.iter().all(|&(e, k)| ms.facet(e as usize, k as usize)[..3].iter().all(|&i| near(ms.nodes[i as usize][2], 0.0)))).collect();
+            let cut: Vec<u32> = (0..ms.faces.len() as u32).filter(|&f| ms.faces[f as usize].facets.iter().all(|&(e, k)| ms.facet(e as usize, k as usize)[..ms.facet_corners()].iter().all(|&i| near(ms.nodes[i as usize][2], 0.0)))).collect();
             d.m.volume = Some(Box::new(ms));
             d.m.grid = 10.0 * mm;
             let mut ops = vec![sup(Target::Face { face: fixed }, SupportKind::Fixed), load(Target::Face { face: free }, LoadKind::Traction { fx: 0.0, fy: 2e3, fz: 0.0, total: true })];
@@ -733,6 +745,23 @@ mod tests {
             }
         }
         assert!(bad.is_empty(), "{}", bad.join("\n"));
+    }
+
+    #[test]
+    fn the_elbow_in_bricks_agrees_with_the_elbow_in_tetrahedra() {
+        // 0.11.2: the same pipe elbow, 10-node tetrahedra and 20-node bricks: the same reactions,
+        // and the largest stress and movement within a few per cent.
+        let solve = |id: &str| match crate::solve_for(&super::get(id).unwrap(), None).unwrap() {
+            crate::Results::Solid(r) => r,
+            _ => panic!("{id}"),
+        };
+        let (t, h) = (solve("elbow"), solve("elbowhex"));
+        assert!(h.imbalance < 1e-8 && h.warnings.is_empty(), "{:e} {:?}", h.imbalance, h.warnings);
+        for k in ["vm", "umag"] {
+            let (a, b) = (t.field(k).max, h.field(k).max);
+            eprintln!("{k}: tetrahedra {a:e}, bricks {b:e}");
+            assert!((a - b).abs() < 0.05 * a, "{k}: tetrahedra {a:e}, bricks {b:e}");
+        }
     }
 
     #[test]

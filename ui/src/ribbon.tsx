@@ -490,9 +490,9 @@ export const Ribbon = () => {
       </Show>
       <Show when={tab() === "mesh"}>
         <Show when={hasSolids()}>
-          <G l="Mesh" h="mesh"><B big i="mesh" l="Mesh" run={() => meshSolids()} off={solving()} title="Fill the solids with 10-node tetrahedra (Gmsh); made again by itself when the solids change" />
+          <G l="Mesh" h="mesh"><B big i="mesh" l="Mesh" run={() => meshSolids()} off={solving()} title="Fill the solids with elements (Gmsh); made again by itself when the solids change" />
             <S><B i="mesh" l="Element Size" dd={sizeMenu} /><B i="view" l="Show Elements" on={show().mesh} run={() => C.show({ mesh: !show().mesh })} title="Draw the elements' edges on the solid" /><T i="refine" l="Finer Near a Face" t="refine" title="Click a face to mesh finer near it (a quarter of the element size there; change it in the tree under Mesh); click it again to take it off" /></S></G>
-          <G l="Elements" h="elements"><div class="rnote">10-node tetrahedra (quadratic): accurate for stress in any shape.</div></G>
+          <G l="Elements" h="elements"><B big i="tri6" l="Element Type" dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); import("./elemtype").then(k => k.elemMenu({ x: r.left, y: r.bottom + 2 })); }} title="Tetrahedra or hexahedra (bricks), quadratic or linear" /></G>
           <G l="Quality" h="mesh"><B big i="table" l="Mesh Statistics" run={() => import("./console").then(k => k.showTables())} title="The mesh's elements, sizes and shapes, and its worst elements, in a table under the view" /></G>
           <G l="Sets" h="sets"><B big i="list" l="Sets" run={() => import("./setup").then(k => k.setsDialog())} title="Named groups of faces, kept by the faces' lasting names through every new mesh and change of the solid" /></G>
         </Show>

@@ -1,5 +1,5 @@
-// Analysis of the solids modelled in step 1 (0.7.3). The solids are meshed by Gmsh into 10-node
-// tetrahedra (shell `cad_mesh`), and the mesh becomes the model's solid, each of its faces named
+// Analysis of the solids modelled in step 1 (0.7.3). The solids are meshed by Gmsh into tetrahedra
+// or (0.11.2, Mesh › Element Type) hexahedra (shell `cad_mesh`), and the mesh becomes the model's solid, each of its faces named
 // after the solid's face it lies on ("Body1/…"). From then on supports, loads, the solve and the
 // results are those of any meshed solid. Step 1 shows the solids themselves; the later steps show
 // the mesh, made again by itself whenever the solids have changed since.
@@ -32,7 +32,7 @@ export const meshSolids = (quiet = false): Promise<boolean> => {
       setOut({ ...o, warnings: [] }); setMeshOld(false); if (results()) setStale(true);
       const v = o.m.volume;
       if (o.warnings.length) toast(o.warnings.join(" "));
-      else if (!quiet && v) toast(`Meshed: ${v.elements.toLocaleString()} ${v.order === 2 ? "10-node" : "4-node"} tetrahedra, ${v.nodes.toLocaleString()} nodes, in ${((performance.now() - t0) / 1000).toFixed(1)} s.`, true);
+      else if (!quiet && v) toast(`Meshed: ${v.elements.toLocaleString()} ${v.kind}, ${v.nodes.toLocaleString()} nodes, in ${((performance.now() - t0) / 1000).toFixed(1)} s.`, true);
       return true;
     } catch (e) { toast(String(e)); return false; }
     finally { busy = null; }

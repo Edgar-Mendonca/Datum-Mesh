@@ -96,8 +96,8 @@ export const PlaneBar = () => {
   return (<>
     <Show when={solid() && model()?.volume && (model()!.volume!.source !== "geometry" || showMesh())}>{(() => { const v = () => model()!.volume!; return <div class="planebar">
       <Show when={v().source === "geometry"} fallback={<><span class="seg"><button class="on" title="The imported mesh in 3D: turn it with the left button, pan with the right, zoom with the wheel">3D</button></span>
-      <span class="muted">Imported mesh{v().source ? ` (${v().source})` : ""}: {v().elements.toLocaleString()} {v().order === 2 ? "10-node" : "4-node"} tetrahedra, {v().faces.length} faces</span></>}>
-        <span class="muted">Meshed from the solids: {v().elements.toLocaleString()} {v().order === 2 ? "10-node" : "4-node"} tetrahedra, {v().nodes.toLocaleString()} nodes, {v().faces.length} faces</span></Show>
+      <span class="muted">Imported mesh{v().source ? ` (${v().source})` : ""}: {v().elements.toLocaleString()} {v().kind}, {v().faces.length} faces</span></>}>
+        <span class="muted">Meshed from the solids: {v().elements.toLocaleString()} {v().kind}, {v().nodes.toLocaleString()} nodes, {v().faces.length} faces</span></Show>
       <Show when={placing()}><span class="grow" /><span class="muted">Click a face of the mesh to put it on</span></Show>
     </div>; })()}</Show>
     <Show when={solid() && !model()?.volume && model()?.parts?.length}>
@@ -144,7 +144,7 @@ export const SolidLegend = () => {
           <input type="range" min="0.1" max="5" step="0.1" value={show().scale} onInput={e => C.show({ scale: +e.currentTarget.value })} title="Exaggeration" /></div></Show>
         <Show when={r()!.volume}><div><b>Cut</b><span class="seg">{/* Shown with Z up (the model is Y up): X is x, Y is the model's z, Z its y. */}{([["off", "Off"], ["x", "X"], ["z", "Y"], ["y", "Z"]] as [CutAxis, string][]).map(([a, l]) => <button classList={{ on: cut().axis === a }} title={a === "off" ? "The whole part" : `A section square to ${l}: the part beyond the plane is hidden and the inside shown, coloured by the result`} onClick={() => setCut({ ...cut(), axis: a })}>{l}</button>)}</span>
           <Show when={cut().axis !== "off"}><input type="range" min="0" max="1" step="0.01" value={cut().at} onInput={e => setCut({ ...cut(), at: +e.currentTarget.value })} title="Where the plane cuts, across the part" /></Show></div></Show>
-        <div><b>Mesh</b><span>{model()?.parts?.length ? `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "10-node" : "4-node"} tetrahedra, ${model()!.parts!.length} parts` : model()?.volume ? `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "10-node" : "4-node"} tetrahedra, ${model()!.volume!.source === "geometry" ? "from the solids" : "imported"}` : `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "18-node" : "6-node"} wedges, ${r()!.layers} ${r()!.layers === 1 ? "layer" : "layers"}`}</span></div>
+        <div><b>Mesh</b><span>{model()?.parts?.length ? `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "10-node" : "4-node"} tetrahedra, ${model()!.parts!.length} parts` : model()?.volume ? `${r()!.elements.toLocaleString()} ${model()!.volume!.kind}, ${model()!.volume!.source === "geometry" ? "from the solids" : "imported"}` : `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "18-node" : "6-node"} wedges, ${r()!.layers} ${r()!.layers === 1 ? "layer" : "layers"}`}</span></div>
         <div class="eqline" classList={{ bad: imbalanceOf(r()!) > 1e-6 }}><Icon n={imbalanceOf(r()!) > 1e-6 ? "info" : "check"} /><span>{hot() ? (imbalanceOf(r()!) > 1e-6 ? "Heat in and out do not balance" : "Heat balance: heat in equals heat out") : imbalanceOf(r()!) > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
       </div>
     </Show>

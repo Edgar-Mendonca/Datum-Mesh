@@ -137,7 +137,7 @@ export const FEATS: Feat[] = [
 
   // ---------- 4. Mesh ----------
   { id: "hex", label: "Hexahedra", icon: "mesh", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: SOLID,
-    what: "Brick elements: swept along a solid, mapped on simple blocks, or mostly bricks with tetrahedra to fill.",
+    what: "Datum Mesh's own brick mesher: swept along a solid of any section, mapped on blocks, or mostly bricks with tetrahedra to fill. Bricks on solids made of simple blocks are built already (Mesh › Element Type, by Gmsh).",
     fields: [{ k: "choice", l: "Way", o: ["Swept", "Mapped", "Bricks where possible"] }, { k: "choice", l: "Element", o: ["8-node", "20-node"] }, { k: "num", l: "Size", u: "mm" }] },
   { id: "adapt", label: "Refine by Itself", icon: "refine", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
     what: "Solve, find where the error is largest, refine there, and solve again until the result stops changing.",
@@ -257,9 +257,9 @@ export const FEATS: Feat[] = [
   { id: "seeds", label: "Seeds on Edges", icon: "refine", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
     what: "How many elements along an edge, or growing in size along it, before the mesh is made.",
     fields: [{ k: "pick", l: "Edges", what: "edges" }, { k: "choice", l: "By", o: ["Number", "Size", "Growing size"] }, { k: "num", l: "Number or size", v: "10" }, { k: "num", l: "Growth", v: "1.2" }] },
-  { id: "elemtype", label: "Element Type", icon: "tri6", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: PARTS,
-    what: "The element for each region: linear or quadratic, tetrahedra or hexahedra, reduced integration.",
-    fields: [{ k: "pick", l: "Region", what: "a solid or face" }, { k: "choice", l: "Shape", o: ["Tetrahedra", "Hexahedra", "Mixed"] }, { k: "choice", l: "Order", o: ["Quadratic", "Linear"] }, { k: "check", l: "Reduced integration", on: false }] },
+  { id: "elemtype", label: "Element Type by Region", icon: "tri6", step: 4, tab: "mesh", group: "Planned", v: "0.11", for: ["plane"],
+    what: "A different element for each region of a part: linear or quadratic, triangles or quadrilaterals, reduced integration.",
+    fields: [{ k: "pick", l: "Region", what: "a shape or edge" }, { k: "choice", l: "Shape", o: ["Triangles", "Quadrilaterals"] }, { k: "choice", l: "Order", o: ["Quadratic", "Linear"] }, { k: "check", l: "Reduced integration", on: false }] },
   { id: "linesearch", label: "Line Search", icon: "curve", step: 5, tab: "solve", group: "Jobs", v: "0.11", for: STRUCT,
     what: "Helps a hard nonlinear step converge by scaling each Newton correction.",
     fields: [{ k: "check", l: "Use a line search", on: false }, { k: "num", l: "Most tries", v: "5" }] },
