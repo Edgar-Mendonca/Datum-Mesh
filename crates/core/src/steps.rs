@@ -89,6 +89,14 @@ pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
         let mm = cases::scale(&cases::select(m, st.load.or(which))?, st.factor)?;
         return crate::space::pdelta(&mm, st.pieces as usize).map(Results::Space);
     }
+    if matches!(m.analysis, Analysis::Stress | Analysis::Strain | Analysis::Axi | Analysis::Solid) && m.steps.len() > 1 {
+        // 0.11.3: a part or solid is solved for one step's load, from the unloaded state; a
+        // second step would replace the first rather than follow it (no history carried yet).
+        return Err(format!(
+            "A nonlinear step of a {} stands on its own: make it the only step (Solve › Steps). Steps that follow one another (loading, then unloading) are for frames for now.",
+            if m.analysis == Analysis::Solid { "3D solid" } else { "part" }
+        ));
+    }
     if matches!(m.analysis, Analysis::Stress | Analysis::Strain | Analysis::Axi) {
         // Parts (0.5.0): an elastic-plastic solve (von Mises with each material's hardening),
         // small strains, for the last step's load; no arc length.
@@ -467,6 +475,30 @@ mod tests {
         m.steps.push(Step { id: m.next, ..Default::default() });
         m.next += 1;
         assert!(crate::solve_for(&m, None).unwrap_err().contains("on its own"));
+    }
+
+    /// 0.11.3 (audit DM-01): a second nonlinear step on a part or a solid was solved alone, from
+    /// the unloaded state, and the first was lost with no word. It is refused now; one step solves.
+    #[test]
+    fn a_second_nonlinear_step_on_a_part_or_a_solid_is_refused() {
+        for id in ["tube", "yield3d"] {
+            let mut m = crate::examples::get(id).unwrap();
+            if m.steps.is_empty() {
+                m.steps.push(Step { id: m.next, kind: StepKind::Newton, increments: 4, ..Default::default() });
+                m.next += 1;
+            }
+            assert_eq!(m.steps.len(), 1, "{id}");
+            let mut two = m.clone();
+            two.steps.push(Step { id: two.next, kind: StepKind::Newton, factor: 0.2, increments: 2, ..Default::default() });
+            two.next += 1;
+            let e = crate::solve_for(&two, None).unwrap_err();
+            assert!(e.contains("on its own"), "{id}: {e}");
+            // A linear step beside the nonlinear one is refused as well (it would replace it).
+            let mut lin = m.clone();
+            lin.steps.insert(0, Step { id: lin.next, kind: StepKind::Linear, ..Default::default() });
+            lin.next += 1;
+            assert!(crate::solve_for(&lin, None).unwrap_err().contains("on its own"), "{id}");
+        }
     }
 
     /// Arc length in 3D (0.5.8): Lee's frame, built as a 3D frame (a stiff spring holds it in
