@@ -689,15 +689,17 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
                 "ELEMENT" => {
                     let ty = opt(l, "type").unwrap_or_default().to_ascii_uppercase();
                     (per, kind) = match ty.as_str() {
-                        t if t.starts_with("C3D10") => (10, 0),
-                        "C3D4" | "C3D4H" => (4, 0),
-                        "C3D8" | "C3D8H" => (8, 1),
+                        // 0.11.3: the plain types only. Modified (C3D10M), hybrid (…H), coupled
+                        // (…T) and reduced (…R) forms were read as plain ones (but R), with no word.
+                        "C3D10" => (10, 0),
+                        "C3D4" => (4, 0),
+                        "C3D8" => (8, 1),
                         "C3D8I" => (8, 2),
-                        "C3D20" | "C3D20H" => (20, 3),
+                        "C3D20" => (20, 3),
                         _ => (0, 0),
                     };
                     if per == 0 {
-                        if ty == "C3D8R" || ty == "C3D20R" || ty == "C3D20RH" || ty == "C3D8RH" {
+                        if ["C3D4", "C3D8", "C3D10", "C3D20"].iter().any(|f| ty.strip_prefix(f).is_some_and(|r| !r.is_empty() && r.chars().all(|c| c.is_ascii_alphabetic()))) {
                             reduced = ty.clone();
                         } else if ty.starts_with("C3D") {
                             other += 1;
@@ -789,7 +791,19 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
         }
     }
     if !reduced.is_empty() {
-        return Err(format!("The .inp file has {reduced} elements (reduced integration), which Datum Mesh does not solve yet: use C3D8I or C3D20 (or C3D4, C3D10)."));
+        let suffix = reduced.trim_start_matches(|c: char| !c.is_ascii_digit()).trim_start_matches(|c: char| c.is_ascii_digit());
+        let why = if suffix.contains('R') {
+            "reduced integration"
+        } else if suffix.contains('H') {
+            "hybrid: pressure as an unknown of its own"
+        } else if suffix.contains('M') {
+            "a modified element"
+        } else if suffix.contains('T') {
+            "coupled with temperature"
+        } else {
+            "a variant of the plain element"
+        };
+        return Err(format!("The .inp file has {reduced} elements ({why}), which Datum Mesh does not solve yet, and reading them as plain ones would give another answer: use C3D4, C3D10, C3D8, C3D8I or C3D20."));
     }
     if tets.is_empty() {
         return Err(if other > 0 { "The .inp file has no tetrahedra or hexahedra: its solid elements are of another kind (wedges, pyramids…). Mesh it with C3D4, C3D10, C3D8I or C3D20.".into() } else { "The .inp file has no C3D4, C3D10, C3D8, C3D8I or C3D20 elements.".into() });
@@ -823,16 +837,18 @@ pub fn read_inp(text: &str, scale: f64) -> Result<TetMesh, String> {
     for (name, list) in surfaces {
         let mut tris = vec![];
         for (set, k) in list {
+            // 0.11.3: a surface naming an element set or an element the file does not have, or
+            // a fifth face of a tetrahedron, came out short with no word; it is refused now.
             let els: Vec<usize> = match set.parse::<usize>() {
                 Ok(e) => vec![e],
-                Err(_) => elsets.get(&set).cloned().unwrap_or_default(),
+                Err(_) => elsets.get(&set).cloned().ok_or_else(|| format!("The .inp file's surface {name} names the element set {set}, which the file does not have."))?,
             };
+            if !hex && k > 4 {
+                return Err(format!("The .inp file's surface {name} names face S{k} of a tetrahedron, which has four (S1 to S4)."));
+            }
             for e in els {
-                if let Some(&t) = tet_id.get(&e) {
-                    if hex || k <= 4 {
-                        tris.push(corners_of(&out[t], k));
-                    }
-                }
+                let t = tet_id.get(&e).ok_or_else(|| format!("The .inp file's surface {name} names element {e}, which is not a tetrahedron or hexahedron of the file."))?;
+                tris.push(corners_of(&out[*t], k));
             }
         }
         named.push((name, tris));
@@ -2612,6 +2628,12 @@ mod tests {
         let a = read_msh(msh, 1e-3).unwrap();
         let inp = "*NODE\n1, 0, 0, 0\n2, 10, 0, 0\n3, 0, 10, 0\n4, 0, 0, 10\n5, 5, 0, 0\n6, 5, 5, 0\n7, 0, 5, 0\n8, 0, 0, 5\n9, 5, 0, 5\n10, 0, 5, 5\n*ELEMENT, TYPE=C3D10, ELSET=ALL\n1, 1, 2, 3, 4, 5, 6, 7, 8, 9,\n 10\n*SURFACE, NAME=Base\nALL, S1\n";
         let b = read_inp(inp, 1e-3).unwrap();
+        // 0.11.3: a surface on a missing element set, a missing element or a tetrahedron's S5 came
+        // out short with no word; each is refused, naming it.
+        for (bad, says) in [("NONE, S1", "element set NONE"), ("7, S1", "element 7"), ("ALL, S5", "face S5")] {
+            let e = read_inp(&inp.replace("ALL, S1", bad), 1e-3).unwrap_err();
+            assert!(e.contains("surface Base") && e.contains(says), "{bad}: {e}");
+        }
         assert_eq!((a.order, b.order, a.tets.len(), b.tets.len()), (2, 2, 1, 1));
         assert_eq!(a.faces[0].name, "Base");
         assert_eq!(b.faces[0].name, "Base");
@@ -2634,6 +2656,11 @@ mod tests {
         // 0.11.2: a brick of one node eight times over is flat; reduced integration is refused.
         assert!(read_inp("*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D8\n1,1,1,1,1,1,1,1,1\n", 1.0).unwrap_err().contains("flat"));
         assert!(read_inp("*NODE\n1,0,0,0\n*ELEMENT, TYPE=C3D8R\n1,1,1,1,1,1,1,1,1\n", 1.0).unwrap_err().contains("reduced integration"));
+        // 0.11.3: modified, hybrid and coupled forms were read as plain elements; refused now, by name.
+        for (ty, why) in [("C3D10M", "modified"), ("C3D10H", "hybrid"), ("C3D4H", "hybrid"), ("C3D8H", "hybrid"), ("C3D20H", "hybrid"), ("C3D10T", "temperature"), ("C3D20RH", "reduced")] {
+            let e = read_inp(&format!("*NODE\n1,0,0,0\n*ELEMENT, TYPE={ty}\n1,1,1,1,1\n"), 1.0).unwrap_err();
+            assert!(e.contains(ty) && e.contains(why), "{ty}: {e}");
+        }
     }
 
     #[test]
