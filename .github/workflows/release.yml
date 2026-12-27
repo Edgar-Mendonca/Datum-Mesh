@@ -44,12 +44,19 @@ jobs:
         shell: bash
         run: |
           mkdir -p src-tauri/gmsh
-          ok=""
-          for v in 4.15.2 4.14.1 4.13.1; do
-            if curl -fsSL -o gmsh.zip "https://gmsh.info/bin/Windows/gmsh-$v-Windows64.zip"; then ok=$v; break; fi
-          done
-          test -n "$ok" || { echo "Gmsh could not be downloaded"; exit 1; }
-          echo "Gmsh $ok"
+          # 0.11.3: one Gmsh version, its download checked against a pinned SHA-256 (it fell back
+          # to older versions, unchecked). To move to another version, change both lines.
+          # TODO(0.11.3 release): GMSH_SHA256 is not filled in yet; gmsh.info could not be reached
+          # from the session that made this change. The first run stops here and prints the hash
+          # of what it downloaded: check it against gmsh.info, then put it below.
+          GMSH_VERSION=4.15.2
+          GMSH_SHA256=""
+          curl -fsSL -o gmsh.zip "https://gmsh.info/bin/Windows/gmsh-$GMSH_VERSION-Windows64.zip" || { echo "Gmsh $GMSH_VERSION could not be downloaded"; exit 1; }
+          got=$(sha256sum gmsh.zip | cut -d' ' -f1)
+          echo "Gmsh $GMSH_VERSION, SHA-256 $got"
+          test -n "$GMSH_SHA256" || { echo "::error::No SHA-256 is pinned for Gmsh $GMSH_VERSION: set GMSH_SHA256 in release.yml (the download's is $got, once checked)"; exit 1; }
+          test "$got" = "$GMSH_SHA256" || { echo "::error::Gmsh $GMSH_VERSION does not match its pinned SHA-256 ($GMSH_SHA256)"; exit 1; }
+          ok=$GMSH_VERSION
           7z x -y gmsh.zip -ogmsh_unz > /dev/null
           exe=$(find gmsh_unz -iname gmsh.exe | head -1)
           test -n "$exe" || { echo "gmsh.exe not found in the download"; exit 1; }

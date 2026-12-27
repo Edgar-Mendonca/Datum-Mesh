@@ -85,6 +85,8 @@ pub fn install(app: &AppHandle, url: &str, sums: Option<&str>) -> Result<(), Str
     if !url.starts_with(&base) || sums.is_some_and(|s| !s.starts_with(&base)) {
         return Err("Updates are only installed from the Datum Mesh releases page.".into());
     }
+    // 0.11.3 (audit DM-14): a release without its checksums is not installed (it was, unchecked).
+    let sums = need_sums(sums)?;
     if !cfg!(windows) {
         return Err("Automatic install is for Windows. Download the new version from the releases page.".into());
     }
@@ -108,20 +110,30 @@ pub fn install(app: &AppHandle, url: &str, sums: Option<&str>) -> Result<(), Str
         }
     }
     drop(file);
-    if let Some(s) = sums {
-        let fail = |e: String| format!("Could not fetch checksums: {e}");
-        let list = agent().get(s).call().map_err(|e| fail(e.to_string()))?.into_string().map_err(|e| fail(e.to_string()))?;
-        let want = list.lines().find(|l| l.trim_end().ends_with(&name)).and_then(|l| l.split_whitespace().next()).unwrap_or("");
-        let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-        if !want.eq_ignore_ascii_case(&got) {
-            let _ = std::fs::remove_file(&dest);
-            return Err("The download did not match its checksum and was deleted. Try again.".into());
-        }
+    let fail = |e: String| format!("Could not fetch checksums: {e}");
+    let list = agent().get(sums).call().map_err(|e| fail(e.to_string()))?.into_string().map_err(|e| fail(e.to_string()))?;
+    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if !matches_sums(&list, &name, &got) {
+        let _ = std::fs::remove_file(&dest);
+        return Err("The download did not match its checksum and was deleted. Try again.".into());
     }
     let _ = app.emit("update-progress", 100u64);
     launch(&dest)?;
     app.exit(0);
     Ok(())
+}
+
+/// The checksums' address, or why there is nothing to install without them.
+fn need_sums(sums: Option<&str>) -> Result<&str, String> {
+    sums.filter(|s| !s.is_empty()).ok_or_else(|| "This release has no checksums (SHA256SUMS.txt), so it cannot be checked and is not installed. Download it from the releases page.".into())
+}
+
+/// Whether the checksums list gives this file exactly this SHA-256 (a missing line never does).
+fn matches_sums(list: &str, name: &str, got: &str) -> bool {
+    list.lines().filter_map(|l| {
+        let mut w = l.split_whitespace();
+        Some((w.next()?, w.next()?.trim_start_matches('*')))
+    }).any(|(h, f)| f == name && !got.is_empty() && h.eq_ignore_ascii_case(got))
 }
 
 /// Waits for this process to exit, installs silently, then starts the new version.
@@ -145,4 +157,26 @@ fn launch(installer: &std::path::Path) -> Result<(), String> {
 #[cfg(not(windows))]
 fn launch(_: &std::path::Path) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 0.11.3 (audit DM-14): no checksums, no install; a list without the file, or with another
+    /// hash, never passes.
+    #[test]
+    fn an_update_without_a_matching_checksum_is_not_installed() {
+        assert!(need_sums(None).unwrap_err().contains("no checksums"));
+        assert!(need_sums(Some("")).is_err());
+        assert_eq!(need_sums(Some("https://x/SHA256SUMS.txt")), Ok("https://x/SHA256SUMS.txt"));
+        let h = "ab".repeat(32);
+        let list = format!("{h}  DatumMesh-0.11.3-setup.exe\n{}  other.exe\n", "cd".repeat(32));
+        assert!(matches_sums(&list, "DatumMesh-0.11.3-setup.exe", &h));
+        assert!(matches_sums(&list, "DatumMesh-0.11.3-setup.exe", &h.to_uppercase()));
+        assert!(!matches_sums(&list, "DatumMesh-0.11.3-setup.exe", &"cd".repeat(32)));
+        assert!(!matches_sums(&list, "DatumMesh-0.11.2-setup.exe", &h), "a file the list does not name");
+        assert!(!matches_sums(&format!("{h}  xDatumMesh-0.11.3-setup.exe"), "DatumMesh-0.11.3-setup.exe", &h), "the name in full, not its end");
+        assert!(!matches_sums("", "DatumMesh-0.11.3-setup.exe", &h));
+    }
 }
