@@ -172,7 +172,7 @@ fn gmsh_path() -> PathBuf {
     exe.into()
 }
 
-/// Mesh the design's solids (0.7.3): Gmsh fills them with 10-node tetrahedra about `size` mm
+/// Mesh the design's solids (0.7.3): Gmsh fills them with tetrahedra (or, 0.11.2, maps them into hexahedra) about `size` mm
 /// across (0: chosen from their size), and the mesh becomes the model's solid. Supports and loads
 /// already on faces stay on the same faces of the solid (found by the face's lasting name); one
 /// whose face is gone is dropped, and said so.
@@ -215,7 +215,9 @@ fn remesh(st: &CadSt, app: &St, size: f64, apart: bool) -> R<Out> {
     };
     // Solids with contact between them are meshed apart (0.8.0); else touching solids are one.
     let fuse = !apart && app.lock().doc.m.contacts.is_empty();
-    let ms = st.lock().mesh_fine(if size.is_finite() && size > 0.0 { size } else { 0.0 }, &fine, fuse, &gmsh_path(), &work)?;
+    // 0.11.2: the elements the mesh settings ask for (Mesh › Element Type).
+    let (hex, order) = { let a = app.lock(); (a.doc.m.mesh.hex, a.doc.m.mesh.order) };
+    let ms = st.lock().mesh_as(if size.is_finite() && size > 0.0 { size } else { 0.0 }, &fine, fuse, hex, order, &gmsh_path(), &work)?;
     let _ = std::fs::remove_dir_all(&work);
     let mut a = app.lock();
     let mut m = a.doc.m.clone();

@@ -92,9 +92,10 @@ fn element_bodies(ms: &datum_core::solids::tet::TetMesh, surfaces: &[&datum_geo_
         .iter()
         .map(|el| {
             let mut c = [0.0; 3];
-            for &n in el.iter().take(4) {
+            let corners = if ms.hex { 8 } else { 4 };
+            for &n in el.iter().take(corners) {
                 for (ck, v) in c.iter_mut().zip(ms.nodes[n as usize]) {
-                    *ck += v * 1e3 / 4.0;
+                    *ck += v * 1e3 / corners as f64;
                 }
             }
             let tol = 1e-6;
@@ -334,6 +335,14 @@ impl Cad {
     /// (`Body/face`, as the mesh names them; 0.7.7). A name no solid has is passed over.
     /// `fuse`: solids that touch are meshed as one; else each on its own, for contact (0.8.0).
     pub fn mesh_fine(&self, size: f64, fine: &[(String, f64)], fuse: bool, gmsh: &std::path::Path, work: &std::path::Path) -> Result<datum_core::solids::tet::TetMesh, String> {
+        self.mesh_as(size, fine, fuse, false, 2, gmsh, work)
+    }
+
+    /// As `mesh_fine`, in the elements asked for (0.11.2): `hex` hexahedra (mapped, for solids
+    /// that are blocks of six four-sided faces; others are refused) or tetrahedra, of `order` 2
+    /// (quadratic) or 1 (linear).
+    #[allow(clippy::too_many_arguments)]
+    pub fn mesh_as(&self, size: f64, fine: &[(String, f64)], fuse: bool, hex: bool, order: u8, gmsh: &std::path::Path, work: &std::path::Path) -> Result<datum_core::solids::tet::TetMesh, String> {
         let st = self.session.world_state().map_err(|e| e.to_string())?;
         let parts: Vec<_> = st.bodies.iter().map(|b| (b.name.clone(), b.body.clone(), (*b.mesh()).clone(), (*datum_geo_engine::doc::naming::face_names(b)).clone())).collect();
         if parts.is_empty() {
@@ -366,7 +375,10 @@ impl Cad {
                 (lo[0] <= hi[0] && *h > 0.0).then_some((lo, hi, *h))
             })
             .collect();
-        let meshed = datum_analysis::mesh_fine(&list, size, &boxes, fuse, gmsh, work)?;
+        if hex && !fine.is_empty() {
+            return Err("Finer Near a Face is for tetrahedra: hexahedra are mapped evenly through each block. Take the finer places off (the tree, under Mesh), or mesh with tetrahedra.".into());
+        }
+        let meshed = datum_analysis::mesh_with(&list, size, &boxes, fuse, datum_analysis::Elements { hex, order: if order == 1 { 1 } else { 2 } }, gmsh, work)?;
         let mut ms = meshed.mesh;
         for (f, o) in ms.faces.iter_mut().zip(&meshed.owner) {
             if let Some(o) = o {
@@ -1180,6 +1192,69 @@ mod tests {
         let (n, y, f) = solve(ms);
         let _ = std::fs::remove_dir_all(&work);
         assert!(n == 2 && (y - 0.012).abs() < 1e-9 && (f - 200.0).abs() < 1e-9, "split: {n} faces at {y} m carry {f} N");
+    }
+
+    /// 0.11.2: hexahedra from Gmsh, for solids it can map: a 100 × 20 × 20 mm block in 20- and
+    /// 8-node bricks, solved as a cantilever against beam theory with shear; a cylinder and an
+    /// L-shaped extrusion are refused (never meshed in other shapes), and so are finer places.
+    #[test]
+    fn hexahedra_from_gmsh_for_solids_it_can_map() {
+        let Some(g) = gmsh() else {
+            eprintln!("Gmsh is not installed: hexahedra_from_gmsh_for_solids_it_can_map did not run");
+            return;
+        };
+        use datum_core::model::{Analysis, Load, LoadKind, Model, Support, SupportKind, Target};
+        let work = std::env::temp_dir().join(format!("datum-cad-hex-{}", std::process::id()));
+        let mut c = Cad::new();
+        run(&mut c, "sketch.create", json!({"plane": "XY"}));
+        run(&mut c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [100, 20]}));
+        run(&mut c, "sketch.finish", json!({}));
+        run(&mut c, "solid.extrude", json!({"distance": 20.0, "direction": "positive"}));
+        for order in [2u8, 1] {
+            let ms = c.mesh_as(5.0, &[], true, true, order, &g, &work).expect("hexahedra");
+            assert!(ms.hex && ms.order == order && ms.tets.iter().all(|e| e.len() == ms.per()));
+            assert_eq!(ms.tets.len(), 20 * 4 * 4, "a 5 mm brick mesh of the block");
+            assert_eq!(ms.faces.len(), 6, "one mesh face per face of the block: {:?}", ms.faces.iter().map(|f| &f.name).collect::<Vec<_>>());
+            assert!(ms.faces.iter().all(|f| f.name.starts_with("Body1/")), "named after the solid's faces");
+            let at = |x: f64| ms.face_where(|q| (q[0] - x).abs() < 1e-9).expect("end face");
+            let mut m = Model::new(Analysis::Solid);
+            let (e, nu) = (m.materials[0].e, m.materials[0].nu);
+            m.supports.push(Support { id: 50, at: Target::Face { face: at(0.0) }, kind: SupportKind::Fixed });
+            m.loads.push(Load { case: 0, id: 51, at: Target::Face { face: at(0.1) }, kind: LoadKind::Traction { fx: 0.0, fy: -1000.0, fz: 0.0, total: true } });
+            m.next = 52;
+            let mut v = ms.clone();
+            v.material = m.materials[0].id;
+            m.volume = Some(Box::new(v));
+            let r = match datum_core::solve_for(&m, None).expect("solved") {
+                datum_core::Results::Solid(r) => r,
+                _ => panic!("not a solid's results"),
+            };
+            assert!(r.imbalance < 1e-8, "balance {:e}", r.imbalance);
+            let tip = r.disp.iter().map(|d| d[1]).fold(0.0_f64, f64::min);
+            let (l, h): (f64, f64) = (0.1, 0.02);
+            let want = -(1000.0 * l * l * l / (3.0 * e * h.powi(4) / 12.0) + 1000.0 * l / (5.0 / 6.0 * e / (2.0 * (1.0 + nu)) * h * h));
+            assert!(((tip - want) / want).abs() < 0.03, "order {order}: tip {tip:e} m against {want:e} m");
+        }
+        // Finer places are for tetrahedra.
+        let err = c.mesh_as(5.0, &[("Body1/x".into(), 1.0)], true, true, 2, &g, &work).unwrap_err();
+        assert!(err.contains("Finer Near a Face"), "{err}");
+        // A cylinder and an L-shaped extrusion cannot be mapped: refused, saying why.
+        for shape in ["circle", "l"] {
+            let mut d = Cad::new();
+            run(&mut d, "sketch.create", json!({"plane": "XY"}));
+            if shape == "circle" {
+                run(&mut d, "sketch.circle.center", json!({"center": [0, 0], "radius": 10}));
+            } else {
+                run(&mut d, "sketch.line", json!({"points": [[0, 0], [40, 0], [40, 10], [10, 10], [10, 30], [0, 30], [0, 0]]}));
+            }
+            run(&mut d, "sketch.finish", json!({}));
+            run(&mut d, "solid.extrude", json!({"distance": 10.0, "direction": "positive"}));
+            let err = d.mesh_as(4.0, &[], true, true, 2, &g, &work).unwrap_err();
+            assert!(err.contains("Hexahedra need"), "{shape}: {err}");
+            // The same solid in tetrahedra meshes as before.
+            assert!(d.mesh_as(4.0, &[], true, false, 2, &g, &work).is_ok_and(|m| !m.hex), "{shape} in tetrahedra");
+        }
+        let _ = std::fs::remove_dir_all(&work);
     }
 
     /// 0.7.3: a solid modelled here, meshed by Gmsh and solved by datum-core: a 100 × 20 × 20 mm
