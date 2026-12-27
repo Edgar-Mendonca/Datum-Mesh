@@ -85,7 +85,7 @@ pub fn install(app: &AppHandle, url: &str, sums: Option<&str>) -> Result<(), Str
     if !url.starts_with(&base) || sums.is_some_and(|s| !s.starts_with(&base)) {
         return Err("Updates are only installed from the Datum Mesh releases page.".into());
     }
-    // 0.11.3 (audit DM-14): a release without its checksums is not installed (it was, unchecked).
+    // 0.11.3: a release without its checksums is not installed (it was, unchecked).
     let sums = need_sums(sums)?;
     if !cfg!(windows) {
         return Err("Automatic install is for Windows. Download the new version from the releases page.".into());
@@ -163,7 +163,7 @@ fn launch(_: &std::path::Path) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    /// 0.11.3 (audit DM-14): no checksums, no install; a list without the file, or with another
+    /// 0.11.3: no checksums, no install; a list without the file, or with another
     /// hash, never passes.
     #[test]
     fn an_update_without_a_matching_checksum_is_not_installed() {

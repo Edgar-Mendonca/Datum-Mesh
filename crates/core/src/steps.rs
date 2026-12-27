@@ -479,7 +479,7 @@ mod tests {
         assert!(crate::solve_for(&m, None).unwrap_err().contains("on its own"));
     }
 
-    /// 0.11.3 (audit DM-01): a second nonlinear step on a part or a solid was solved alone, from
+    /// 0.11.3: a second nonlinear step on a part or a solid was solved alone, from
     /// the unloaded state, and the first was lost with no word. It is refused now; one step solves.
     #[test]
     fn a_second_nonlinear_step_on_a_part_or_a_solid_is_refused() {

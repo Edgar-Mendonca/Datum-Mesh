@@ -457,7 +457,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.tabs > button:text-is("Help")'); await p.click('.ribbon button[title="Verification"]'); await p.waitForTimeout(250);
   check("the window's text names no commercial product (Verification open)", named(await p.evaluate(() => document.body.innerText)).length === 0, named(await p.evaluate(() => document.body.innerText)).join());
   check("Help › Verification lists every benchmark, all passing", (await p.textContent(".dlg")).includes(`${fix.verification.length} of ${fix.verification.length} checks pass`));
-  check("Help › Verification gives each check's tolerance (0.11.3, audit DM-15)", (await p.$$(".dlg td.tol")).length === fix.verification.length && (await p.$eval(".dlg td.tol", el => el.textContent)) === fix.verification[0].tolerance.toExponential(0));
+  check("Help › Verification gives each check's tolerance (0.11.3)", (await p.$$(".dlg td.tol")).length === fix.verification.length && (await p.$eval(".dlg td.tol", el => el.textContent)) === fix.verification[0].tolerance.toExponential(0));
   check("Help › Verification says what failed (none) and lists what is not yet verified (0.10.6)", (await p.$eval(".dlg [data-failed]", el => el.getAttribute("data-failed"))) === "0" && (await p.$$(".dlg .gaps li")).length === fix.not_verified.length && fix.not_verified.length > 0);
   check("…and the proofs: tangents, Newton's order and threads (benchmark 41, 0.10.6)", (await p.textContent(".dlg")).includes("Newton's order of convergence") && (await p.textContent(".dlg")).includes("on one thread and on four"));
   check("Help › Verification shows the mesh convergence tables", (await p.$$(".dlg .conv table")).length === fix.verification.filter(x => x.steps.length).length && (await p.textContent(".dlg")).includes("NAFEMS LE1"));
@@ -819,7 +819,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const bf = await lastOp();
   check("a support goes on the back face with a button", !!bf?.Add?.item?.Support && bf.Add.item.Support.at.on === "end" && bf.Add.item.Support.at.front === false, JSON.stringify(bf));
   await p.keyboard.press("Escape");
-  // 0.11.3 (audit DM-08): the solver left thermal loads on 3D solids out; the ribbon no longer offers them.
+  // 0.11.3: the solver left thermal loads on 3D solids out; the ribbon no longer offers them.
   check("a 3D solid in stress offers no Temperature Change, Edge Temperature or Convection (thermal stress in 3D comes later)", !(await p.$('.ribbon button:has-text("Temperature Change")')) && !(await p.$('.ribbon button:has-text("Edge Temperature")')) && !(await p.$('.ribbon button:has-text("Convection")')) && !!(await p.$('.ribbon button:has-text("Pressure")')));
   await p.click('.planebar button:text-is("Finish Editing")'); await p.waitForTimeout(250);
   await p.evaluate(() => { window.__solveKey = "bracket3d_results"; });
@@ -1023,7 +1023,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const tsd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
   check("a part's steps offer linear, elastic-plastic and (axisymmetric or plane strain) large deformation and crushing in time, not frame-only kinds", tsd.length === 4 && tsd[1].startsWith("Elastic-plastic") && tsd[2].startsWith("Large deformation") && tsd[3].startsWith("Crushing in time") && (await p.textContent(".dlg")).includes("Add an elastic-plastic step"), tsd.join("|"));
   check("one elastic-plastic step of a part says nothing about standing alone", !(await p.$(".dlg [data-t=step-alone]")));
-  // 0.11.3 (audit DM-01): a second nonlinear step of a part replaced the first; the dialog says so.
+  // 0.11.3: a second nonlinear step of a part replaced the first; the dialog says so.
   await p.evaluate(() => { const s = window.__cur.m.steps; window.__cur = { ...window.__cur, m: { ...window.__cur.m, steps: [...s, { ...s[0], id: 9001, name: "Unload" }] } }; });
   await p.click('.dlg button:has-text("Add an elastic-plastic step")'); await p.waitForTimeout(250);
   check("a second nonlinear step of a part is marked as not solved (it stands on its own)", ((await p.textContent(".dlg [data-t=step-alone]").catch(() => "")) ?? "").includes("stands on its own"));
@@ -1047,7 +1047,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   }
   check("Results › Load–Deflection for a part says when it first yields and whether it carries the load", tpd.includes("first yields") && tpd.includes("carries the whole load") && (await p.$$(".dlg svg.curve circle.unstable")).length > 0, tpd.slice(0, 200));
   await p.keyboard.press("Escape");
-  // 0.11.3 (audit DM-16): an elastic-plastic solve does not measure ‖Ku − f‖ / ‖f‖; it showed 0.0e0.
+  // 0.11.3: an elastic-plastic solve does not measure ‖Ku − f‖ / ‖f‖; it showed 0.0e0.
   await go(p, "Results"); await p.waitForTimeout(250);
   { const pg = await p.textContent(".page").catch(() => ""); check("an elastic-plastic part's Results page says its residual was not measured, not 0", fix.tube_results.stats.residual === null && pg.includes("not measured") && !pg.includes("0.0e+0"), pg.slice(0, 200)); }
   await go(p, "Model"); await p.waitForTimeout(150);

@@ -53,7 +53,7 @@ pub fn unresolved(m: &Model) -> Vec<String> {
     out
 }
 
-/// 0.11.3 (audit DM-05): supports, loads and reference points on a set that holds nothing they
+/// 0.11.3: supports, loads and reference points on a set that holds nothing they
 /// act on (no faces of the mesh, no nodes, or no members for a distributed load), in words. They
 /// added nothing to the solve, with no word; the solve now refuses them.
 pub fn empty(m: &Model) -> Vec<String> {
@@ -156,7 +156,7 @@ pub fn expand(m: &Model) -> Option<Model> {
 mod tests {
     use super::*;
 
-    /// 0.11.3 (audit DM-05): a support or load on a set holding nothing it acts on added
+    /// 0.11.3: a support or load on a set holding nothing it acts on added
     /// nothing, with no word. The solve refuses it and names the set and the item.
     #[test]
     fn a_support_or_load_on_an_empty_or_wrong_kind_set_is_refused() {

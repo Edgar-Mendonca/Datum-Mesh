@@ -69,7 +69,7 @@ pub(crate) fn mat_of(ms: &TetMesh, e: usize) -> u32 {
     }
 }
 
-/// 0.11.3 (audit DM-03): an element's material by its id. A missing one is an error that names
+/// 0.11.3: an element's material by its id. A missing one is an error that names
 /// it (it was the first material, with no word); id 0 (none given) is the model's material only
 /// when the model has just one.
 pub(crate) fn material(m: &Model, id: u32) -> Result<&crate::model::Material, String> {
@@ -1298,7 +1298,7 @@ fn build(m: &Model) -> Result<Built, String> {
             for &q in &nodes {
                 for (c, d) in [*dx, *dy, *dz].into_iter().enumerate() {
                     if dirs[c] {
-                        // 0.11.3 (audit DM-06): a node held or moved already by another amount
+                        // 0.11.3: a node held or moved already by another amount
                         // (a shared edge) took the last one quietly; now the clash is refused.
                         let i = 3 * q + c;
                         if held[i] && (presc[i] - d).abs() > 1e-12 * presc[i].abs().max(d.abs()) {
@@ -2469,7 +2469,7 @@ fn quality(ms: &TetMesh) -> Quality {
 
 #[cfg(test)]
 mod tests {
-    /// 0.11.3 (audit DM-06): two prescribed movements of one node direction (a fixed face and a
+    /// 0.11.3: two prescribed movements of one node direction (a fixed face and a
     /// moved face sharing an edge, or two moved faces) kept the last one with no word. Different
     /// values are refused, naming both; the same value, and fixed faces sharing an edge, are fine.
     #[test]
@@ -2507,7 +2507,7 @@ mod tests {
         assert!(e.contains("Load 22") && e.contains("support 10 holds them still") && e.contains("along y"), "{e}");
     }
 
-    /// 0.11.3 (audit DM-03): a material the mesh names but the model does not have was the first
+    /// 0.11.3: a material the mesh names but the model does not have was the first
     /// material, with no word. Now the solve and the model's check name it, and a material the
     /// mesh uses cannot be deleted.
     #[test]

@@ -75,7 +75,7 @@ fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, Stri
     })
 }
 
-/// 0.11.3 (audit DM-08): thermal loads on a 3D solid in stress were left out with a warning;
+/// 0.11.3: thermal loads on a 3D solid in stress were left out with a warning;
 /// the solve now refuses them until thermal stress in 3D is solved (a later release).
 pub(crate) fn refuse_thermal_on_solids(m: &model::Model) -> Result<(), String> {
     use model::{LoadKind, SupportKind};
@@ -186,7 +186,7 @@ mod tests {
         }
     }
 
-    /// 0.11.3 (audit DM-08): a temperature change on a 3D solid in stress was left out with only
+    /// 0.11.3: a temperature change on a 3D solid in stress was left out with only
     /// a warning; the solve refuses it now, naming it, for modelled and meshed solids alike.
     #[test]
     fn thermal_loads_on_a_3d_solid_in_stress_are_refused_not_dropped() {
@@ -205,7 +205,7 @@ mod tests {
         assert!(crate::solve_for(&crate::examples::get("hotplate").unwrap(), None).is_ok());
     }
 
-    /// 0.11.3 (audit DM-16): solves that never measure ‖Ku − f‖ / ‖f‖ (elastic-plastic, explicit)
+    /// 0.11.3: solves that never measure ‖Ku − f‖ / ‖f‖ (elastic-plastic, explicit)
     /// reported 0, shown as if exact; they say None now, and the linear solves keep their number.
     #[test]
     fn a_residual_not_measured_is_none_not_zero() {

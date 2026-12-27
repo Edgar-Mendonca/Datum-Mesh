@@ -1268,7 +1268,7 @@ impl Model {
         }
         if let Some(v) = &self.volume {
             crate::solids::tet::valid(v)?;
-            // 0.11.3 (audit DM-03): every material the mesh names exists (no quiet stand-in).
+            // 0.11.3: every material the mesh names exists (no quiet stand-in).
             if let Some(id) = crate::solids::tet::missing_material(self, v) {
                 return Err(format!("The mesh's material {id} does not exist: choose one under Material of the mesh (the model's settings)."));
             }

@@ -4520,7 +4520,7 @@ mod tests {
     #[test]
     fn every_benchmark_is_within_its_tolerance() {
         let rows = super::run();
-        // 0.11.3 (audit DM-15): every benchmark up to the highest, and at least as many rows as
+        // 0.11.3: every benchmark up to the highest, and at least as many rows as
         // the last record, so none can vanish with no failing test (it checked 1–25 only).
         eprintln!("{} rows", rows.len());
         assert!(rows.len() >= super::ROWS_AT_LEAST, "{} rows, the record had {}", rows.len(), super::ROWS_AT_LEAST);
