@@ -4,7 +4,7 @@
 
 use crate::Cad;
 use datum_core::model::{Analysis, Load, LoadKind, Model, Step, StepKind, Support, SupportKind, Target};
-use datum_core::solids::tet::{TetMesh, FACES};
+use datum_core::solids::tet::TetMesh;
 use serde_json::{json, Value};
 
 /// One modelled example, listed on File › Examples under `group`.
@@ -47,6 +47,7 @@ pub fn list() -> Vec<Modelled> {
         Modelled { id: "m-shaft", name: "Stepped shaft, modelled", what: "A shaft with a shoulder, revolved from its half-section, held at one end and bent at the other: the stress gathers at the shoulder.", group: "3D solids and assemblies" },
         Modelled { id: "m-tubecrush", name: "Tube crushed until it collapses", what: "An aluminium tube (Ø40 × 2 mm, 60 mm tall) pushed down 6 mm by a platen: it yields, its wall folds, and the force peaks at the squash load σy A and then falls. Solving takes a few minutes.", group: "Nonlinear: large deflection, yielding, rubber" },
         Modelled { id: "m-heatsink", name: "Heat sink, modelled", what: "An aluminium heat sink with five fins, modelled from one sketch: its base held at 80 °C and air at 20 °C blowing over the rest (h = 25 W/m²K): the temperature falling along the fins and the heat it sheds.", group: "3D solids and assemblies" },
+        Modelled { id: "m-tubehex", name: "Steel tube in bricks (our hex mesher)", what: "A steel tube Ø60 × 10 mm wall, 200 mm tall, revolved a full turn and meshed in 20-node bricks by Datum Mesh's own mesher (a ring swept along the tube), fixed at its base and pushed 2 kN sideways at the top: the tip moves as beam theory says, and Mesh Statistics shows the mesh's quality report.", group: "3D solids and assemblies" },
         Modelled { id: "m-tuning", name: "Plate ringing: natural frequencies", what: "A steel strip held at one end, modelled and meshed: its first natural frequencies and mode shapes, against beam theory for the first.", group: "Dynamics" },
     ]
 }
@@ -130,6 +131,19 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
             places.push((Pick::Rest, Put::Load(LoadKind::Convection { h: 25.0, t_inf: 293.15 })));
             3.0
         }
+        "m-tubehex" => {
+            // Radii 20 and 30 mm, 200 mm tall, turned a full circle about the design's Z (the model's y).
+            run(&mut c, "sketch.create", json!({"plane": "XZ"}))?;
+            run(&mut c, "sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [30, -200]}))?;
+            run(&mut c, "sketch.finish", json!({}))?;
+            run(&mut c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
+            material(&mut m, "steel-1020", 0.0)?;
+            // 0.11.4: hexahedra, by Datum Mesh's own mesher.
+            m.mesh.hex = true;
+            places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Fixed)));
+            places.push((Pick::Plane(1, 0.2), Put::Load(LoadKind::Traction { fx: 2000.0, fy: 0.0, fz: 0.0, total: true })));
+            5.0
+        }
         "m-tuning" => {
             // A steel strip 150 × 20 × 5 mm, held at x = 0.
             run(&mut c, "sketch.create", json!({"plane": "XY"}))?;
@@ -148,7 +162,8 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
 /// The mesh faces a pick finds.
 pub fn faces(ms: &TetMesh, pick: Pick) -> Vec<u32> {
     let tol = 1e-7;
-    let all = |f: &datum_core::solids::tet::FaceSet, ok: &dyn Fn([f64; 3]) -> bool| f.facets.iter().all(|&(e, k)| FACES[k as usize].iter().all(|&i| ok(ms.nodes[ms.tets[e as usize][i] as usize])));
+    // 0.11.4: bricks' facets too (four corners).
+    let all = |f: &datum_core::solids::tet::FaceSet, ok: &dyn Fn([f64; 3]) -> bool| f.facets.iter().all(|&(e, k)| ms.facet(e as usize, k as usize)[..ms.facet_corners()].iter().all(|&i| ok(ms.nodes[i as usize])));
     ms.faces
         .iter()
         .enumerate()

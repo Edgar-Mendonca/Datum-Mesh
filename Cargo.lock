@@ -786,10 +786,12 @@ name = "datum-cad"
 version = "0.9.1"
 dependencies = [
  "datum-analysis",
+ "datum-brep-record",
  "datum-core",
  "datum-geo-doc",
  "datum-geo-engine",
  "datum-geo-geom",
+ "datum-geo-kernel",
  "datum-geo-sketch",
  "serde",
  "serde_json",

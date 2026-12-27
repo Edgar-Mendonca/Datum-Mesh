@@ -8,6 +8,7 @@ use serde_json::Value;
 use datum_geo_engine::Session;
 
 pub mod examples;
+pub mod hexmesh;
 
 /// A straight piece of a frame: its two ends (m, the model's axes).
 pub type Segment = ([f64; 3], [f64; 3]);
@@ -405,6 +406,9 @@ impl Cad {
             *p = [p[0], p[2], -p[1]];
         }
         ms.source = "geometry".into();
+        // 0.11.4: the solids' exact volume, for the quality report.
+        let gv: f64 = st.bodies.iter().filter_map(|b| datum_geo_kernel::measure(&b.body).ok()).map(|m| m.volume * 1e-9).sum();
+        ms.geom_volume = (gv > 0.0).then_some(gv);
         Ok(ms)
     }
 
@@ -1364,8 +1368,9 @@ mod tests {
         for e in crate::examples::list() {
             let (c, setup) = crate::examples::build(e.id).unwrap_or_else(|x| panic!("{}: {x}", e.id));
             let work = std::env::temp_dir().join(format!("datum-cad-ex-{}-{}", e.id, std::process::id()));
-            let ms = c.mesh(setup.size, &g, &work).unwrap_or_else(|x| panic!("{}: {x}", e.id));
+            let ms = c.mesh_for(setup.size, &[], true, &setup.model.mesh, &g, &work).map(|x| x.0).unwrap_or_else(|x| panic!("{}: {x}", e.id));
             let _ = std::fs::remove_dir_all(&work);
+            assert_eq!(ms.hex, e.id == "m-tubehex", "{}: the elements its settings ask for", e.id);
             let bb: Vec<(f64, f64)> = (0..3).map(|a| ms.nodes.iter().fold((f64::MAX, f64::MIN), |b, p| (b.0.min(p[a]), b.1.max(p[a])))).collect();
             let m = crate::examples::place(&setup, ms).unwrap_or_else(|x| panic!("{}: {x} (the mesh spans {bb:?} m)", e.id));
             assert!(!m.supports.is_empty(), "{}", e.id);

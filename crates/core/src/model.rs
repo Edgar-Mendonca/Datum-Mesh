@@ -1021,11 +1021,46 @@ pub struct MeshSettings {
     /// 8- or 20-node (4- or 10-node tetrahedra).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub hex: bool,
+    /// 0.11.4: counts or sizes on edges of the modelled solids, by the edges' lasting names, for
+    /// the hex mesher (kept when the solids are meshed again).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub seeds: Vec<Seed>,
+    /// 0.11.4: which mesher makes hexahedra: Datum Mesh's own (mapped and swept), or Gmsh's
+    /// transfinite mapping (kept for comparing the two; not offered in the menu).
+    #[serde(skip_serializing_if = "HexMesher::is_datum")]
+    pub hex_mesher: HexMesher,
+}
+
+/// A seed on an edge of a modelled solid (0.11.4): a count of elements along it (kept as it is),
+/// or an element size along it (a target), by the edge's lasting name (`Body1/F2:top|F2:side:l1`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Seed {
+    pub edge: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// Element size along the edge (m).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f64>,
+}
+
+/// Who makes hexahedra (0.11.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HexMesher {
+    #[default]
+    Datum,
+    Gmsh,
+}
+
+impl HexMesher {
+    pub fn is_datum(&self) -> bool {
+        *self == HexMesher::Datum
+    }
 }
 
 impl Default for MeshSettings {
     fn default() -> Self {
-        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false }
+        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum }
     }
 }
 
@@ -1290,6 +1325,22 @@ impl Model {
         }
         if !(5.0..=33.0).contains(&self.mesh.min_angle) {
             return Err("The minimum angle must be between 5° and 33°.".into());
+        }
+        // 0.11.4: a seed is one count (1 or more) or one size (above zero) on a named edge, once.
+        for (i, sd) in self.mesh.seeds.iter().enumerate() {
+            if sd.edge.trim().is_empty() {
+                return Err("A seed needs the name of its edge.".into());
+            }
+            match (sd.count, sd.size) {
+                (Some(n), None) if (1..=10_000).contains(&n) => {}
+                (None, Some(h)) if h.is_finite() && h > 0.0 => {}
+                (Some(_), None) => return Err(format!("The seed on {} needs a count from 1 to 10 000.", sd.edge)),
+                (None, Some(_)) => return Err(format!("The seed on {} needs a size above zero.", sd.edge)),
+                _ => return Err(format!("The seed on {} is a count or a size, one of the two.", sd.edge)),
+            }
+            if self.mesh.seeds[..i].iter().any(|o| o.edge == sd.edge) {
+                return Err(format!("{} has two seeds: keep one.", sd.edge));
+            }
         }
         for p in &self.parts {
             if !(p.depth.is_finite() && p.angle.is_finite() && p.from.is_finite() && p.size.is_finite() && p.size >= 0.0 && p.at.iter().chain(&p.turn).all(|v| v.is_finite())) {
@@ -1967,6 +2018,14 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
     }
     if !(5.0..=33.0).contains(&m.mesh.min_angle) {
         m.mesh.min_angle = 25.0;
+    }
+    // 0.11.4: seeds that do not hold are dropped (the last on an edge kept).
+    let seeds = std::mem::take(&mut m.mesh.seeds);
+    for sd in seeds.into_iter().rev() {
+        let ok = !sd.edge.trim().is_empty() && match (sd.count, sd.size) { (Some(n), None) => (1..=10_000).contains(&n), (None, Some(h)) => h.is_finite() && h > 0.0, _ => false };
+        if ok && !m.mesh.seeds.iter().any(|o| o.edge == sd.edge) {
+            m.mesh.seeds.insert(0, sd);
+        }
     }
     // Materials and sections with bad values are dropped; a model always keeps one material.
     m.materials.retain(|mt| {

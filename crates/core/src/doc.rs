@@ -134,6 +134,11 @@ pub enum Op {
         part: u32,
     },
     SetSettings { s: Settings },
+    /// 0.11.4: seeds on edges of the modelled solids, by their names: each replaces any seed on
+    /// its edge; a seed with neither a count nor a size takes the edge's seed off.
+    Seed { seeds: Vec<crate::model::Seed> },
+    /// 0.11.4: which mesher makes hexahedra (Datum Mesh's own, or Gmsh's mapping for comparing).
+    HexMesher { by: crate::model::HexMesher },
     SetMeta { name: String, notes: String },
     /// Display groups (0.10.21): replace the model's named groups (names trimmed, empty names and
     /// repeats dropped).
@@ -1151,6 +1156,15 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             m.shapes.push(Shape { id, name, hole, material, geom, plate: None, part });
             created.push(id);
         }
+        Op::Seed { seeds } => {
+            for sd in seeds {
+                m.mesh.seeds.retain(|o| o.edge != sd.edge);
+                if sd.count.is_some() || sd.size.is_some() {
+                    m.mesh.seeds.push(sd);
+                }
+            }
+        }
+        Op::HexMesher { by } => m.mesh.hex_mesher = by,
         Op::SetSettings { s } => {
             m.analysis = s.analysis;
             m.units = s.units;

@@ -34,6 +34,8 @@ pub fn catalogue() -> Vec<Command> {
         Command { name: "mech_checks", what: "Mechanics checks of every design member (stress against yield, Euler buckling, deflection from the chord) and the storey drift, each with its status and working; not a design code.", params: none },
         Command { name: "member_values", what: "Axial force, shear, moment and deflection at a distance (m) along a design member, both sides of a jump.", params: || json!({ "type": "object", "properties": { "id": { "type": "integer" }, "at": { "type": "number" }, "case": { "type": "integer" }, "combo": { "type": "integer" } }, "required": ["id", "at"] }) },
         Command { name: "section_table", what: "Every property of a section shape (area, second moments, elastic and plastic moduli, radii of gyration, torsion constant), e.g. {\"shape\": {\"kind\": \"rect\", \"b\": 0.1, \"h\": 0.2}}.", params: || json!({ "type": "object", "properties": { "shape": { "type": "object" } }, "required": ["shape"] }) },
+        Command { name: "seed", what: "Seeds on edges of the modelled solids, for the hex mesher (0.11.4): each {\"edge\": name, \"count\": n} (kept as it is) or {\"edge\": name, \"size\": metres} (a target); {\"edge\": name} alone takes that edge's seed off. Edges by their lasting names (Body1/F2:top|F2:side:l1). Kept in the mesh settings and the .dmesh file.", params: || json!({ "type": "object", "properties": { "seeds": { "type": "array", "items": { "type": "object", "properties": { "edge": { "type": "string" }, "count": { "type": "integer" }, "size": { "type": "number" } }, "required": ["edge"] } } }, "required": ["seeds"] }) },
+        Command { name: "mesh_quality", what: "The quality report of the open model's 3D mesh (0.11.4): scaled Jacobian, aspect ratio and Knupp's shape and skew (each smallest, mean, largest, histogram, definition), elements inside out, repeated, faces on three elements, unused nodes, an outer surface not closed, and the mesh's volume against the geometry's.", params: none },
         Command { name: "verify", what: "Run the verification benchmarks (every element and solver path against a known answer); returns the counts and any row that failed.", params: || json!({ "type": "object", "properties": { "all": { "type": "boolean", "description": "every row, not only the failures" } } }) },
     ]
 }
@@ -167,6 +169,15 @@ impl Session {
                 let shape: model::SectionShape = serde_json::from_value(p.get("shape").cloned().ok_or("Give the shape.")?).map_err(|e| format!("Not a section shape ({e})."))?;
                 to(datum_core::sections::table(&shape)?)
             }
+            "seed" => {
+                let seeds: Vec<model::Seed> = serde_json::from_value(p.get("seeds").cloned().ok_or("Give the seeds: [{\"edge\": …, \"count\": n}].")?).map_err(|e| format!("Not a list of seeds ({e})."))?;
+                self.doc.apply(Op::Seed { seeds })?;
+                Ok(json!({ "seeds": to(&self.doc.m.mesh.seeds)? }))
+            }
+            "mesh_quality" => {
+                let ms = self.doc.m.volume.as_deref().ok_or("The open model has no 3D mesh (mesh its solids in the window, or open a model with one).")?;
+                to(datum_core::solids::quality::report(ms))
+            }
             "verify" => {
                 let rows = datum_core::bench::run();
                 let failed: Vec<_> = rows.iter().filter(|r| !r.pass).collect();
@@ -282,6 +293,27 @@ mod tests {
         assert!(std::fs::read_to_string(&v).unwrap().contains("<VTKFile type=\"UnstructuredGrid\""));
         assert!(s.run("export", &json!({ "path": c.to_str().unwrap(), "format": "xls" })).is_err());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn seeds_and_the_quality_report_by_command() {
+        // 0.11.4: seeds go into the mesh settings by the edge's name; a bad one changes nothing.
+        let mut s = Session::default();
+        s.run("new", &json!({ "example": "elbowhex" })).unwrap();
+        let r = s.run("seed", &json!({ "seeds": [{ "edge": "Body1/a|b", "count": 6 }, { "edge": "Body1/c|d", "size": 0.002 }] })).unwrap();
+        assert_eq!(r["seeds"].as_array().unwrap().len(), 2);
+        assert!(s.run("seed", &json!({ "seeds": [{ "edge": "Body1/a|b", "count": 0 }] })).is_err());
+        assert_eq!(s.doc.m.mesh.seeds.len(), 2);
+        s.run("seed", &json!({ "seeds": [{ "edge": "Body1/a|b" }] })).unwrap();
+        assert_eq!(s.doc.m.mesh.seeds.len(), 1);
+        // The saved file keeps them; an old file without them still opens.
+        let back = datum_core::model::from_json(&datum_core::model::to_json(&s.doc.m)).unwrap().0;
+        assert_eq!(back.mesh.seeds, s.doc.m.mesh.seeds);
+        // The brick elbow's report: every element valid, the scaled Jacobian above zero.
+        let q = s.run("mesh_quality", &json!({})).unwrap();
+        assert_eq!(q["inverted"], 0);
+        assert_eq!(q["duplicate"], 0);
+        assert!(q["metrics"][0]["min"].as_f64().unwrap() > 0.0, "{q}");
     }
 
     #[test]

@@ -216,8 +216,9 @@ fn remesh(st: &CadSt, app: &St, size: f64, apart: bool) -> R<Out> {
     // Solids with contact between them are meshed apart (0.8.0); else touching solids are one.
     let fuse = !apart && app.lock().doc.m.contacts.is_empty();
     // 0.11.2: the elements the mesh settings ask for (Mesh › Element Type).
-    let (hex, order) = { let a = app.lock(); (a.doc.m.mesh.hex, a.doc.m.mesh.order) };
-    let ms = st.lock().mesh_as(if size.is_finite() && size > 0.0 { size } else { 0.0 }, &fine, fuse, hex, order, &gmsh_path(), &work)?;
+    // 0.11.4: hexahedra by our own mesher (seeds on edges), or Gmsh's mapping when the setting says.
+    let settings = app.lock().doc.m.mesh.clone();
+    let (ms, seed_warnings) = st.lock().mesh_for(if size.is_finite() && size > 0.0 { size } else { 0.0 }, &fine, fuse, &settings, &gmsh_path(), &work)?;
     let _ = std::fs::remove_dir_all(&work);
     let mut a = app.lock();
     let mut m = a.doc.m.clone();
@@ -234,6 +235,7 @@ fn remesh(st: &CadSt, app: &St, size: f64, apart: bool) -> R<Out> {
     m.volume = Some(Box::new(v));
     a.doc.replace(m)?;
     let mut o = out(&a);
+    o.warnings.extend(seed_warnings);
     if lost > 0 {
         o.warnings.push(format!("{lost} {} on faces the solid no longer has: {} kept to repair (Model tree, Needs repair: put {} on a face, or delete). Nothing is solved until then.", if lost == 1 { "item is" } else { "items are" }, if lost == 1 { "it is" } else { "they are" }, if lost == 1 { "it" } else { "each" }));
     }
@@ -317,6 +319,16 @@ fn cad_frame2d_apply(st: State<CadSt>, app: State<St>, sketch: u64, truss: bool)
     let mut o = out(&a);
     o.created = created;
     Ok(o)
+}
+
+/// The edges of the solids (0.11.4), for Mesh › Seeds: each edge's lasting name, length (mm) and
+/// middle; with the count each had in the last mesh by our hex mesher.
+#[tauri::command]
+fn cad_edges(st: State<CadSt>, app: State<St>) -> R<serde_json::Value> {
+    let edges = st.lock().edges()?;
+    let a = app.lock();
+    let counts: std::collections::HashMap<String, u32> = a.doc.m.volume.as_ref().map(|v| v.edge_counts.iter().cloned().collect()).unwrap_or_default();
+    Ok(serde_json::Value::Array(edges.into_iter().map(|e| { let n = counts.get(&e.name).copied(); serde_json::json!({ "name": e.name, "length": e.length, "at": e.at, "count": n }) }).collect()))
 }
 
 /// The element size (mm) the mesh uses when none is given.
@@ -419,9 +431,10 @@ async fn new_model(st: State<'_, St>, cad: State<'_, CadSt>, example: Option<Str
         let (c, m) = tauri::async_runtime::spawn_blocking(move || -> R<_> {
             let (c, setup) = datum_cad::examples::build(&id)?;
             let work = std::env::temp_dir().join(format!("datum-mesh-{}-{id}", std::process::id()));
-            let ms = c.mesh(setup.size, &gmsh_path(), &work);
+            // 0.11.4: in the elements its mesh settings ask for (the tube in bricks by our own mesher).
+            let ms = c.mesh_for(setup.size, &[], true, &setup.model.mesh, &gmsh_path(), &work).map(|x| x.0);
             let _ = std::fs::remove_dir_all(&work);
-            let ms = ms.map_err(|e| format!("This example is meshed by Gmsh when it opens, and meshing failed: {e}"))?;
+            let ms = ms.map_err(|e| format!("This example is meshed when it opens, and meshing failed: {e}"))?;
             Ok((c, datum_cad::examples::place(&setup, ms)?))
         })
         .await
@@ -991,7 +1004,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             stop_solve,
-            cad_run, cad_scene, cad_outline_open, cad_outline_apply, cad_frame2d_apply, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
+            cad_run, cad_scene, cad_outline_open, cad_outline_apply, cad_frame2d_apply, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_edges, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
             options, set_options, export_results, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update
         ])
         .run(tauri::generate_context!())
