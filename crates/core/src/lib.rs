@@ -75,6 +75,35 @@ fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, Stri
     })
 }
 
+/// 0.11.3 (audit DM-08): thermal loads on a 3D solid in stress were left out with a warning;
+/// the solve now refuses them until thermal stress in 3D is solved (a later release).
+pub(crate) fn refuse_thermal_on_solids(m: &model::Model) -> Result<(), String> {
+    use model::{LoadKind, SupportKind};
+    if m.analysis != model::Analysis::Solid {
+        return Ok(());
+    }
+    let mut items: Vec<String> = m.supports.iter().filter(|s| matches!(s.kind, SupportKind::Temperature { .. })).map(|s| format!("support {} (a temperature)", s.id)).collect();
+    items.extend(m.loads.iter().filter_map(|l| {
+        let what = match l.kind {
+            LoadKind::Warming { .. } => "a temperature change",
+            LoadKind::Convection { .. } => "convection",
+            LoadKind::Flux { .. } => "a heat flux",
+            LoadKind::Heat { .. } => "heat generation",
+            _ => return None,
+        };
+        Some(format!("load {} ({what})", l.id))
+    }));
+    if items.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "Thermal stress in 3D solids is not solved yet (a later release), so a solve with {} would leave {} out: delete {}, or solve the temperatures as a 3D solid in heat conduction.",
+        items.join(", "),
+        if items.len() == 1 { "it" } else { "them" },
+        if items.len() == 1 { "it" } else { "them" }
+    ))
+}
+
 /// The lowest `count` natural frequencies and mode shapes of the model.
 pub fn modes(m: &model::Model, count: usize) -> Result<Modes, String> {
     let count = count.clamp(1, 30);
@@ -118,6 +147,7 @@ pub fn buckling_for(m: &model::Model, count: usize, which: Option<cases::Which>)
 
 /// Solve the model as its analysis says: frames, plane stress or strain, or heat conduction.
 pub fn solve(m: &model::Model) -> Result<Results, String> {
+    refuse_thermal_on_solids(m)?;
     let m = &*prepared(m)?;
     match m.analysis {
         model::Analysis::Frame if m.members.iter().any(|b| b.only != model::Only::Both) => frames::only::frame(m).map(Results::Frame),
@@ -154,6 +184,25 @@ mod tests {
             assert!(imb < 1e-6, "{}: imbalance {imb:e}", e.id);
             assert!(warnings.is_empty(), "{}: {warnings:?}", e.id);
         }
+    }
+
+    /// 0.11.3 (audit DM-08): a temperature change on a 3D solid in stress was left out with only
+    /// a warning; the solve refuses it now, naming it, for modelled and meshed solids alike.
+    #[test]
+    fn thermal_loads_on_a_3d_solid_in_stress_are_refused_not_dropped() {
+        use crate::model::{Load, LoadKind, Target};
+        for id in ["bracket3d", "elbow"] {
+            let mut m = crate::examples::get(id).unwrap();
+            let lid = m.next;
+            m.next += 1;
+            m.loads.push(Load { case: 0, id: lid, at: Target::Body, kind: LoadKind::Warming { dt: 50.0 } });
+            assert!(m.check().is_ok(), "{id}");
+            let e = crate::solve_for(&m, None).unwrap_err();
+            assert!(e.contains(&format!("load {lid} (a temperature change)")) && e.contains("not solved yet"), "{id}: {e}");
+            assert!(crate::solve(&m).is_err(), "{id}");
+        }
+        // A 2D part still solves its thermal stress.
+        assert!(crate::solve_for(&crate::examples::get("hotplate").unwrap(), None).is_ok());
     }
 
     #[test]
