@@ -68,6 +68,7 @@ fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, Stri
     if !m.refs.is_empty() && (m.volume.is_none() || !m.parts.is_empty()) {
         return Err("Reference points, springs and point masses act on meshed solids: mesh the solid (step 4) first.".into());
     }
+    sets::refuse_empty(m)?;
     Ok(match sets::expand(m) {
         Some(x) => std::borrow::Cow::Owned(x),
         None => std::borrow::Cow::Borrowed(m),
