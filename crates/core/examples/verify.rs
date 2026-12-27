@@ -8,10 +8,11 @@ fn main() {
     let build = if cfg!(debug_assertions) { "debug" } else { "release" };
     println!("Source commit `{commit}` · platform {}-{} · {build} build · Rust engine `datum-core` {}.\n", std::env::consts::OS, std::env::consts::ARCH, env!("CARGO_PKG_VERSION"));
     println!("Every row was solved by Datum Mesh's engine and compared with a known answer. The same checks run as tests (`cargo test`, `bench.rs`) and in the app (Help › Verification). SI units.\n");
-    println!("| # | Benchmark | Quantity | Datum Mesh | Reference | Error | Source | |");
-    println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    // 0.11.3: each row's tolerance (the error it must stay within) beside its error.
+    println!("| # | Benchmark | Quantity | Datum Mesh | Reference | Error | Tolerance | Source | |");
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- | --- |");
     for r in &rows {
-        println!("| {} | {} | {} | {:.6e} | {:.6e} | {:.1e} | {} | {} |", r.bench, r.name, r.quantity, r.result, r.reference, r.error, r.source, if r.pass { "pass" } else { "FAIL" });
+        println!("| {} | {} | {} | {:.6e} | {:.6e} | {:.1e} | {:.0e} | {} | {} |", r.bench, r.name, r.quantity, r.result, r.reference, r.error, r.tolerance, r.source, if r.pass { "pass" } else { "FAIL" });
     }
     println!("\n{} of {} checks pass.", rows.iter().filter(|r| r.pass).count(), rows.len());
     println!("\n## Failed\n");

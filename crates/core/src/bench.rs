@@ -3502,6 +3502,12 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
     v
 }
 
+/// The benchmarks there are (0.11.3): `run` must give rows for each of 1 to this, and at least
+/// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
+/// new benchmark; lowering either means a check was taken out, which a release must say.
+pub const BENCHMARKS: u32 = 48;
+pub const ROWS_AT_LEAST: usize = 471;
+
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
     v.extend(simply_supported());
@@ -4514,7 +4520,11 @@ mod tests {
     #[test]
     fn every_benchmark_is_within_its_tolerance() {
         let rows = super::run();
-        assert!(rows.len() >= 12);
+        // 0.11.3 (audit DM-15): every benchmark up to the highest, and at least as many rows as
+        // the last record, so none can vanish with no failing test (it checked 1–25 only).
+        eprintln!("{} rows", rows.len());
+        assert!(rows.len() >= super::ROWS_AT_LEAST, "{} rows, the record had {}", rows.len(), super::ROWS_AT_LEAST);
+        assert_eq!(rows.iter().map(|r| r.bench).max(), Some(super::BENCHMARKS), "a benchmark past {} has no number here: raise BENCHMARKS", super::BENCHMARKS);
         for r in &rows {
             assert!(r.pass, "benchmark {} {}: {} gave {} against {} (error {:.2e})", r.bench, r.name, r.quantity, r.result, r.reference, r.error);
             // Convergence: finer meshes, and the error falls from the coarsest to the finest.
@@ -4523,7 +4533,7 @@ mod tests {
                 assert!(b[1] < a[1], "{}: {:?}", r.quantity, r.steps);
             }
         }
-        for b in 1..=25 {
+        for b in 1..=super::BENCHMARKS {
             assert!(rows.iter().any(|r| r.bench == b), "benchmark {b} has no rows");
         }
     }
