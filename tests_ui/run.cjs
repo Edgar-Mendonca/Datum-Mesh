@@ -2344,6 +2344,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   // Every word the window can show is in its bundle (help, dialogs, menus, messages).
   const bundle = fs.readdirSync(path.join(root, "assets")).filter(f => /\.(js|html|css)$/.test(f)).map(f => fs.readFileSync(path.join(root, "assets", f), "utf8")).join("\n") + fs.readFileSync(path.join(root, "index.html"), "utf8");
   check("the window's code and help name no commercial product", NAMES.length > 30 && named(bundle).length === 0 && named("Opened in Abaqus.").length === 1 && named("excellent").length === 0, named(bundle).join());
+  // 0.11.4 (found in the real app): a modelled example in bricks is meshed by our own mesher, so
+  // the words while it opens name neither mesher.
+  check("opening a modelled example says the solids are meshed, not that Gmsh meshes them (0.11.4)", bundle.includes("Opening the example (meshing the solids)") && !bundle.includes("meshing with Gmsh") && !bundle.includes("meshing it with Gmsh"));
 
   await b.close(); srv.close();
   console.log(failed ? `\n${failed} check(s) failed` : "\nall UI checks passed");

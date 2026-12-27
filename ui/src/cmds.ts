@@ -24,9 +24,10 @@ export const C = {
   importMesh: (unit: number, path: string | null = null) => D.keepChanges(() => loadOut("import_mesh", { path, unit }).then(o => { if (o) { import("./plane3").then(p => p.setPlane("3d")); toast(`Imported ${o.m.volume?.elements.toLocaleString()} ${o.m.volume?.kind}; ${o.m.volume?.faces.length} faces found. Put supports and loads on them (Loads tab, then click a face).`, true); setTimeout(fit, 60); } })),
   openPath: (path: string) => D.keepChanges(() => loadOut("open", { path }).then(o => { if (o) { fresh3d(); setTimeout(fit, 60); } })),
   newModel: (example: string | null, analysis: Analysis = "frame") => D.keepChanges(() => {
-    // A modelled example is meshed by Gmsh as it opens (0.9.1: followed in the bottom panel).
+    // A modelled example is meshed as it opens (0.9.1: followed in the bottom panel): by Gmsh in
+    // tetrahedra, or in bricks by our own mesher (0.11.4), so the words name neither.
     const gm = !!example?.startsWith("m-");
-    if (gm) { beginRun("Opening the example (meshing with Gmsh)"); toast("Opening the example: meshing it with Gmsh…", true); }
+    if (gm) { beginRun("Opening the example (meshing the solids)"); toast("Opening the example: meshing its solids…", true); }
     return loadOut("new_model", { example, analysis }).then(o => { if (gm) endRun(!!o); if (o) { fresh3d(); setTimeout(fit, 60); } });
   }),
   print: () => setBackstage("print"),
