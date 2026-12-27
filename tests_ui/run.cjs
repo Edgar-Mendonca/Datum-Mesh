@@ -818,6 +818,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const bf = await lastOp();
   check("a support goes on the back face with a button", !!bf?.Add?.item?.Support && bf.Add.item.Support.at.on === "end" && bf.Add.item.Support.at.front === false, JSON.stringify(bf));
   await p.keyboard.press("Escape");
+  // 0.11.3 (audit DM-08): the solver left thermal loads on 3D solids out; the ribbon no longer offers them.
+  check("a 3D solid in stress offers no Temperature Change, Edge Temperature or Convection (thermal stress in 3D comes later)", !(await p.$('.ribbon button:has-text("Temperature Change")')) && !(await p.$('.ribbon button:has-text("Edge Temperature")')) && !(await p.$('.ribbon button:has-text("Convection")')) && !!(await p.$('.ribbon button:has-text("Pressure")')));
   await p.click('.planebar button:text-is("Finish Editing")'); await p.waitForTimeout(250);
   await p.evaluate(() => { window.__solveKey = "bracket3d_results"; });
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
@@ -1019,6 +1021,11 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const tsd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
   check("a part's steps offer linear, elastic-plastic and (axisymmetric or plane strain) large deformation and crushing in time, not frame-only kinds", tsd.length === 4 && tsd[1].startsWith("Elastic-plastic") && tsd[2].startsWith("Large deformation") && tsd[3].startsWith("Crushing in time") && (await p.textContent(".dlg")).includes("Add an elastic-plastic step"), tsd.join("|"));
+  check("one elastic-plastic step of a part says nothing about standing alone", !(await p.$(".dlg [data-t=step-alone]")));
+  // 0.11.3 (audit DM-01): a second nonlinear step of a part replaced the first; the dialog says so.
+  await p.evaluate(() => { const s = window.__cur.m.steps; window.__cur = { ...window.__cur, m: { ...window.__cur.m, steps: [...s, { ...s[0], id: 9001, name: "Unload" }] } }; });
+  await p.click('.dlg button:has-text("Add an elastic-plastic step")'); await p.waitForTimeout(250);
+  check("a second nonlinear step of a part is marked as not solved (it stands on its own)", ((await p.textContent(".dlg [data-t=step-alone]").catch(() => "")) ?? "").includes("stands on its own"));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
   await p.evaluate(() => { window.__solveKey = "tube_results"; document.activeElement?.blur?.(); });
   await p.keyboard.press("F5"); await p.waitForTimeout(500);
