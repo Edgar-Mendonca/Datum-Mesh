@@ -45,7 +45,7 @@ export const MetalYield = (p: { mm: Material; put: (x: Partial<Material>) => voi
   const iso = (on: boolean) => {
     if (!on) return setMetal({ johnson_cook: undefined });
     const a = p.mm.fy > 0 ? p.mm.fy : 250e6;
-    setMetal({ johnson_cook: { a, b: 0, n: 1, c: 0, rate0: 1, m: 1, t_room: 294, t_melt: 1800 } }, { fy: a });
+    setMetal({ johnson_cook: { a, b: 0, n: 1, c: 0, rate0: 1, m: 1, t_room: 293.15, t_melt: 1773.15 } }, { fy: a });
   };
   const kin = (k: Kin) => {
     const b = back();
@@ -56,8 +56,8 @@ export const MetalYield = (p: { mm: Material; put: (x: Partial<Material>) => voi
   return <>
     <label>Isotropic hardening<Help k="metals" /></label>
     <select data-metal="iso" value={jc() ? "jc" : "line"} onChange={e => iso(e.currentTarget.value === "jc")}>
-      <option value="line">A straight line: yield strength + hardening</option>
-      <option value="jc">Johnson–Cook: (A + B εᵖⁿ)(1 + C ln ε̇*)(1 − T*ᵐ)</option>
+      <option value="line">Straight line (above)</option>
+      <option value="jc">Johnson–Cook</option>
     </select>
     <Show when={jc()}>{j => <>
       <F l="A (yield at no plastic strain)" q="stress" v={j().a} set={a => setJc({ a })} />
@@ -68,14 +68,14 @@ export const MetalYield = (p: { mm: Material; put: (x: Partial<Material>) => voi
       <Nf k="jc-m" l="m (temperature)" v={j().m} set={m => setJc({ m })} />
       <F l="Room temperature" q="temp" v={j().t_room} set={t_room => setJc({ t_room })} />
       <F l="Melting temperature" q="temp" v={j().t_melt} set={t_melt => setJc({ t_melt })} />
-      <span /><p class="muted small" data-metal="jc-note">A is also the yield strength (safety factor). In a step without time the rate factor is 1 (ε̇* = 1); crushing in time takes each point's plastic strain rate. The temperature term is at the room temperature (T* = 0): no temperature field is solved with the stresses yet. The hardening line above is not used.</p>
+      <span /><p class="muted small" data-metal="jc-note">σy = (A + B εᵖⁿ)(1 + C ln ε̇*)(1 − T*ᵐ). A is also the yield strength (safety factor). In a step without time the rate factor is 1 (ε̇* = 1); crushing in time takes each point's plastic strain rate. The temperature term is at the room temperature (T* = 0): no temperature field is solved with the stresses yet. The hardening line above is not used.</p>
     </>}</Show>
     <label>Kinematic hardening</label>
     <select data-metal="kin" value={kinOf(back())} onChange={e => kin(e.currentTarget.value as Kin)}>
       <option value="none">None</option>
       <option value="prager">Linear (Prager)</option>
-      <option value="af">One nonlinear back stress (Armstrong–Frederick)</option>
-      <option value="chaboche">Several back stresses (Chaboche)</option>
+      <option value="af">Armstrong–Frederick</option>
+      <option value="chaboche">Chaboche (2 or 3)</option>
     </select>
     <For each={back()}>{(b, i) => <>
       <F l={back().length > 1 ? `C${i() + 1}` : "C"} q="modulus" v={b.c} set={c => setBack(i(), { c })} />
@@ -85,7 +85,7 @@ export const MetalYield = (p: { mm: Material; put: (x: Partial<Material>) => voi
       <span /><p class="ibtns"><button class="btn sm" data-metal="add-back" disabled={back().length >= 3} onClick={() => setMetal({ back: [...back(), { c: 1e9, gamma: 0 }] })}>Add a back stress</button><button class="btn sm" disabled={back().length <= 2} onClick={() => setMetal({ back: back().slice(0, -1) })}>Remove the last</button></p>
     </Show>
     <Show when={back().length}>
-      <span /><p class="muted small" data-metal="kin-note">Each back stress β grows by ⅔ C dεᵖ − γ β dεᵖ (γ = 0: linear) and saturates at C/γ; the yield surface moves with their sum (the Bauschinger effect). Up to three. Used by the nonlinear steps of parts and solids; crushing in time refuses back stresses.</p>
+      <span /><p class="muted small" data-metal="kin-note">Armstrong–Frederick: one nonlinear back stress; Chaboche: several summed. Each back stress β grows by ⅔ C dεᵖ − γ β dεᵖ (γ = 0: linear) and saturates at C/γ; the yield surface moves with their sum (the Bauschinger effect). Up to three. Used by the nonlinear steps of parts and solids; crushing in time refuses back stresses.</p>
     </Show>
   </>;
 };

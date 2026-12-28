@@ -3506,7 +3506,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
 pub const BENCHMARKS: u32 = 51;
-pub const ROWS_AT_LEAST: usize = 552;
+pub const ROWS_AT_LEAST: usize = 581;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
