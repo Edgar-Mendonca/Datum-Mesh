@@ -4,7 +4,7 @@
 // deformed shape, mesh lines, min/max markers, a probe that reads any point, the legend, the
 // results tables and the mesh statistics. The engine computes every value; this only draws them.
 import { legendFolded, setLegendFolded } from "./store";
-import { For, Show, createMemo, createEffect, createSignal, createRoot, on } from "solid-js";
+import { For, Show, createMemo, createEffect, createSignal, createRoot, on, lazy } from "solid-js";
 import { Pt, P3, Mesh, PartResults, PlaneResults, Field, num, clean } from "./api";
 import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, meshStale, view, setView, themeTick, modes, modeSel, modeOn, phase, modesStale, solvedFor } from "./store";
 import { modeAmp } from "./modes";
@@ -40,6 +40,8 @@ export const FIELDS: FieldDef[] = [
   { key: "uz", name: "Displacement in z", short: "uz", q: "len", nodal: true },
   // 3D heat (0.3.4).
   { key: "qz", name: "Heat flux in z", short: "qz", q: "flux", heat: true },
+  // 0.11.9: each element's estimated error (%): the error the whole result would have if every element were like it.
+  { key: "err", name: "Estimated error (%)", short: "err %", q: "ratio" },
 ];
 const SOLID = ["vm", "s1", "s3", "sx", "sy", "sz", "txy", "tyz", "tzx", "umag", "ux", "uy", "uz", "sf"];
 /** In a turned (axisymmetric) solid x is the radius and y the axis: the results are named so. */
@@ -50,10 +52,10 @@ export const fieldDef = (key: string): FieldDef => named(FIELDS.find(x => x.key 
 /** The results an analysis has; a part solved with thermal stress also has its temperatures. */
 export const fieldsFor = (a: string) => {
   if (a === "solidheat") return ["t", "qmag", "qx", "qy", "qz"].map(k => FIELDS.find(f => f.key === k)!);
-  if (a === "solid") { const s = solidRes(); return [...SOLID, ...(s?.kind === "solid" && s.fields.some(f => f.key === "peeq") ? ["peeq"] : []), ...(s?.kind === "solid" && s.fields.some(f => f.key === "cp") ? ["cp"] : [])].map(k => FIELDS.find(f => f.key === k)!).map(f => f.key === "sz" ? { ...f, name: "Stress σz" } : f); }
+  if (a === "solid") { const s = solidRes(); return [...SOLID, ...(s?.kind === "solid" && s.fields.some(f => f.key === "peeq") ? ["peeq"] : []), ...(s?.kind === "solid" && s.fields.some(f => f.key === "cp") ? ["cp"] : []), ...(s?.kind === "solid" && s.accuracy ? ["err"] : [])].map(k => FIELDS.find(f => f.key === k)!).map(f => f.key === "sz" ? { ...f, name: "Stress σz" } : f); }
   const r = partRes(), warm = a !== "heat" && r?.kind === "plane" && r.fields.some(f => f.key === "t");
-  const plastic = r?.kind === "plane" && r.fields.some(f => f.key === "peeq");
-  return FIELDS.filter(f => !["s3", "tyz", "tzx", "uz", "qz", "cp"].includes(f.key) && (f.key !== "peeq" || plastic) && (a === "heat" ? f.heat : (!f.heat || (warm && f.key === "t")) && (!f.strain || a === "strain" || a === "axi"))).map(f => named(f, a));
+  const plastic = r?.kind === "plane" && r.fields.some(f => f.key === "peeq"), err = r?.kind === "plane" && !!r.accuracy;
+  return FIELDS.filter(f => !["s3", "tyz", "tzx", "uz", "qz", "cp"].includes(f.key) && (f.key !== "peeq" || plastic) && (f.key !== "err" || err) && (a === "heat" ? f.heat : (!f.heat || (warm && f.key === "t")) && (!f.strain || a === "strain" || a === "axi"))).map(f => named(f, a));
 };
 /** The field being shown: the one picked, if the analysis has it, else the first. */
 export const curField = (): FieldDef => { const list = fieldsFor(partRes()?.kind === "heat" ? "heat" : model()?.analysis ?? "stress"); return list.find(f => f.key === show().field) ?? list[0]; };
@@ -391,6 +393,9 @@ export const ColourBar = (p: { d: FieldDef; range: [number, number] | null; colo
   }}</Show>
 );
 
+/** 0.11.9: the accuracy line under the balance (accuracy.tsx, loaded with the first result that has one). */
+export const AccLine = lazy(() => import("./accuracy").then(k => ({ default: k.AccLine })));
+
 export const PartLegend = () => {
   const r = () => partRes();
   const d = () => curField();
@@ -413,9 +418,10 @@ export const PartLegend = () => {
             <label class="chk"><input type="checkbox" checked={show().deformed} onChange={e => setShow({ ...show(), deformed: e.currentTarget.checked })} />Deformed shape</label>
             <Show when={show().deformed}><span class="muted">{deformOf(r()) > 0 ? `× ${num(deformOf(r()), 3)}` : "nothing moves"}</span><input type="range" min="0" max="5" step="0.1" value={show().scale} onInput={e => setShow({ ...show(), scale: +e.currentTarget.value })} title="Exaggeration" /></Show>
           </Show>
-          <span class="muted">{r()!.mesh.tris.length.toLocaleString()} elements · {r()!.mesh.nodes.length.toLocaleString()} nodes</span>
+          <span class="muted">{r()!.mesh.tris.length.toLocaleString()} elements · {(r()!.mesh.nodes.length - (r()!.mesh.split?.length ?? 0)).toLocaleString()} nodes</span>
         </div>
         <div class="eqline" classList={{ bad: r()!.imbalance > 1e-6 }}><Icon n={r()!.imbalance > 1e-6 || (r() as PlaneResults).unchecked ? "info" : "check"} /><span>{(r() as PlaneResults).unchecked ? "Balance " + (r() as PlaneResults).unchecked : r()!.kind === "heat" ? (r()!.imbalance > 1e-6 ? "Heat in and out do not balance" : "Heat balance: what flows in flows out") : r()!.imbalance > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
+        <Show when={(r() as PlaneResults).accuracy}>{a => <AccLine a={a()} />}</Show>
       </div>
     </Show>
   );

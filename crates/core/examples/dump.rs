@@ -187,6 +187,8 @@ fn main() {
         "portal_results": sent(&datum_core::solve(&examples::get("portal").unwrap()).unwrap()),
         "truss_results": sent(&datum_core::solve(&examples::get("truss").unwrap()).unwrap()),
         "bracket_results": sent(&datum_core::solve(&examples::get("bracket").unwrap()).unwrap()),
+        // 0.11.9: the bracket refined by itself to a target error.
+        "bracket_adapt_results": sent(&datum_core::solve(&{ let mut m = examples::get("bracket").unwrap(); m.mesh.adapt = Some(datum_core::model::Adapt { target: 0.004, passes: 4 }); m }).unwrap()),
         "fin_results": sent(&datum_core::solve(&examples::get("fin").unwrap()).unwrap()),
         "bracket_mesh": sent(&mesh::mesh(&examples::get("bracket").unwrap()).unwrap()),
         "library": materials::library(),

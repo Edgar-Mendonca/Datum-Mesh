@@ -4,10 +4,10 @@
 import { legendFolded, setLegendFolded } from "./store";
 import { showMesh } from "./study";
 import { Show, createEffect, createMemo, createSignal } from "solid-js";
-import { Model, SpaceMember, SpaceResults, num, isSolidA, solidDisp } from "./api";
+import { Model, SpaceMember, SpaceResults, SolidResults, num, isSolidA, solidDisp } from "./api";
 import { solved, model, spaceRes, solidRes, stale, show, opts, setView, tool, act, setSel, solvedFor } from "./store";
 import { defaultLoad, defaultSupport } from "./panels";
-import { palette, curField, fieldsFor, rangeOf, ColourBar, shownVals, solidMask, allShown, shownSet, setShownSet } from "./parts";
+import { palette, curField, fieldsFor, rangeOf, ColourBar, shownVals, solidMask, allShown, shownSet, setShownSet, AccLine } from "./parts";
 import { fmt, unit, Q } from "./units";
 import { setPlane, plane, solid } from "./plane3";
 import { C, imbalanceOf } from "./cmds";
@@ -146,6 +146,7 @@ export const SolidLegend = () => {
           <Show when={cut().axis !== "off"}><input type="range" min="0" max="1" step="0.01" value={cut().at} onInput={e => setCut({ ...cut(), at: +e.currentTarget.value })} title="Where the plane cuts, across the part" /></Show></div></Show>
         <div><b>Mesh</b><span>{model()?.parts?.length ? `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "10-node" : "4-node"} tetrahedra, ${model()!.parts!.length} parts` : model()?.volume ? `${r()!.elements.toLocaleString()} ${model()!.volume!.kind}, ${model()!.volume!.source === "geometry" ? "from the solids" : "imported"}` : `${r()!.elements.toLocaleString()} ${r()!.order === 2 ? "18-node" : "6-node"} wedges, ${r()!.layers} ${r()!.layers === 1 ? "layer" : "layers"}`}</span></div>
         <div class="eqline" classList={{ bad: imbalanceOf(r()!) > 1e-6 }}><Icon n={imbalanceOf(r()!) > 1e-6 ? "info" : "check"} /><span>{hot() ? (imbalanceOf(r()!) > 1e-6 ? "Heat in and out do not balance" : "Heat balance: heat in equals heat out") : imbalanceOf(r()!) > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
+        <Show when={r()!.kind === "solid" && (r() as SolidResults).accuracy}>{a => <AccLine a={a()} />}</Show>
       </div>
     </Show>
   );

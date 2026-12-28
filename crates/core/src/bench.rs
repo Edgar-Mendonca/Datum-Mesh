@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 52;
-pub const ROWS_AT_LEAST: usize = 640;
+pub const BENCHMARKS: u32 = 53;
+pub const ROWS_AT_LEAST: usize = 666;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3561,6 +3561,259 @@ pub fn run() -> Vec<Check> {
     v.extend(metals());
     v.extend(element_choice());
     v.extend(materials_more());
+    v.extend(accuracy());
+    v
+}
+
+/// Benchmark 53 (0.11.9): proof on every result. The recovery-based error estimate (Zienkiewicz
+/// and Zhu 1987; superconvergent patch recovery, Zienkiewicz and Zhu 1992) against true errors:
+/// exactly zero where the elements are exact (patch tests in every element: uniform stress);
+/// the effectivity index θ = ‖e‖ estimated / ‖e‖ true on problems whose exact stresses are known
+/// (Lamé's thick cylinder in plane strain, axisymmetric and in 3D; the true error integrated
+/// against the exact field) and on the plate with a hole (the true error from a fine reference,
+/// ‖e‖² = ‖u‖² − ‖uₕ‖² by Galerkin orthogonality); the estimate falls as h^p (the rate of the
+/// energy-norm error for a smooth solution: Strang and Fix, *An Analysis of the Finite Element
+/// Method*, §3); refinement to a target error reaches it on the plate with a hole; and stresses
+/// kept apart where materials meet: a warmed two-material strip and two bars side by side
+/// stretched together keep each material's own exact stress at the interface.
+pub(crate) fn accuracy() -> Vec<Check> {
+    use crate::model::Adapt;
+    use crate::solids::tet::{grid, hex_grid};
+    let mut v = vec![];
+    let card = |r: &plane::PlaneResults| r.accuracy.clone().expect("an accuracy card");
+    let src_zz = "Zienkiewicz and Zhu (1987, 1992): σ* from patch recovery, ‖e‖² = ∫(σ* − σh)ᵀD⁻¹(σ* − σh)dV";
+    // Patch tests: a uniform stress is exact in every element, so σ* = σh and η = 0.
+    for (order, name) in [(1u8, "Patch test, uniform tension, 3-node triangles"), (2, "Patch test, uniform tension, 6-node triangles")] {
+        let (mut d, ids) = part(Analysis::Stress, 210e9, 0.3, vec![(Geom::rect(0.0, 0.0, 0.2, 0.1), false)]);
+        edge_support(&mut d, ids[0], 3, SupportKind::Roller);
+        edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+        edge_load(&mut d, ids[0], 1, LoadKind::Pressure { p: -50e6 });
+        d.m.mesh.order = order;
+        d.m.mesh.size = 0.03;
+        let r = plane::solve(&d.m).expect("patch");
+        v.push(check(53, name, "Estimated error η (1 + η; exact elements: 0)", "ratio", 1.0, 1.0 + card(&r).eta, 1e-9, "Uniform stress: every element exact"));
+    }
+    {
+        // A tube pulled along its axis (axisymmetric): σz uniform, the hoop strain linear in r.
+        let (mut d, ids) = part(Analysis::Axi, 210e9, 0.3, vec![(Geom::rect(0.05, 0.0, 0.1, 0.1), false)]);
+        edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+        edge_load(&mut d, ids[0], 2, LoadKind::Pressure { p: -50e6 });
+        d.m.mesh.size = 0.02;
+        let r = plane::solve(&d.m).expect("axi patch");
+        v.push(check(53, "Patch test, a tube pulled along its axis, axisymmetric 6-node triangles", "Estimated error η (1 + η; exact elements: 0)", "ratio", 1.0, 1.0 + card(&r).eta, 1e-9, "Uniform stress: every element exact"));
+    }
+    let block = |ms: crate::solids::tet::TetMesh| -> crate::solid::SolidResults {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0].rho = 0.0;
+        d.m.volume = Some(Box::new(ms));
+        let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+        for c in 0..3 {
+            let t = on(&d, &move |q: [f64; 3]| q[c].abs() < 1e-9);
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+        }
+        let end = on(&d, &|q| (q[0] - 0.2).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: end, kind: LoadKind::Traction { fx: 50e6, fy: 0.0, fz: 0.0, total: false } }));
+        crate::solids::tet::solve(&d.m).expect("block")
+    };
+    let cube = |p: [f64; 3]| [0.2 * p[0], 0.1 * p[1] + 0.08 * p[1] * (1.0 - p[1]) * p[0] * (1.0 - p[0]), 0.1 * p[2]];
+    for (name, ms) in [
+        ("Patch test, a block pulled, 4-node tetrahedra", grid([4, 2, 2], 1, cube)),
+        ("Patch test, a block pulled, 10-node tetrahedra", grid([4, 2, 2], 2, cube)),
+        ("Patch test, a block pulled, 8-node bricks", hex_grid([4, 2, 2], 1, cube)),
+        ("Patch test, a block pulled, 20-node bricks", hex_grid([4, 2, 2], 2, cube)),
+    ] {
+        let r = block(ms.expect("block mesh"));
+        v.push(check(53, name, "Estimated error η (1 + η; exact elements: 0)", "ratio", 1.0, 1.0 + r.accuracy.as_ref().expect("card").eta, 1e-8, "Uniform stress: every element exact"));
+    }
+    // Lamé's thick cylinder (a = 0.1, b = 0.2 m, 100 MPa inside), quarter, plane strain and
+    // axisymmetric (ends on rollers: plane strain too): the exact stresses everywhere.
+    let (a, b, pr) = (0.1f64, 0.2f64, 100e6f64);
+    let k = a * a / (b * b - a * a);
+    let lame_rt = |r2: f64| (pr * k * (1.0 - b * b / r2), pr * k * (1.0 + b * b / r2));
+    let quarter = |h: f64, order: u8| {
+        let q = (std::f64::consts::FRAC_PI_8).tan();
+        let ring = Geom::Poly { pts: vec![[a, 0.0], [b, 0.0], [0.0, b], [0.0, a]], bulge: vec![0.0, q, 0.0, -q] };
+        let (mut d, ids) = part(Analysis::Strain, 210e9, 0.3, vec![(ring, false)]);
+        edge_support(&mut d, ids[0], 0, SupportKind::Symmetry);
+        edge_support(&mut d, ids[0], 2, SupportKind::Symmetry);
+        edge_load(&mut d, ids[0], 3, LoadKind::Pressure { p: pr });
+        d.m.mesh.size = h;
+        d.m.mesh.order = order;
+        d
+    };
+    let exact_xy = |x: [f64; 2]| {
+        let r2 = x[0] * x[0] + x[1] * x[1];
+        let (sr, st) = lame_rt(r2);
+        let (c, sn) = (x[0] / r2.sqrt(), x[1] / r2.sqrt());
+        [sr * c * c + st * sn * sn, sr * sn * sn + st * c * c, (sr - st) * c * sn, 0.0]
+    };
+    let src_lame = "Lamé thick-cylinder stresses σr, σθ = pa²/(b²−a²)(1 ∓ b²/r²), integrated against the result";
+    for (order, sizes, name, p) in [(1u8, [0.025, 0.0125, 0.00625], "Thick cylinder (Lamé), plane strain, 3-node triangles", 1.0), (2, [0.05, 0.025, 0.0125], "Thick cylinder (Lamé), plane strain, 6-node triangles", 2.0)] {
+        let mut eta = vec![];
+        let mut theta = 0.0;
+        let mut steps = vec![];
+        for h in sizes {
+            let d = quarter(h, order);
+            let r = plane::solve(&d.m).expect("Lamé");
+            let c = card(&r);
+            let tru = plane::error_against(&d.m, &r, &exact_xy);
+            theta = (c.error / tru).sqrt();
+            steps.push([r.mesh.tris.len() as f64, (theta - 1.0).abs()]);
+            eta.push(c.eta);
+        }
+        v.push(with_steps(check(53, name, "Effectivity θ = ‖e‖ estimated / ‖e‖ true (finest mesh)", "ratio", 1.0, theta, 0.1, src_lame), steps));
+        let rate = (eta[1] / eta[2]).log2();
+        v.push(check(53, name, "Rate the estimate falls at as h halves (h^p)", "ratio", p, rate, 0.1, "Energy-norm error O(h^p) for a smooth solution (Strang and Fix, §3)"));
+    }
+    {
+        // The same cylinder turned: a ring section with its ends on rollers.
+        let (mut d, ids) = part(Analysis::Axi, 210e9, 0.3, vec![(Geom::rect(a, 0.0, b, 0.05), false)]);
+        edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+        edge_support(&mut d, ids[0], 2, SupportKind::Roller);
+        edge_load(&mut d, ids[0], 3, LoadKind::Pressure { p: pr });
+        d.m.mesh.size = 0.02;
+        let r = plane::solve(&d.m).expect("Lamé axi");
+        let nu = d.m.materials[0].nu;
+        let tru = plane::error_against(&d.m, &r, &|x| { let (sr, st) = lame_rt(x[0] * x[0]); [sr, nu * (sr + st), 0.0, st] });
+        v.push(check(53, "Thick cylinder (Lamé), axisymmetric 6-node triangles, ends on rollers", "Effectivity θ = ‖e‖ estimated / ‖e‖ true", "ratio", 1.0, (card(&r).error / tru).sqrt(), 0.15, src_lame));
+    }
+    {
+        // In 3D: the quarter cylinder 15 mm long, faces at z = 0 and 15 mm on rollers (plane strain).
+        let (a3, b3, p3) = (0.02f64, 0.04f64, 10e6f64);
+        let k3 = a3 * a3 / (b3 * b3 - a3 * a3);
+        let ring = |p: [f64; 3]| { let (r, th) = (a3 + (b3 - a3) * p[0], std::f64::consts::FRAC_PI_2 * p[1]); [r * th.cos(), r * th.sin(), 0.015 * p[2]] };
+        for (name, ms) in [("Thick cylinder (Lamé) in 3D, 10-node tetrahedra", grid([4, 8, 2], 2, ring)), ("Thick cylinder (Lamé) in 3D, 20-node bricks", hex_grid([4, 8, 2], 2, ring)), ("Thick cylinder (Lamé) in 3D, 4-node tetrahedra", grid([8, 16, 2], 1, ring)), ("Thick cylinder (Lamé) in 3D, 8-node bricks", hex_grid([8, 16, 2], 1, ring))] {
+            let mut d = Doc::new(Model::new(Analysis::Solid));
+            d.m.volume = Some(Box::new(ms.expect("ring")));
+            let nu = d.m.materials[0].nu;
+            let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+            for f in [&|p: [f64; 3]| p[0].abs() < 1e-9, &|p: [f64; 3]| p[1].abs() < 1e-9, &|p: [f64; 3]| p[2].abs() < 1e-9, &|p: [f64; 3]| (p[2] - 0.015).abs() < 1e-9] as [&dyn Fn([f64; 3]) -> bool; 4] {
+                let at = on(&d, f);
+                add_id(&mut d, Item::Support(Support { id: 0, at, kind: SupportKind::Symmetry }));
+            }
+            let inner = on(&d, &|p| ((p[0] * p[0] + p[1] * p[1]).sqrt() - a3).abs() < 1e-9);
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: inner, kind: LoadKind::Pressure { p: p3 } }));
+            let r = crate::solids::tet::solve(&d.m).expect("Lamé 3D");
+            let tru = crate::solids::tet::error_against(&d.m, &r, &|x| {
+                let r2 = x[0] * x[0] + x[1] * x[1];
+                let (sr, st) = (p3 * k3 * (1.0 - b3 * b3 / r2), p3 * k3 * (1.0 + b3 * b3 / r2));
+                let (c, sn) = (x[0] / r2.sqrt(), x[1] / r2.sqrt());
+                [sr * c * c + st * sn * sn, sr * sn * sn + st * c * c, nu * (sr + st), (sr - st) * c * sn, 0.0, 0.0]
+            })
+            .expect("true error");
+            // 20-node bricks: within 30 % (their true error here is 0.8 %, and the cubic fit's
+            // effectivity ranged 0.74 to 1.12 over three grids, measured); the rest within 20 %.
+            let tol = if name.contains("20-node") { 0.3 } else { 0.2 };
+            v.push(check(53, name, "Effectivity θ = ‖e‖ estimated / ‖e‖ true", "ratio", 1.0, (r.accuracy.as_ref().expect("card").error / tru).sqrt(), tol, src_lame));
+        }
+    }
+    // The plate with a hole (a = 10 mm, quarter 50 × 50 mm, 100 MPa): the true error from a fine
+    // reference by Galerkin orthogonality, and refinement to a target error.
+    let holed = |order: u8, h: f64| {
+        let (a, w) = (0.01, 0.05);
+        let quarter = Geom::Poly { pts: vec![[a, 0.0], [w, 0.0], [w, w], [0.0, w], [0.0, a]], bulge: vec![0.0, 0.0, 0.0, 0.0, -(std::f64::consts::FRAC_PI_8).tan()] };
+        let (mut d, ids) = part(Analysis::Stress, 210e9, 0.3, vec![(quarter, false)]);
+        edge_support(&mut d, ids[0], 0, SupportKind::Symmetry);
+        edge_support(&mut d, ids[0], 3, SupportKind::Symmetry);
+        edge_load(&mut d, ids[0], 1, LoadKind::Pressure { p: -100e6 });
+        d.m.mesh.size = h;
+        d.m.mesh.order = order;
+        d
+    };
+    let fine = card(&plane::solve(&holed(2, 0.0006).m).expect("reference"));
+    // ‖u‖² of the exact answer: the fine mesh's plus its own estimated error (it is under 0.1 %).
+    let uref = fine.energy + fine.error;
+    let src_go = "Galerkin orthogonality ‖e‖² = ‖u‖² − ‖uₕ‖² (load-driven), ‖u‖² from a fine 6-node mesh";
+    {
+        let r = plane::solve(&holed(2, 0.005).m).expect("plate");
+        let c = card(&r);
+        v.push(check(53, "Plate with a hole (a = 10 mm, quarter 50 mm, 100 MPa), 6-node triangles, 5 mm", "Effectivity θ = ‖e‖ estimated / ‖e‖ true", "ratio", 1.0, (c.error / (uref - c.energy)).sqrt(), 0.15, src_go));
+    }
+    for (order, name, target) in [(1u8, "Plate with a hole refined by itself to 2 %, 3-node triangles from 10 mm", 0.02), (2, "Plate with a hole refined by itself to 0.5 %, 6-node triangles from 10 mm", 0.005)] {
+        let mut d = holed(order, 0.01);
+        d.m.mesh.adapt = Some(Adapt { target, passes: 6 });
+        let r = plane::solve(&d.m).expect("refined");
+        let c = card(&r);
+        let steps: Vec<[f64; 2]> = c.passes.iter().map(|p| [p.elements as f64, p.eta]).collect();
+        v.push(with_steps(check(53, name, "Target reached within 6 passes (1 = yes)", "ratio", 1.0, if c.reached == Some(true) && c.passes.len() <= 6 && c.eta <= target { 1.0 } else { 0.0 }, 0.0, "Zienkiewicz and Zhu (1987) refinement: h_new = h(ē/‖e‖ₑ)^(1/p)"), steps));
+        if order == 1 {
+            // The refined mesh's true error against a fine 3-node reference (the same straight-sided hole edges).
+            let rf = card(&plane::solve(&holed(1, 0.0004).m).expect("reference"));
+            let tru = ((rf.energy + rf.error - c.energy) / (rf.energy + rf.error)).max(0.0).sqrt();
+            v.push(check(53, name, "True error of the refined mesh over the target (1 when under it; within 30 % over)", "ratio", 1.0, (tru / target).max(1.0), 0.3, src_go));
+        }
+    }
+    // Two materials: a strip of steel beside a strip of aluminium, held top and bottom, warmed
+    // 50 K: σy = −EᵢαᵢΔT in each, σx = 0, a jump at the interface.
+    {
+        let (mut d, ids) = part(Analysis::Stress, 210e9, 0.3, vec![(Geom::rect(0.0, 0.0, 0.1, 0.1), false), (Geom::rect(0.1, 0.0, 0.2, 0.1), false)]);
+        let mut al = d.m.materials[0].clone();
+        al.id = 0;
+        al.name = "Aluminium".into();
+        al.e = 70e9;
+        al.nu = 0.33;
+        al.alpha = 23e-6;
+        let alu = add_id(&mut d, Item::Material(al));
+        d.m.shapes[1].material = alu;
+        for s in [ids[0], ids[1]] {
+            edge_support(&mut d, s, 0, SupportKind::Roller);
+            edge_support(&mut d, s, 2, SupportKind::Roller);
+        }
+        add_id(&mut d, Item::Support(Support { id: 0, at: Target::Point { x: 0.0, y: 0.0 }, kind: SupportKind::Fixed }));
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Warming { dt: 50.0 } }));
+        d.m.mesh.size = 0.02;
+        d.m.mesh.order = 1;
+        let r = plane::solve(&d.m).expect("two strips");
+        let (st, al) = (&d.m.materials[0], d.m.materials.iter().find(|x| x.id == alu).unwrap());
+        // Each side's value at the interface's nodes: by the material of the elements on them.
+        let sy = r.field("sy");
+        let side = |mat: u32| -> f64 {
+            let mut v = vec![];
+            for (k, t) in r.mesh.tris.iter().enumerate() {
+                if r.mesh.mat[k] == mat {
+                    v.extend(t.iter().filter(|&&q| (r.mesh.nodes[q as usize][0] - 0.1).abs() < 1e-9).map(|&q| sy.v[q as usize]));
+                }
+            }
+            v.iter().sum::<f64>() / v.len().max(1) as f64
+        };
+        let name = "Steel and aluminium strips side by side, held top and bottom, warmed 50 K";
+        let src = "Each strip on its own: σy = −EαΔT, σx = 0 (exact in the elements)";
+        v.push(check(53, name, "σy at the interface, steel side −E₁α₁ΔT", "stress", -st.e * st.alpha * 50.0, side(st.id), 1e-6, src));
+        v.push(check(53, name, "σy at the interface, aluminium side −E₂α₂ΔT", "stress", -al.e * al.alpha * 50.0, side(alu), 1e-6, src));
+        v.push(check(53, name, "Estimated error η (1 + η: materials kept apart, so 0)", "ratio", 1.0, 1.0 + card(&r).eta, 1e-6, src_zz));
+    }
+    {
+        // Two bars side by side in 3D (y < 0.05 steel, above aluminium), their end moved together.
+        let (l, h, dl) = (0.2, 0.05, 1e-4);
+        let mut ms = grid([8, 4, 2], 2, |q| [l * q[0], 2.0 * h * q[1], h * q[2]]).expect("bars");
+        ms.bodies = vec!["Bar1".into(), "Bar2".into()];
+        ms.el_body = ms.tets.iter().map(|el| u32::from(el.iter().take(4).map(|&n| ms.nodes[n as usize][1]).sum::<f64>() / 4.0 > h)).collect();
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0].nu = 0.0;
+        d.m.materials[0].rho = 0.0;
+        let (e1, e2) = (d.m.materials[0].e, 70e9);
+        let al = Material { id: 0, name: "Aluminium".into(), e: e2, nu: 0.0, rho: 0.0, ..d.m.materials[0].clone() };
+        let alu = add_id(&mut d, Item::Material(al));
+        ms.material = d.m.materials[0].id;
+        d.m.volume = Some(Box::new(ms));
+        d.apply(crate::doc::Op::BodyMaterial { body: "Bar2".into(), material: alu }).expect("material");
+        let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+        for c in 0..3 {
+            let t = on(&d, &move |q: [f64; 3]| q[c].abs() < 1e-9);
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+        }
+        let end = on(&d, &|q| (q[0] - l).abs() < 1e-9);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: end, kind: LoadKind::Settlement { dx: dl, dy: 0.0, dz: 0.0 } }));
+        let r = crate::solids::tet::solve(&d.m).expect("bars side by side");
+        let ix = r.fields.iter().position(|f| f.key == "sx").unwrap();
+        let at_iface = |hi: bool| r.volume.nodes.iter().zip(&r.volume.v[ix]).enumerate().filter(|(_, (p, _))| (p[1] - h).abs() < 1e-9 && p[0] > 0.01 && p[0] < l - 0.01).filter(|(i, _)| (*i >= r.nodes) == hi).map(|(_, (_, s))| *s).fold(0.0, f64::max);
+        let name = "Steel and aluminium bars side by side in 3D (10-node tetrahedra), the end moved 0.1 mm";
+        let src = "Bars in parallel, ν = 0: σx = Eᵢδ/L in each (exact)";
+        let lo_hi = [at_iface(false), at_iface(true)];
+        v.push(check(53, name, "σx at the interface, steel side E₁δ/L", "stress", e1 * dl / l, lo_hi.iter().copied().fold(0.0, f64::max), 1e-6, src));
+        v.push(check(53, name, "σx at the interface, aluminium side E₂δ/L", "stress", e2 * dl / l, lo_hi.iter().copied().fold(f64::INFINITY, f64::min), 1e-6, src));
+        v.push(check(53, name, "Estimated error η (1 + η: materials kept apart, so 0)", "ratio", 1.0, 1.0 + r.accuracy.as_ref().expect("card").eta, 1e-6, src_zz));
+    }
     v
 }
 
@@ -4957,6 +5210,9 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Bricks for several solids at once", why: "Element Type Automatic (0.11.5) meshes a design of more than one solid in tetrahedra and says why: where solids touch their meshes must share nodes, which bricks meshed solid by solid do not guarantee, and conforming multi-solid bricks are not built (benchmark 50)." },
         Gap { what: "Our bricks against Gmsh's own meshes in the ordinary tests", why: "Gmsh is a separate program, not installed where the tests run, so the side by side with its transfinite bricks and tetrahedra is a record run by hand (docs/verification/gmsh.md, 0.11.5); benchmark 50 compares our bricks with 10-node tetrahedra on structured grids instead, which are not Gmsh's meshes." },
         Gap { what: "Acceptance limits for the mesh quality metrics", why: "The quality report gives each metric's extremes, mean and histogram (0.11.4) and refuses only invalid meshes (inverted, repeated, faces on three elements); no limit on a metric is enforced, as published limits depend on each metric's definition and on the analysis." },
+        Gap { what: "The error estimate beyond linear static stress (0.11.9)", why: "The accuracy card (benchmark 53) is computed for linear static results of 2D parts and meshed 3D solids (tetrahedra and bricks, assemblies). Elastic-plastic, large-deformation and explicit results, heat conduction, frames and plates, and swept 3D solids (wedges) carry none: the recovery-based estimate in the energy norm is for linear elasticity, and the swept solids' wedges have no recovery built." },
+        Gap { what: "Refinement to a target error for 3D solids (0.11.9)", why: "Not built: 2D parts remesh themselves from each element's estimated error with our own mesher (benchmark 53); 3D solids are meshed by Gmsh or our hex mesher, which would need a background size field passed to the mesher, and bricks would need local refinement our mapped mesher does not do. The 3D card estimates the error and says where it is largest; refine there by hand (Finer Near a Face)." },
+        Gap { what: "The effectivity of the estimate on singular problems", why: "Benchmark 53 measures the estimate against true errors on smooth problems (Lamé, the plate with a hole): θ within 10 to 30 %. At a sharp inside corner the true error converges slower than h^p and the patch recovery is not superconvergent there; the card says when most of the error sits in a few elements, but its effectivity there is not measured." },
         Gap { what: "The incompatible-mode brick against CalculiX's C3D8I", why: "Their movements agree to rounding on regular meshes and by 4e-4 on a distorted one (the modes can be corrected for distortion in more than one published way; Datum Mesh's passes the patch test on distorted patches, benchmark 48). Their natural frequencies differ by 0.02 to 0.3 % even on a regular mesh, which is recorded, not resolved (docs/verification/calculix.md); Datum Mesh's are checked against a bar's exact frequencies (benchmark 48)." },
     ]
 }
@@ -5371,3 +5627,4 @@ mod tests {
         }
     }
 }
+

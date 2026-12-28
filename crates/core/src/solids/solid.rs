@@ -115,6 +115,10 @@ pub struct SolidResults {
     /// 0.11.1: the reference points' movements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<PointOut>,
+    /// 0.11.9: how far to trust the result (linear static solves of meshed solids): the
+    /// estimated error, the verdict and where the error is largest.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<Box<super::accuracy::Accuracy>>,
 }
 
 /// Explicit dynamics (0.9.0): through time, the largest movement and the energies. The results
@@ -947,6 +951,7 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
         contact: vec![],
         history: None,
         points: vec![],
+        accuracy: None,
     })
 }
 

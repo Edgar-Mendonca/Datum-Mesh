@@ -124,7 +124,7 @@ export const C = {
     finally { setSolving(false); }
   },
   /** Mesh settings: element size (0 = automatic), element order, local sizes. */
-  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string; auto: boolean; gmsh_limit: number }>) => {
+  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string; auto: boolean; gmsh_limit: number; adapt: { target: number; passes: number } | null }>) => {
     const m = model(); if (!m) return;
     return act({ SetSettings: { s: { analysis: m.analysis, units: m.units, grid: m.grid, thickness: m.thickness, mesh: { ...m.mesh, ...s } } } });
   },
@@ -160,7 +160,7 @@ const THERMAL = new Set(["Fixed temperature", "Heat flux", "Convection", "Heat g
 export const offered = (name: string) => !(model()?.analysis === "solid" && THERMAL.has(name));
 
 export const ALL_CMDS: [string, () => void, string?][] = [
-  ["Solve", () => C.solve(), "F5"], ["Natural frequencies and mode shapes", () => C.modes()], ["Buckling load factors and shapes", () => C.buckling()], ["Mesh the part", () => C.mesh()], ["Refine the mesh near an edge or point", () => C.tool("refine")], ["Quadratic elements (6-node)", () => C.meshSettings({ order: 2 })], ["Linear elements (3-node)", () => C.meshSettings({ order: 1 })], ["Automatic element size", () => C.meshSettings({ size: 0 })],
+  ["Solve", () => C.solve(), "F5"], ["Natural frequencies and mode shapes", () => C.modes()], ["Buckling load factors and shapes", () => C.buckling()], ["Mesh the part", () => C.mesh()], ["Refine the mesh near an edge or point", () => C.tool("refine")], ["Quadratic elements (6-node)", () => C.meshSettings({ order: 2 })], ["Linear elements (3-node)", () => C.meshSettings({ order: 1 })], ["Automatic element size", () => C.meshSettings({ size: 0 })], ["Refine to a target error", () => import("./accuracy").then(k => k.refineMenu({ x: innerWidth / 3, y: 150 }))], ["Estimated error", () => C.show({ field: "err", elem: true })],
   ["Von Mises stress", () => C.show({ field: "vm" })], ["Displacement", () => C.show({ field: "umag" })], ["Safety factor", () => C.show({ field: "sf" })], ["Temperature", () => C.show({ field: "t" })], ["Heat flux", () => C.show({ field: "qmag" })], ["Mesh lines on results", () => C.show({ mesh: !show().mesh })], ["Materials library", () => D.library()], ["Results table", () => setView("results")], ["Verification", () => D.verification()],
   ["Deflected shape", () => C.show({ deformed: !show().deformed })], ["Bending moment diagram", () => C.show({ diagram: "m" })], ["Shear force diagram", () => C.show({ diagram: "v" })], ["Axial force diagram", () => C.show({ diagram: "n" })],
   ["Reactions", () => C.show({ reactions: !show().reactions })], ["Utilisation colours", () => C.show({ util: !show().util })],

@@ -105,6 +105,11 @@ pub struct Mesh {
     /// The global element size used (m).
     pub size: f64,
     pub quality: Quality,
+    /// 0.11.9: results only. Where materials meet, each material past the first has nodes of its
+    /// own so the stresses on each side are kept apart: node `nodes.len() - split.len() + k`
+    /// copies mesh node `split[k]` (empty: no copies).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub split: Vec<u32>,
 }
 
 /// A piece of the outline between two inserted points: on which shape edge, and its arc if curved.
@@ -151,6 +156,186 @@ fn edge_points(g: &Geom, i: usize, h: f64) -> (Vec<[f64; 2]>, Option<([f64; 2], 
     }
 }
 
+/// 0.11.9: points along edge `i` spaced by a size that varies along it: ∫ ds / h(s) split into
+/// equal parts (each piece about as long as the size there), at least as many pieces as the
+/// uniform split gives at the edge's largest size.
+fn edge_points_sized(g: &Geom, i: usize, size: &dyn Fn([f64; 2]) -> f64, hmin: f64) -> (Vec<[f64; 2]>, Option<([f64; 2], f64)>) {
+    type At = Box<dyn Fn(f64) -> [f64; 2]>;
+    let (at, len, arc_of, least, closed): (At, f64, Option<([f64; 2], f64)>, usize, bool) = match g {
+        Geom::Circle { c, r } => {
+            let (c, r) = (*c, *r);
+            (Box::new(move |t: f64| { let a = t * std::f64::consts::TAU; [c[0] + r * a.cos(), c[1] + r * a.sin()] }), std::f64::consts::TAU * r, Some((c, r)), 24, true)
+        }
+        Geom::Poly { pts, bulge } => {
+            let (p, q) = (pts[i], pts[(i + 1) % pts.len()]);
+            let b = bulge.get(i).copied().unwrap_or(0.0);
+            if b == 0.0 {
+                (Box::new(move |t: f64| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]), (q[0] - p[0]).hypot(q[1] - p[1]), None, 1, false)
+            } else {
+                let (cen, r, a0, th) = arc(p, q, b);
+                let least = ((th.abs() / std::f64::consts::TAU * 32.0).ceil() as usize).max(2);
+                (Box::new(move |t: f64| { let a = a0 + th * t; [cen[0] + r * a.cos(), cen[1] + r * a.sin()] }), r * th.abs(), Some((cen, r)), least, false)
+            }
+        }
+    };
+    let k = ((4.0 * len / hmin.max(1e-12)).ceil() as usize).clamp(64, 20_000);
+    let mut cum = vec![0.0; k + 1];
+    for j in 0..k {
+        let mid = at((j as f64 + 0.5) / k as f64);
+        cum[j + 1] = cum[j] + len / k as f64 / size(mid).max(1e-12);
+    }
+    let n = (cum[k].ceil() as usize).clamp(least, 20_000);
+    let mut v = Vec::with_capacity(n + 1);
+    let mut j = 0;
+    for piece in 0..=n {
+        let want = cum[k] * piece as f64 / n as f64;
+        while j < k - 1 && cum[j + 1] < want {
+            j += 1;
+        }
+        let f = if cum[j + 1] > cum[j] { ((want - cum[j]) / (cum[j + 1] - cum[j])).clamp(0.0, 1.0) } else { 0.0 };
+        v.push(at((j as f64 + f) / k as f64));
+    }
+    // The ends exactly as given; a circle closed exactly (a gap lets the outside leak in).
+    if let Geom::Poly { pts, .. } = g {
+        v[0] = pts[i];
+        v[n] = pts[(i + 1) % pts.len()];
+    }
+    if closed {
+        v[n] = v[0];
+    }
+    (v, arc_of)
+}
+
+/// 0.11.9: element sizes over the part, from a solved mesh (a size at each of its nodes,
+/// interpolated linearly in its triangles), for refinement to a target error.
+#[derive(Clone, Debug, Default)]
+pub struct SizeField {
+    nodes: Vec<[f64; 2]>,
+    tris: Vec<[u32; 3]>,
+    h: Vec<f64>,
+    x0: [f64; 2],
+    cell: f64,
+    nx: usize,
+    ny: usize,
+    bins: Vec<Vec<u32>>,
+    pub min: f64,
+    pub max: f64,
+}
+
+impl SizeField {
+    /// From a mesh's triangles (their corners), a size at every node, graded so neighbouring
+    /// sizes differ by at most `grow` times the distance between them.
+    pub fn new(nodes: &[[f64; 2]], tris: &[[u32; 3]], h: Vec<f64>, grow: f64) -> SizeField {
+        let mut h = h;
+        // Grading: h_i ≤ h_j + grow·|x_i − x_j| along the mesh's edges, swept until settled.
+        for _ in 0..200 {
+            let mut changed = false;
+            for t in tris {
+                for k in 0..3 {
+                    let (a, b) = (t[k] as usize, t[(k + 1) % 3] as usize);
+                    let l = (nodes[a][0] - nodes[b][0]).hypot(nodes[a][1] - nodes[b][1]);
+                    if h[a] > h[b] + grow * l {
+                        h[a] = h[b] + grow * l;
+                        changed = true;
+                    }
+                    if h[b] > h[a] + grow * l {
+                        h[b] = h[a] + grow * l;
+                        changed = true;
+                    }
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
+        for p in nodes {
+            for c in 0..2 {
+                lo[c] = lo[c].min(p[c]);
+                hi[c] = hi[c].max(p[c]);
+            }
+        }
+        let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1e-12);
+        let cell = (span / (tris.len() as f64).sqrt().max(1.0)).max(span * 1e-4);
+        let (nx, ny) = (((hi[0] - lo[0]) / cell) as usize + 1, ((hi[1] - lo[1]) / cell) as usize + 1);
+        let mut bins = vec![vec![]; nx * ny];
+        for (k, t) in tris.iter().enumerate() {
+            let xs = t.map(|i| nodes[i as usize][0]);
+            let ys = t.map(|i| nodes[i as usize][1]);
+            let i0 = ((xs.iter().copied().fold(f64::INFINITY, f64::min) - lo[0]) / cell) as usize;
+            let i1 = (((xs.iter().copied().fold(f64::NEG_INFINITY, f64::max) - lo[0]) / cell) as usize).min(nx - 1);
+            let j0 = ((ys.iter().copied().fold(f64::INFINITY, f64::min) - lo[1]) / cell) as usize;
+            let j1 = (((ys.iter().copied().fold(f64::NEG_INFINITY, f64::max) - lo[1]) / cell) as usize).min(ny - 1);
+            for i in i0..=i1 {
+                for j in j0..=j1 {
+                    bins[i * ny + j].push(k as u32);
+                }
+            }
+        }
+        let min = h.iter().copied().fold(f64::INFINITY, f64::min);
+        let max = h.iter().copied().fold(0.0, f64::max);
+        SizeField { nodes: nodes.to_vec(), tris: tris.to_vec(), h, x0: lo, cell, nx, ny, bins, min, max }
+    }
+
+    /// The size at a point: interpolated in the triangle it lies in, else the nearest node's
+    /// within a few cells, else the largest size.
+    pub fn at(&self, p: [f64; 2]) -> f64 {
+        let ci = ((p[0] - self.x0[0]) / self.cell).floor();
+        let cj = ((p[1] - self.x0[1]) / self.cell).floor();
+        let mut near = (f64::INFINITY, self.max);
+        for ring in 0..3i64 {
+            for di in -ring..=ring {
+                for dj in -ring..=ring {
+                    if di.abs() != ring && dj.abs() != ring {
+                        continue;
+                    }
+                    let (i, j) = (ci as i64 + di, cj as i64 + dj);
+                    if i < 0 || j < 0 || i >= self.nx as i64 || j >= self.ny as i64 {
+                        continue;
+                    }
+                    for &k in &self.bins[i as usize * self.ny + j as usize] {
+                        let t = self.tris[k as usize].map(|q| q as usize);
+                        let [a, b, c] = t.map(|q| self.nodes[q]);
+                        let det = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+                        if det.abs() < 1e-300 {
+                            continue;
+                        }
+                        let l2 = ((p[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (p[1] - a[1])) / det;
+                        let l3 = ((b[0] - a[0]) * (p[1] - a[1]) - (p[0] - a[0]) * (b[1] - a[1])) / det;
+                        let l1 = 1.0 - l2 - l3;
+                        if ring == 0 && l1 >= -1e-9 && l2 >= -1e-9 && l3 >= -1e-9 {
+                            return l1 * self.h[t[0]] + l2 * self.h[t[1]] + l3 * self.h[t[2]];
+                        }
+                        for q in t {
+                            let d = (self.nodes[q][0] - p[0]).hypot(self.nodes[q][1] - p[1]);
+                            if d < near.0 {
+                                near = (d, self.h[q]);
+                            }
+                        }
+                    }
+                }
+            }
+            if near.0.is_finite() {
+                return near.1;
+            }
+        }
+        near.1
+    }
+
+    /// About how many triangles the sizes make over the field's own triangles.
+    pub fn count(&self) -> f64 {
+        self.tris
+            .iter()
+            .map(|t| {
+                let [a, b, c] = t.map(|q| self.nodes[q as usize]);
+                let area = ((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])).abs() / 2.0;
+                let h = t.iter().map(|&q| self.h[q as usize]).sum::<f64>() / 3.0;
+                area / (h * h * 0.43)
+            })
+            .sum()
+    }
+}
+
 fn dist_seg(p: [f64; 2], s: &Seg) -> f64 {
     if let Some((c, r)) = s.arc {
         // On the arc's circle and between the piece's ends.
@@ -190,6 +375,12 @@ pub fn auto_size(m: &Model) -> f64 {
 
 /// Mesh the model's shapes.
 pub fn mesh(m: &Model) -> Result<Mesh, String> {
+    mesh_sized(m, None)
+}
+
+/// Mesh the model's shapes, with element sizes from a size field (0.11.9: refinement to a target
+/// error) where one is given; the local sizes asked for still apply.
+pub fn mesh_sized(m: &Model, sf: Option<&SizeField>) -> Result<Mesh, String> {
     m.check()?;
     let solids: Vec<_> = m.shapes.iter().filter(|s| !s.hole).collect();
     if solids.is_empty() {
@@ -197,10 +388,14 @@ pub fn mesh(m: &Model) -> Result<Mesh, String> {
     }
     let bounds = m.bounds().ok_or("The part is empty.")?;
     let diag = (bounds[2] - bounds[0]).hypot(bounds[3] - bounds[1]);
-    let h = if m.mesh.size > 0.0 { m.mesh.size } else { auto_size(m) };
+    let h = match sf {
+        Some(f) => f.max,
+        None if m.mesh.size > 0.0 => m.mesh.size,
+        None => auto_size(m),
+    };
     // A rough element count before meshing: refuse sizes that would make millions of triangles.
     let area: f64 = solids.iter().map(|s| s.geom.area().abs()).sum();
-    if area / (h * h * 0.43) > MAX_ELEMENTS as f64 {
+    if sf.map(|f| f.count()).unwrap_or(area / (h * h * 0.43)) > MAX_ELEMENTS as f64 {
         return Err(format!("The element size is too small for this part: it would make over {} triangles. Use a larger size, and refine only where it matters.", MAX_ELEMENTS));
     }
     let local = |shape: u32, edge: u32| -> f64 {
@@ -208,10 +403,34 @@ pub fn mesh(m: &Model) -> Result<Mesh, String> {
     };
     let mut cdt: ConstrainedDelaunayTriangulation<Point2<f64>> = ConstrainedDelaunayTriangulation::new();
     let mut segs: Vec<Seg> = vec![];
-    let ins = |cdt: &mut ConstrainedDelaunayTriangulation<Point2<f64>>, p: [f64; 2]| cdt.insert(Point2::new(p[0], p[1])).map_err(|e| format!("A point of the outline could not be meshed: {e:?}"));
+    // 0.11.9: points closer than a billionth of the part are one point. Two shapes sharing an
+    // edge split it from opposite ends, so their points differed in the last digit and the
+    // triangulation kept both: a seam of slivers along the interface (dropped as flat), which cut
+    // the shapes apart there.
+    let snap_tol = diag * 1e-9;
+    let mut snapped: std::collections::HashMap<(i64, i64), spade::handles::FixedVertexHandle> = std::collections::HashMap::new();
+    let mut ins = |cdt: &mut ConstrainedDelaunayTriangulation<Point2<f64>>, p: [f64; 2]| {
+        let key = ((p[0] / snap_tol).round() as i64, (p[1] / snap_tol).round() as i64);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                if let Some(&v) = snapped.get(&(key.0 + dx, key.1 + dy)) {
+                    let q = cdt.vertex(v).position();
+                    if (q.x - p[0]).hypot(q.y - p[1]) <= snap_tol {
+                        return Ok(v);
+                    }
+                }
+            }
+        }
+        let v = cdt.insert(Point2::new(p[0], p[1])).map_err(|e| format!("A point of the outline could not be meshed: {e:?}"))?;
+        snapped.insert(key, v);
+        Ok::<_, String>(v)
+    };
     for s in &m.shapes {
         for e in 0..s.geom.edges() {
-            let (pts, arc) = edge_points(&s.geom, e, local(s.id, e as u32));
+            let (pts, arc) = match sf {
+                Some(f) => { let l = local(s.id, e as u32); edge_points_sized(&s.geom, e, &|p| f.at(p).min(l), f.min.min(l)) }
+                None => edge_points(&s.geom, e, local(s.id, e as u32)),
+            };
             let mut prev = ins(&mut cdt, pts[0])?;
             for w in pts.windows(2) {
                 let next = ins(&mut cdt, w[1])?;
@@ -242,7 +461,7 @@ pub fn mesh(m: &Model) -> Result<Mesh, String> {
     let max_area = h * h * 3f64.sqrt() / 4.0 * 1.3;
     // Triangles far smaller than the finest size asked for are left as they are (refinement could
     // otherwise chase slivers for ever); the bound must sit below the local sizes too.
-    let hmin = m.mesh.refine.iter().map(|r| r.size).fold(h, f64::min);
+    let hmin = m.mesh.refine.iter().map(|r| r.size).fold(sf.map(|f| f.min).unwrap_or(h), f64::min);
     let params = || RefinementParameters::<f64>::new()
         .with_angle_limit(AngleLimit::from_deg(m.mesh.min_angle.clamp(5.0, 33.0)))
         .with_max_allowed_area(max_area)
@@ -263,12 +482,12 @@ pub fn mesh(m: &Model) -> Result<Mesh, String> {
         _ => None,
     }).collect();
     const GROW: f64 = 0.2;
-    let size_at = |p: [f64; 2]| local_segs.iter().fold(h, |acc, (ss, sz)| {
+    let size_at = |p: [f64; 2]| local_segs.iter().fold(sf.map(|f| f.at(p)).unwrap_or(h), |acc, (ss, sz)| {
         // Far away the local size cannot matter: skip the distance work.
         let d = ss.iter().map(|s| { let mut s2 = *s; s2.arc = None; dist_seg(p, &s2) }).fold(f64::INFINITY, f64::min);
         acc.min(sz + GROW * d)
     });
-    if !local_segs.is_empty() {
+    if !local_segs.is_empty() || sf.is_some() {
         for _ in 0..60 {
             let mut add = vec![];
             for f in cdt.inner_faces() {
@@ -434,7 +653,7 @@ pub fn mesh(m: &Model) -> Result<Mesh, String> {
     // Point targets: the nearest mesh node (they were inserted as vertices, so it is exact).
     let points = targets.iter().filter_map(|p| nodes.iter().enumerate().take(if order == 2 { usize::MAX } else { nodes.len() }).min_by(|a, b| (a.1[0] - p[0]).hypot(a.1[1] - p[1]).total_cmp(&(b.1[0] - p[0]).hypot(b.1[1] - p[1]))).map(|(i, _)| (*p, i as u32))).collect();
     let quality = quality(&nodes, &tris);
-    Ok(Mesh { nodes, tris, order, mat, edges, points, size: h, quality })
+    Ok(Mesh { nodes, tris, order, mat, edges, points, size: h, quality, split: vec![] })
 }
 
 fn quality(nodes: &[[f64; 2]], tris: &[Vec<u32>]) -> Quality {

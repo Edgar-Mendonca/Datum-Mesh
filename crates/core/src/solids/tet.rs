@@ -1870,16 +1870,20 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
             points.push(super::solid::PointOut { id: r.id, at: r.at, u: [u[b], u[b + 1], u[b + 2]], turn: [u[b + 3], u[b + 4], u[b + 5]] });
         }
     }
-    // Stresses at each element's nodes, averaged by element volume.
+    // Stresses at each element's nodes, averaged by element volume over the elements of the same
+    // material (0.11.9: a node where materials meet has one value per material, `Split`).
     let refs = node_ref(ms.order);
-    let mut acc = vec![[0.0f64; 6]; nn];
-    let mut wsum = vec![0.0f64; nn];
+    let split = super::accuracy::Split::new(nn, &ms.tets, |e| mat_of(ms, e));
+    let nd = split.len();
+    let did = |e: usize, q: u32| split.id(q, mat_of(ms, e));
+    let mut acc = vec![[0.0f64; 6]; nd];
+    let mut wsum = vec![0.0f64; nd];
     // Each node's yield stress, for the safety factor: the lowest of its elements' (0.6.0).
-    let mut fy_node = vec![f64::INFINITY; nn];
-    for (el, p) in ms.tets.iter().zip(&el_props) {
+    let mut fy_node = vec![f64::INFINITY; nd];
+    for (e, (el, p)) in ms.tets.iter().zip(&el_props).enumerate() {
         for &q in el {
             if p[2] > 0.0 {
-                fy_node[q as usize] = fy_node[q as usize].min(p[2]);
+                fy_node[did(e, q)] = fy_node[did(e, q)].min(p[2]);
             }
         }
     }
@@ -1902,12 +1906,13 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                 (super::hex::volume(&xyz).abs(), super::hex::nodal_stress(&xyz, lam, mu, modes.as_deref(), &d))
             })
             .collect();
-        for (el, (vol, st)) in ms.tets.iter().zip(per) {
+        for (e, (el, (vol, st))) in ms.tets.iter().zip(per).enumerate() {
             for (&q, s) in el.iter().zip(st) {
+                let n = did(e, q);
                 for r in 0..6 {
-                    acc[q as usize][r] += s[r] * vol;
+                    acc[n][r] += s[r] * vol;
                 }
-                wsum[q as usize] += vol;
+                wsum[n] += vol;
             }
         }
     }
@@ -1932,7 +1937,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                 Some(d) => super::elastic::stress_d(d, e),
                 None => [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]],
             };
-            let n = el[q] as usize;
+            let n = did(k, el[q]);
             for r in 0..6 {
                 acc[n][r] += s[r] * vol;
             }
@@ -1941,30 +1946,60 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
     }
     if let Some(p) = &pl {
         // Past yield or through large deformation: the solver's own stresses at the nodes.
-        for q in 0..nn {
-            acc[q] = p.stress[q];
-            wsum[q] = 1.0;
+        for i in 0..nd {
+            acc[i] = p.stress[split.base(i)];
+            wsum[i] = 1.0;
         }
     }
     let mut keys = vec!["ux", "uy", "uz", "umag", "sx", "sy", "sz", "txy", "tyz", "tzx", "vm", "s1", "s3", "sf"];
-    let mut all: Vec<Vec<f64>> = vec![Vec::with_capacity(nn); keys.len()];
-    for q in 0..nn {
-        let st = stress_set(acc[q].map(|v| v / wsum[q].max(1e-300)), if fy_node[q].is_finite() { fy_node[q] } else { 0.0 });
+    let mut all: Vec<Vec<f64>> = vec![Vec::with_capacity(nd); keys.len()];
+    for i in 0..nd {
+        let q = split.base(i);
+        let st = stress_set(acc[i].map(|v| v / wsum[i].max(1e-300)), if fy_node[i].is_finite() { fy_node[i] } else { 0.0 });
         let d = [u[3 * q], u[3 * q + 1], u[3 * q + 2]];
         for (c, v) in [d[0], d[1], d[2], dot(d, d).sqrt(), st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7], st[8], st[9]].iter().enumerate() {
             all[c].push(*v);
         }
     }
     let _ = principal;
+    let by_base = |v: &[f64]| (0..nd).map(|i| v[split.base(i)]).collect::<Vec<f64>>();
     if let Some(p) = pl.as_ref().filter(|p| !p.peeq.is_empty()) {
         keys.push("peeq");
-        all.push(p.peeq.clone());
+        all.push(by_base(&p.peeq));
     }
     if let Some((_, _, cp)) = &contact {
         keys.push("cp");
-        all.push(cp.clone());
+        all.push(by_base(cp));
     }
-    let (surface, ids) = surface(ms);
+    // 0.11.9: the accuracy card of a linear static result, and each element's estimated error.
+    let reach0 = ms.nodes.iter().map(|p| dot(*p, *p).sqrt()).fold(0.0, f64::max) + ms.size();
+    let bal = {
+        let scale = [applied.scale, applied.scale * reach0];
+        let fb = if scale[0] > 0.0 { (0..3).map(|k| (applied.sum[k] + reacted.sum[k]).abs()).fold(0.0, f64::max) / scale[0] } else { 0.0 };
+        let mo = if scale[1] > 0.0 { (3..6).map(|k| (applied.sum[k] + reacted.sum[k]).abs()).fold(0.0, f64::max) / scale[1] } else { 0.0 };
+        fb.max(mo)
+    };
+    let accuracy = if pl.is_none() && dynamic.is_none() {
+        let (card, err) = estimate(m, ms, &split, &u, bal)?;
+        let mut node_err = vec![0.0; nd];
+        let mut cnt = vec![0.0; nd];
+        for (e, el) in ms.tets.iter().enumerate() {
+            for &q in el {
+                node_err[did(e, q)] += err[e];
+                cnt[did(e, q)] += 1.0;
+            }
+        }
+        for (v, c) in node_err.iter_mut().zip(&cnt) {
+            *v /= f64::max(*c, 1.0);
+        }
+        keys.push("err");
+        all.push(node_err);
+        Some(Box::new(card))
+    } else {
+        None
+    };
+    let (surface, ids) = surface_split(ms, Some(&split));
+    let shown: Vec<[f64; 3]> = (0..nd).map(|i| ms.nodes[split.base(i)]).collect();
     let fields = keys
         .iter()
         .zip(&all)
@@ -1978,9 +2013,16 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                     imax = i;
                 }
             }
-            Field3 { key, min: v[imin], max: v[imax], at_min: ms.nodes[imin], at_max: ms.nodes[imax], v: ids.iter().map(|&n| v[n]).collect() }
+            Field3 { key, min: v[imin], max: v[imax], at_min: shown[imin], at_max: shown[imax], v: ids.iter().map(|&n| v[n]).collect() }
         })
         .collect();
+    let ids_base: Vec<usize> = ids.iter().map(|&n| split.base(n)).collect();
+    let ub = |i: usize| { let q = split.base(i); [u[3 * q], u[3 * q + 1], u[3 * q + 2]] };
+    let vtets: Vec<[u32; 4]> = {
+        let ct = corner_tets(ms);
+        let per = ct.len() / ms.tets.len().max(1);
+        ct.into_iter().enumerate().map(|(i, t)| t.map(|q| did(i / per.max(1), q) as u32)).collect()
+    };
     let size = ms.size();
     let umax = (0..nn).map(|q| (u[3 * q].powi(2) + u[3 * q + 1].powi(2) + u[3 * q + 2].powi(2)).sqrt()).fold(0.0, f64::max);
     if umax > 0.1 * size && pl.is_none() {
@@ -1992,7 +2034,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
     let mo = if scale[1] > 0.0 { (3..6).map(|k| (applied.sum[k] + reacted.sum[k]).abs()).fold(0.0, f64::max) / scale[1] } else { 0.0 };
     let quality = quality(ms);
     Ok(SolidResults {
-        disp: ids.iter().map(|&n| [u[3 * n], u[3 * n + 1], u[3 * n + 2]]).collect(),
+        disp: ids.iter().map(|&n| ub(n)).collect(),
         surface,
         fields,
         reactions,
@@ -2008,17 +2050,165 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
         order: ms.order,
         size: mean_edge(ms),
         quality,
-        volume: Volume { nodes: ms.nodes.clone(), disp: (0..nn).map(|q| [u[3 * q], u[3 * q + 1], u[3 * q + 2]]).collect(), tets: corner_tets(ms), v: all },
+        volume: Volume { nodes: shown, disp: (0..nd).map(ub).collect(), tets: vtets, v: all },
         frames: match &dynamic {
-            Some((snaps, _)) => crate::engine::frames::Frames::from_snaps("time", "", snaps, &ids, 3),
-            None => pl.as_ref().and_then(|p| crate::engine::frames::Frames::from_snaps("load", "vm", &p.snaps, &ids, 3)),
+            Some((snaps, _)) => crate::engine::frames::Frames::from_snaps("time", "", snaps, &ids_base, 3),
+            None => pl.as_ref().and_then(|p| crate::engine::frames::Frames::from_snaps("load", "vm", &p.snaps, &ids_base, 3)),
         },
         path: pl.map(|p| p.path),
         large,
         contact: contact.map(|c| c.1).unwrap_or_default(),
         history: dynamic.map(|d| d.1),
         points,
+        accuracy,
     })
+}
+
+/// 0.11.9: the recovery-based error estimate of a meshed solid's linear result (`accuracy`).
+/// Sampling points: the centroid of 4-node tetrahedra, the 4-point rule of 10-node ones, the
+/// 2 × 2 × 2 Gauss points of 8-node bricks (a linear fit) and the 3 × 3 × 3 of 20-node ones (a
+/// cubic fit); σ* by patch recovery within each material; ‖e‖ₑ² and ‖u‖ₑ² by the 4-point rule (4-node), the 14-point rule
+/// (10-node; the integrand is of degree 4) or 3 × 3 × 3 Gauss points (bricks).
+fn estimate(m: &Model, ms: &TetMesh, split: &super::accuracy::Split, u: &[f64], imbalance: f64) -> Result<(super::accuracy::Accuracy, Vec<f64>), String> {
+    use super::accuracy as acc;
+    use rayon::prelude::*;
+    let ne = ms.tets.len();
+    let nd = if ms.hex { ms.tets.first().map(|e| e.len()).unwrap_or(8) } else { 0 };
+    let mats: Vec<&crate::model::Material> = (0..ne).map(|e| material(m, mat_of(ms, e))).collect::<Result<_, _>>()?;
+    // Each element: its stress at a point (natural coordinates), the point, det J and N.
+    let at = |e: usize, modes: Option<&[f64]>, x: [f64; 3]| -> ([f64; 3], [f64; 6], f64, Vec<f64>) {
+        let el = &ms.tets[e];
+        let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+        let d: Vec<f64> = el.iter().flat_map(|&q| [u[3 * q as usize], u[3 * q as usize + 1], u[3 * q as usize + 2]]).collect();
+        let (strain, n, det) = if ms.hex {
+            let (_, n, det) = super::hex::grads(&xyz, x);
+            (super::hex::strain(&xyz, modes, &d, x), n, det)
+        } else {
+            let (g, n, det) = grads(&xyz, ms.order, x);
+            let mut e6 = [0.0; 6];
+            for (i, gi) in g.iter().enumerate() {
+                let ui = [d[3 * i], d[3 * i + 1], d[3 * i + 2]];
+                e6[0] += gi[0] * ui[0];
+                e6[1] += gi[1] * ui[1];
+                e6[2] += gi[2] * ui[2];
+                e6[3] += gi[1] * ui[0] + gi[0] * ui[1];
+                e6[4] += gi[2] * ui[1] + gi[1] * ui[2];
+                e6[5] += gi[2] * ui[0] + gi[0] * ui[2];
+            }
+            (e6, n, det)
+        };
+        let mut p = [0.0; 3];
+        for (ni, q) in n.iter().zip(&xyz) {
+            for c in 0..3 {
+                p[c] += ni * q[c];
+            }
+        }
+        (p, super::elastic::stress_d(&mats[e].d6(), strain), det, n)
+    };
+    // An 8-node brick's incompatible modes, recovered from its node movements.
+    let modes = |e: usize| -> Option<Vec<f64>> {
+        if !ms.hex || ms.full || nd != 8 {
+            return None;
+        }
+        let xyz: Vec<[f64; 3]> = ms.tets[e].iter().map(|&q| ms.nodes[q as usize]).collect();
+        super::hex::stiffness_d(&xyz, &mats[e].d6(), true).ok().and_then(|s| s.modes)
+    };
+    let sample_at: Vec<[f64; 3]> = if ms.hex { super::hex::gauss(if nd == 20 { 3 } else { 2 }).into_iter().map(|g| g.0).collect() } else if ms.order == 2 { rule(2).into_iter().map(|g| g.0).collect() } else { vec![[0.25; 3]] };
+    let integ: Vec<([f64; 3], f64)> = if ms.hex { super::hex::gauss(3) } else if ms.order == 2 { rule14() } else { rule(2) };
+    let per: Vec<(Vec<([f64; 3], [f64; 6])>, Option<Vec<f64>>)> = (0..ne)
+        .into_par_iter()
+        .map(|e| {
+            let md = modes(e);
+            (sample_at.iter().map(|&x| { let (p, s, _, _) = at(e, md.as_deref(), x); (p, s) }).collect(), md)
+        })
+        .collect();
+    let (samples, modes_of): (acc::Samples, Vec<Option<Vec<f64>>>) = per.into_iter().unzip();
+    // 20-node bricks: a cubic through their 27 Gauss points (measured on Lamé's cylinder, a
+    // quadratic through Barlow's 2 × 2 × 2 points overestimated the error two to three times).
+    let degree = if ms.hex { if nd == 20 { 3 } else { 1 } } else { ms.order as usize };
+    let rm = acc::Mesh { dim: 3, nodes: &ms.nodes, els: &ms.tets, corners: if ms.hex { 8 } else { 4 }, degree, mat: &(0..ne).map(|e| mat_of(ms, e)).collect::<Vec<_>>(), comps: 6 };
+    let star = acc::recover(&rm, split, &samples);
+    let sums: Vec<(f64, f64, [f64; 3])> = (0..ne)
+        .into_par_iter()
+        .map(|e| {
+            let c = acc::inverse(&mats[e].d6(), 6);
+            let (mut e2, mut u2) = (0.0, 0.0);
+            let me = mat_of(ms, e);
+            for &(x, w) in &integ {
+                let (_, sh, det, n) = at(e, modes_of[e].as_deref(), x);
+                let mut ds = [0.0; 6];
+                for (q, nq) in n.iter().enumerate() {
+                    let s = &star[split.id(ms.tets[e][q], me)];
+                    for r in 0..6 {
+                        ds[r] += nq * s[r];
+                    }
+                }
+                for r in 0..6 {
+                    ds[r] -= sh[r];
+                }
+                e2 += w * det.abs() * acc::energy(&c, &ds, 6);
+                u2 += w * det.abs() * acc::energy(&c, &sh, 6);
+            }
+            let k = if ms.hex { 8 } else { 4 };
+            let mut mid = [0.0; 3];
+            for &q in ms.tets[e].iter().take(k) {
+                for c in 0..3 {
+                    mid[c] += ms.nodes[q as usize][c] / k as f64;
+                }
+            }
+            (e2, u2, mid)
+        })
+        .collect();
+    let err2: Vec<f64> = sums.iter().map(|x| x.0).collect();
+    let u2: Vec<f64> = sums.iter().map(|x| x.1).collect();
+    let centres: Vec<[f64; 3]> = sums.iter().map(|x| x.2).collect();
+    Ok(acc::card(&err2, &u2, &centres, imbalance))
+}
+
+/// 0.11.9, for the benchmarks: a meshed solid's true error in the energy norm squared against an
+/// exact stress field (xx, yy, zz, xy, yz, zx), from the result's own movements.
+pub(crate) fn error_against(m: &Model, r: &SolidResults, exact: &dyn Fn([f64; 3]) -> [f64; 6]) -> Result<f64, String> {
+    let ms = m.volume.as_deref().ok_or("no mesh")?;
+    // The movements of the mesh's nodes (the shown nodes past them copy them).
+    let u: Vec<f64> = r.volume.disp.iter().take(ms.nodes.len()).flat_map(|d| *d).collect();
+    let integ: Vec<([f64; 3], f64)> = if ms.hex { super::hex::gauss(3) } else if ms.order == 2 { rule14() } else { rule(2) };
+    let mut total = 0.0;
+    for (e, el) in ms.tets.iter().enumerate() {
+        let mt = material(m, mat_of(ms, e))?;
+        let c = super::accuracy::inverse(&mt.d6(), 6);
+        let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+        let d: Vec<f64> = el.iter().flat_map(|&q| [u[3 * q as usize], u[3 * q as usize + 1], u[3 * q as usize + 2]]).collect();
+        let modes = if ms.hex && !ms.full && el.len() == 8 { super::hex::stiffness_d(&xyz, &mt.d6(), true).ok().and_then(|s| s.modes) } else { None };
+        for &(x, w) in &integ {
+            let (strain, n, det) = if ms.hex {
+                let (_, n, det) = super::hex::grads(&xyz, x);
+                (super::hex::strain(&xyz, modes.as_deref(), &d, x), n, det)
+            } else {
+                let (g, n, det) = grads(&xyz, ms.order, x);
+                let mut e6 = [0.0; 6];
+                for (i, gi) in g.iter().enumerate() {
+                    e6[0] += gi[0] * d[3 * i];
+                    e6[1] += gi[1] * d[3 * i + 1];
+                    e6[2] += gi[2] * d[3 * i + 2];
+                    e6[3] += gi[1] * d[3 * i] + gi[0] * d[3 * i + 1];
+                    e6[4] += gi[2] * d[3 * i + 1] + gi[1] * d[3 * i + 2];
+                    e6[5] += gi[2] * d[3 * i] + gi[0] * d[3 * i + 2];
+                }
+                (e6, n, det)
+            };
+            let mut p = [0.0; 3];
+            for (ni, q) in n.iter().zip(&xyz) {
+                for k in 0..3 {
+                    p[k] += ni * q[k];
+                }
+            }
+            let sh = super::elastic::stress_d(&mt.d6(), strain);
+            let ex = exact(p);
+            let ds: [f64; 6] = std::array::from_fn(|k| ex[k] - sh[k]);
+            total += w * det.abs() * super::accuracy::energy(&c, &ds, 6);
+        }
+    }
+    Ok(total)
 }
 
 /// A 14-point rule exact to degree 5 (positive weights; Walkington 2000), for the consistent mass
@@ -2309,12 +2499,22 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
 /// The outer surface for drawing: the facets (quadratic ones split in four), and the lines where
 /// one face meets another. Returns it with the solid's node behind each surface node.
 pub fn surface(ms: &TetMesh) -> (Surface, Vec<usize>) {
-    let (s, ids, _) = surface_faces(ms);
+    surface_split(ms, None)
+}
+
+/// 0.11.9: the surface on the nodes split by material (`ids` are then the split nodes' numbers),
+/// so each side of an interface shows its own stresses.
+pub(crate) fn surface_split(ms: &TetMesh, split: Option<&super::accuracy::Split>) -> (Surface, Vec<usize>) {
+    let (s, ids, _) = surface_faces_by(ms, split);
     (s, ids)
 }
 
 /// The surface as `surface` gives it, with the face each drawn triangle belongs to.
 fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
+    surface_faces_by(ms, None)
+}
+
+fn surface_faces_by(ms: &TetMesh, split: Option<&super::accuracy::Split>) -> (Surface, Vec<usize>, Vec<u32>) {
     let mut ids: Vec<usize> = vec![];
     let mut at: HashMap<usize, u32> = HashMap::new();
     let mut idx = |n: usize, ids: &mut Vec<usize>| *at.entry(n).or_insert_with(|| {
@@ -2334,7 +2534,13 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
     let mut mids: HashMap<(u32, u32), u32> = HashMap::new();
     for (fi, fs) in ms.faces.iter().enumerate() {
         for &(e, k) in &fs.facets {
-            let f = ms.facet(e as usize, k as usize);
+            let f0 = ms.facet(e as usize, k as usize);
+            // The facet's nodes as shown (split by the element's material where materials meet);
+            // its mesh nodes say which element edges are the same.
+            let f: Vec<u32> = match split {
+                Some(sp) => f0.iter().map(|&q| sp.id(q, mat_of(ms, e as usize)) as u32).collect(),
+                None => f0.clone(),
+            };
             let pc = if by_body {
                 ms.el_body[e as usize]
             } else {
@@ -2362,13 +2568,13 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
             let nc = ms.facet_corners();
             for r in 0..nc {
                 let (a, b, mid) = (r, (r + 1) % nc, nc + r);
-                let key = (f[a].min(f[b]), f[a].max(f[b]));
+                let key = (f0[a].min(f0[b]), f0[a].max(f0[b]));
                 let m = if f.len() > nc { f[mid] } else { u32::MAX };
                 owner.entry(key).or_default().push((fi, [f[a], m, f[b]]));
                 if ms.hex {
-                    sides.push(key);
+                    sides.push((f[a].min(f[b]), f[a].max(f[b])));
                     if m != u32::MAX {
-                        mids.insert(key, m);
+                        mids.insert((f[a].min(f[b]), f[a].max(f[b])), m);
                     }
                 }
             }
@@ -2403,7 +2609,7 @@ fn surface_faces(ms: &TetMesh) -> (Surface, Vec<usize>, Vec<u32>) {
             None => edges.push([idx(a as usize, &mut ids), idx(b as usize, &mut ids)]),
         }
     }
-    let nodes = ids.iter().map(|&n| ms.nodes[n]).collect();
+    let nodes = ids.iter().map(|&n| ms.nodes[split.map(|sp| sp.base(n)).unwrap_or(n)]).collect();
     if pieces.len() < 2 {
         (pieces, piece) = (vec![], vec![]);
     }
