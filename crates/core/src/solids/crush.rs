@@ -213,6 +213,8 @@ struct Mat {
     rho: f64,
     fy: f64,
     h: f64,
+    /// 0.11.7: the Johnson–Cook flow stress (with the time step, for its rate factor).
+    jc: Option<crate::solids::j2::J2>,
 }
 
 /// The deviatoric stress at a Gauss point for the deformation gradient `f1` (F11, F12, F21, F22,
@@ -237,7 +239,15 @@ fn stress(g: &mut Gp, f1: [f64; 5], jbar: f64, pk: f64, m: &Mat) -> [f64; 5] {
     let mut s: [f64; 3] = std::array::from_fn(|i| 2.0 * m.mu * (e[i] - ev / 3.0));
     let q = (1.5 * s.iter().map(|x| x * x).sum::<f64>()).sqrt();
     let sy = m.fy + m.h * g.ep;
-    if m.fy > 0.0 && q > sy {
+    if let Some(j) = &m.jc {
+        if let Some((dg, sn)) = j.principal(m.mu, s, g.ep) {
+            for (i, x) in s.iter_mut().enumerate() {
+                *x = sn[i];
+                e[i] = *x / (2.0 * m.mu) + ev / 3.0;
+            }
+            g.ep += dg;
+        }
+    } else if m.fy > 0.0 && q > sy {
         let dg = (q - sy) / (3.0 * m.mu + m.h);
         let k = 1.0 - 3.0 * m.mu * dg / q;
         for (i, x) in s.iter_mut().enumerate() {
@@ -286,7 +296,11 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
         if !(e > 0.0 && nu > -1.0 && nu < 0.5 && mt.rho > 0.0) {
             return Err(format!("{} needs a stiffness, a Poisson's ratio below 0.5 and a density to be crushed in time.", mt.name));
         }
-        Ok(Mat { k: e / (3.0 * (1.0 - 2.0 * nu)), mu: e / (2.0 * (1.0 + nu)), rho: mt.rho, fy: mt.fy, h: mt.hardening })
+        if mt.metal.as_ref().is_some_and(|x| !x.back.is_empty()) {
+            return Err(format!("{}: kinematic hardening (back stresses) is not taken by crushing in time; it is for the nonlinear steps of parts and solids. Remove the back stresses (Home › Materials › Yielding).", mt.name));
+        }
+        let j = crate::solids::j2::J2::of(mt);
+        Ok(Mat { k: e / (3.0 * (1.0 - 2.0 * nu)), mu: e / (2.0 * (1.0 + nu)), rho: mt.rho, fy: j.fy, h: mt.hardening, jc: j.hard.map(|_| j) })
     };
     let mats: Vec<Mat> = qd.mat.iter().map(|&k| mat_of(k)).collect::<Result<_, _>>()?;
     let thick = if axi { 1.0 } else { m.thickness.max(1e-12) };
@@ -453,6 +467,9 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
     } else {
         dt_stable
     };
+    // 0.11.7: the Johnson–Cook rate factor from each point's plastic strain rate Δᾱ/Δt.
+    let mats: Vec<Mat> = mats.into_iter().map(|mut x| { x.jc = x.jc.map(|j| j.timed(dt)); x }).collect();
+    warnings.extend(crate::solids::j2::notes(m.materials.iter().filter(|x| qd.mat.contains(&(x.id as usize))), true));
     for x in &mut mass {
         *x *= scale;
     }
@@ -853,11 +870,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn johnson_cook_takes_the_plastic_strain_rate_of_each_step() {
+        // 0.11.7: a point stretched along z at 500/s, volume kept (r and θ by λ^(−1/2)), 2 µs
+        // steps: past yield its Mises stress is (A + B ᾱⁿ)(1 + C ln(ε̇ᵖ/ε̇₀)) with the step's own
+        // plastic strain rate Δᾱ/Δt.
+        use crate::solids::j2::{JohnsonCook, Metal, J2};
+        let jc = JohnsonCook { a: 792e6, b: 510e6, n: 0.26, c: 0.014, rate0: 1.0, m: 1.03, t_room: 294.0, t_melt: 1793.0 };
+        let mut mt = crate::model::Material::steel(1);
+        mt.e = 200e9;
+        mt.metal = Some(Metal { johnson_cook: Some(jc), back: vec![] });
+        let dt = 2e-6;
+        let j = J2::of(&mt).timed(dt);
+        let mu = mt.e / (2.0 * (1.0 + mt.nu));
+        let m = Mat { k: 1.0, mu, rho: 1.0, fy: j.fy, h: 0.0, jc: Some(j) };
+        let mut g = Gp { dn: [[0.0; 2]; 4], n: [0.0; 4], r: 1.0, dv: 1.0, be: [1.0, 1.0, 0.0, 1.0], f: [1.0, 0.0, 0.0, 1.0, 1.0], ep: 0.0, sig: [0.0; 4] };
+        let mut checked = 0;
+        for k in 1..=40 {
+            let lz = (500.0 * dt * k as f64).exp();
+            let lr = 1.0 / lz.sqrt();
+            let ep0 = g.ep;
+            stress(&mut g, [lr, 0.0, 0.0, lz, lr], 1.0, 0.0, &m);
+            let q = (g.sig[1] - g.sig[0]).abs();
+            if g.ep > ep0 && ep0 > 0.0 {
+                let want = jc.strain_part(g.ep) * jc.rate_factor((g.ep - ep0) / dt);
+                assert!((q - want).abs() < 1e-9 * want, "{k}: {q} {want}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 20 && g.ep > 0.02, "{checked} {}", g.ep);
+    }
+
+    #[test]
     fn each_node_takes_the_weaker_yield_of_its_own_quadrilaterals() {
         // 0.11.6: the safety factor took the first material's yield stress everywhere. Two
         // quadrilaterals side by side, 250 MPa and 100 MPa, sharing nodes 1 and 4; a third of
         // unknown yield (0) on its own nodes.
-        let mat = |fy: f64| Mat { k: 1.0, mu: 1.0, rho: 1.0, fy, h: 0.0 };
+        let mat = |fy: f64| Mat { k: 1.0, mu: 1.0, rho: 1.0, fy, h: 0.0, jc: None };
         let quads = [[0, 1, 4, 3], [1, 2, 5, 4], [6, 7, 8, 9]];
         let fy = yield_at_nodes(&quads, &[mat(250e6), mat(100e6), mat(0.0)], 10);
         assert_eq!(fy[0], 250e6);

@@ -17,17 +17,51 @@ pub struct LibMaterial {
     pub k: f64,
     pub alpha: f64,
     pub source: String,
+    /// 0.11.7: Johnson–Cook constants (and back stresses) where a published source gives them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metal: Option<crate::solids::j2::Metal>,
 }
 
 impl LibMaterial {
     /// The library entry as a model material with the given id.
     pub fn to_material(&self, id: u32) -> Material {
-        Material { id, name: self.name.clone(), e: self.e, nu: self.nu, rho: self.rho, fy: self.fy, k: self.k, alpha: self.alpha, source: self.source.clone(), hardening: 0.0 }
+        Material { id, name: self.name.clone(), e: self.e, nu: self.nu, rho: self.rho, fy: self.fy, k: self.k, alpha: self.alpha, source: self.source.clone(), hardening: 0.0, metal: self.metal.clone() }
     }
 }
 
 pub fn library() -> Vec<LibMaterial> {
-    serde_json::from_str(include_str!("../../data/materials.json")).expect("the materials library is valid JSON")
+    let mut lib: Vec<LibMaterial> = serde_json::from_str(include_str!("../../data/materials.json")).expect("the materials library is valid JSON");
+    lib.extend(johnson_cook(&lib));
+    lib
+}
+
+/// 0.11.7: the metals of Johnson and Cook's 1983 table that the library has a near grade of, as
+/// their own entries: the flow-stress constants (A, B, n, C, m, the melting temperature) from
+/// the table; the elastic and thermal values, the density, from the library's entry of the
+/// grade named (A as the yield strength); the reference rate 1/s and room temperature 294 K.
+fn johnson_cook(lib: &[LibMaterial]) -> Vec<LibMaterial> {
+    use crate::solids::j2::{JohnsonCook, Metal};
+    const TABLE: &str = "Johnson and Cook 1983, Table 1 (A, B, n, C, m, melting temperature)";
+    // (id, name, the library grade its other values come from, A, B, n, C, m, T_melt)
+    let rows: [(&str, &str, &str, f64, f64, f64, f64, f64, f64); 4] = [
+        ("steel-4340-jc", "Low alloy steel, AISI 4340, Rc 30 (Johnson–Cook)", "steel-4340", 792e6, 510e6, 0.26, 0.014, 1.03, 1793.0),
+        ("cu-ofhc-jc", "OFHC copper (Johnson–Cook)", "cu-c11000", 90e6, 292e6, 0.31, 0.025, 1.09, 1356.0),
+        ("cu-c26000-jc", "Cartridge brass (Johnson–Cook)", "cu-c26000", 112e6, 505e6, 0.42, 0.009, 1.68, 1189.0),
+        ("al-2024-t351-jc", "Aluminium 2024-T351 (Johnson–Cook)", "al-2024-t3", 265e6, 426e6, 0.34, 0.015, 1.0, 775.0),
+    ];
+    rows.iter()
+        .filter_map(|&(id, name, base, a, b, n, c, m, t_melt)| {
+            let g = lib.iter().find(|x| x.id == base)?;
+            Some(LibMaterial {
+                id: id.into(),
+                name: name.into(),
+                fy: a,
+                source: format!("{} (E, ν, density, conductivity, expansion; of {}); {TABLE}", g.source, g.name),
+                metal: Some(Metal { johnson_cook: Some(JohnsonCook { a, b, n, c, rate0: 1.0, m, t_room: 294.0, t_melt }), back: vec![] }),
+                ..g.clone()
+            })
+        })
+        .collect()
 }
 
 pub fn get(id: &str) -> Option<LibMaterial> {
@@ -52,5 +86,12 @@ mod tests {
         // Spot values against Atlas: 6061-T6 E 69 GPa, ν 0.33, yield 240 MPa (low end).
         let al = super::get("al-6061-t6").unwrap();
         assert_eq!((al.e, al.nu, al.fy), (69e9, 0.33, 240e6));
+        // 0.11.7: the Johnson–Cook entries, each with its table named, carried into the model.
+        let jc: Vec<_> = lib.iter().filter(|l| l.metal.is_some()).collect();
+        assert_eq!(jc.len(), 4);
+        assert!(jc.iter().all(|l| l.source.contains("Johnson and Cook 1983")));
+        let cu = super::get("cu-ofhc-jc").unwrap().to_material(3);
+        let j = cu.metal.as_ref().and_then(|m| m.johnson_cook).unwrap();
+        assert_eq!((j.a, j.b, j.n, j.c, j.m, j.t_melt, cu.fy), (90e6, 292e6, 0.31, 0.025, 1.09, 1356.0, 90e6));
     }
 }

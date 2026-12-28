@@ -195,6 +195,10 @@ pub struct Material {
     /// perfectly plastic. Used by large-deflection (nonlinear) steps on parts.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub hardening: f64,
+    /// Metal plasticity (0.11.7): the Johnson–Cook flow stress and kinematic hardening (back
+    /// stresses); unset: yield strength and the straight hardening line, as before.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metal: Option<crate::solids::j2::Metal>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -213,7 +217,7 @@ impl Default for Material {
 
 impl Material {
     pub fn steel(id: u32) -> Material {
-        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield)".into(), hardening: 0.0 }
+        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield)".into(), hardening: 0.0, metal: None }
     }
 }
 
@@ -1529,6 +1533,9 @@ impl Model {
                 }
             }
             fin(mt.alpha, "Thermal expansion")?;
+            if let Some(me) = &mt.metal {
+                me.check().map_err(|e| format!("{}: {e}", mt.name))?;
+            }
         }
         for s in &self.sections {
             crate::sections::props(&s.shape).map_err(|e| format!("{}: {e}", s.name))?;

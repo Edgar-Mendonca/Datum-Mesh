@@ -810,9 +810,10 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
     let stress_plane = m.analysis == Analysis::Stress;
     let ord = ms.order;
     let mats: std::collections::HashMap<u32, &crate::model::Material> = m.materials.iter().map(|x| (x.id, x)).collect();
-    if !ms.mat.iter().any(|id| mats.get(id).is_some_and(|mt| mt.fy > 0.0)) {
+    if !ms.mat.iter().any(|id| mats.get(id).is_some_and(|mt| J2::of(mt).fy > 0.0)) {
         warnings.push("No material has a yield strength, so nothing yields: the answer is elastic.".into());
     }
+    warnings.extend(crate::solids::j2::notes(m.materials.iter().filter(|x| ms.mat.contains(&x.id)), false));
     // Every integration point: element, B, weight, the material, the free thermal strain.
     struct Pt {
         el: usize,
@@ -836,7 +837,7 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
             let pt = [n.iter().zip(&xy).map(|(ni, p)| ni * p[0]).sum::<f64>(), 0.0];
             let dtp = dt.map_or(0.0, |v| n.iter().zip(tri.iter()).map(|(ni, &i)| ni * v[i as usize]).sum());
             let e = mt.alpha * dtp * if m.analysis == Analysis::Strain { 1.0 + mt.nu } else { 1.0 };
-            pts.push(Pt { el: k, bb: b.clone(), b, w: w * det * area_w(pt), mat: J2 { e: mt.e, nu: mt.nu, fy: mt.fy, h: mt.hardening }, d: dmat(m.analysis, mt.e, mt.nu), e0: [e, e, 0.0, if axi { e } else { 0.0 }], dofs: dofs.clone() });
+            pts.push(Pt { el: k, bb: b.clone(), b, w: w * det * area_w(pt), mat: J2::of(mt), d: dmat(m.analysis, mt.e, mt.nu), e0: [e, e, 0.0, if axi { e } else { 0.0 }], dofs: dofs.clone() });
         }
         // B-bar for plane strain and turned solids (not plane stress, which cannot lock).
         if !stress_plane {

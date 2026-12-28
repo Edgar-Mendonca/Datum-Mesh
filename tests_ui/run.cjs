@@ -1079,6 +1079,28 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.dlg .dtabs button[data-mtab="yield"]').catch(() => {}); await p.waitForTimeout(100);
   check("the material editor has hardening past yield, on its Yielding tab (0.10.2)", (await p.textContent(".dlg").catch(() => "")).includes("Hardening (past yield)"));
   check("…with the stress–strain curve the solver uses: straight to yield, then hardening (0.10.2)", (await p.$$eval(".dlg .sscurve polyline.ss", els => els.length === 1 && els[0].getAttribute("points").trim().split(" ").length === 3).catch(() => false)) && /Yield at a strain of/.test(await p.textContent(".dlg .sscurve")));
+  {
+    // 0.11.7: the metal models on the Yielding tab (loaded on demand): Johnson–Cook sets the
+    // material's metal and its yield strength to A; kinematic hardening sends its back stresses.
+    await p.waitForSelector('.dlg select[data-metal="iso"]', { timeout: 3000 }).catch(() => {});
+    const isoOpts = await p.$$eval('.dlg select[data-metal="iso"] option', os => os.map(o => o.value)).catch(() => []);
+    const kinOpts = await p.$$eval('.dlg select[data-metal="kin"] option', os => os.map(o => o.value)).catch(() => []);
+    check("the Yielding tab offers Johnson–Cook and kinematic hardening: none, Prager, Armstrong–Frederick, Chaboche (0.11.7)", JSON.stringify(isoOpts) === '["line","jc"]' && JSON.stringify(kinOpts) === '["none","prager","af","chaboche"]', JSON.stringify([isoOpts, kinOpts]));
+    const lastSet = async n => p.evaluate(n => window.__calls.slice(n).filter(c => c[0] === "apply").map(c => c[1]).slice(-1)[0], n);
+    let n0 = await p.evaluate(() => window.__calls.length);
+    await p.selectOption('.dlg select[data-metal="iso"]', "jc").catch(() => {}); await p.waitForTimeout(150);
+    const mj = (await lastSet(n0))?.op?.Set?.item?.Material;
+    const j = mj?.metal?.johnson_cook;
+    check("…choosing Johnson–Cook sends its constants in SI, A as the yield strength, the reference rate 1/s (0.11.7)", j && j.a === mj.fy && j.a > 1e6 && j.rate0 === 1 && j.t_melt > j.t_room && j.n > 0 && j.n <= 1, JSON.stringify(mj?.metal));
+    n0 = await p.evaluate(() => window.__calls.length);
+    await p.selectOption('.dlg select[data-metal="kin"]', "af").catch(() => {}); await p.waitForTimeout(150);
+    const mk = (await lastSet(n0))?.op?.Set?.item?.Material;
+    check("…choosing Armstrong–Frederick sends one back stress with its C (Pa) and γ (0.11.7)", mk?.metal?.back?.length === 1 && mk.metal.back[0].c >= 1e9 && mk.metal.back[0].gamma > 0, JSON.stringify(mk?.metal));
+    n0 = await p.evaluate(() => window.__calls.length);
+    await p.selectOption('.dlg select[data-metal="kin"]', "chaboche").catch(() => {}); await p.waitForTimeout(150);
+    const mc = (await lastSet(n0))?.op?.Set?.item?.Material;
+    check("…and Chaboche two back stresses or more, at most three (0.11.7)", mc?.metal?.back?.length >= 2 && mc.metal.back.length <= 3, JSON.stringify(mc?.metal));
+  }
   await p.keyboard.press("Escape");
   // 0.5.1: plasticity in a 3D solid, on the holed plate.
   await open("yield3d"); await p.waitForTimeout(400);

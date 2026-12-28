@@ -25,7 +25,7 @@ pub fn catalogue() -> Vec<Command> {
         Command { name: "open", what: "Open a .dmesh file.", params: || json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }) },
         Command { name: "save", what: "Save the open model as a .dmesh file (to its own path when none is given).", params: || json!({ "type": "object", "properties": { "path": { "type": "string" } } }) },
         Command { name: "model", what: "The open model as JSON (SI units: m, N, Pa, K), or with summary: true only its counts.", params: || json!({ "type": "object", "properties": { "summary": { "type": "boolean" } } }) },
-        Command { name: "apply", what: "Apply edits to the open model, the same edits the window makes (each an Op as JSON, e.g. {\"AddMember\": {\"from\": [0,0], \"to\": [4,0], \"kind\": \"beam\", \"section\": null, \"material\": null, \"z\": [0,0]}}). All or nothing: an edit that fails undoes the ones before it. Returns the ids each made.", params: || json!({ "type": "object", "properties": { "ops": { "type": "array", "items": { "type": "object" } } }, "required": ["ops"] }) },
+        Command { name: "apply", what: "Apply edits to the open model, the same edits the window makes (each an Op as JSON, e.g. {\"AddMember\": {\"from\": [0,0], \"to\": [4,0], \"kind\": \"beam\", \"section\": null, \"material\": null, \"z\": [0,0]}}). A material is changed whole, {\"Set\": {\"item\": {\"Material\": {…every field…}}}}; its metal plasticity (0.11.7) is \"metal\": {\"johnson_cook\": {\"a\", \"b\", \"n\", \"c\", \"rate0\", \"m\", \"t_room\", \"t_melt\"}, \"back\": [{\"c\", \"gamma\"}, …]} (SI: Pa, 1/s, K; γ = 0 for linear kinematic hardening; at most 3 back stresses). All or nothing: an edit that fails undoes the ones before it. Returns the ids each made.", params: || json!({ "type": "object", "properties": { "ops": { "type": "array", "items": { "type": "object" } } }, "required": ["ops"] }) },
         Command { name: "undo", what: "Undo the last edit.", params: none },
         Command { name: "redo", what: "Redo the edit undone last.", params: none },
         Command { name: "check", what: "The model check of a frame: loose nodes, nodes nearly meeting, overlapping members, pieces nothing holds, short members, design members broken; worst first.", params: || json!({ "type": "object", "properties": { "near": { "type": "number", "description": "nodes closer than this (m) are reported; default 0.005" } } }) },
@@ -278,6 +278,24 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_material_takes_its_metal_plasticity_by_apply() {
+        // 0.11.7: Johnson–Cook and back stresses set through `apply`, read back by `model`.
+        let mut s = Session::default();
+        s.run("new", &json!({ "analysis": "stress" })).unwrap();
+        let mut mt = serde_json::to_value(&s.doc.m.materials[0]).unwrap();
+        mt["metal"] = json!({ "johnson_cook": { "a": 792e6, "b": 510e6, "n": 0.26, "c": 0.014, "rate0": 1.0, "m": 1.03, "t_room": 294.0, "t_melt": 1793.0 }, "back": [{ "c": 2e10, "gamma": 40.0 }] });
+        s.run("apply", &json!({ "ops": [{ "Set": { "item": { "Material": mt } } }] })).unwrap();
+        let m = s.run("model", &json!({})).unwrap();
+        assert_eq!(m["materials"][0]["metal"]["johnson_cook"]["b"].as_f64(), Some(510e6), "{m}");
+        assert_eq!(m["materials"][0]["metal"]["back"][0]["gamma"].as_f64(), Some(40.0));
+        // A value out of range is refused, the material kept.
+        let mut bad = serde_json::to_value(&s.doc.m.materials[0]).unwrap();
+        bad["metal"]["johnson_cook"]["n"] = json!(-1.0);
+        assert!(s.run("apply", &json!({ "ops": [{ "Set": { "item": { "Material": bad } } }] })).is_err());
+        assert_eq!(s.doc.m.materials[0].metal.as_ref().and_then(|x| x.johnson_cook).map(|j| j.n), Some(0.26));
+    }
 
     #[test]
     fn a_frame_made_and_solved_by_commands() {

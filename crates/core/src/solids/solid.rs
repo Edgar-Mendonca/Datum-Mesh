@@ -1396,9 +1396,10 @@ pub(super) fn plastic3(m: &Model, cl: &Cloud, sys: &System, held: &[bool], inc: 
     use crate::solids::j2::{State6, J2};
     let nn = cl.nn;
     let n = sys.n;
-    if !cl.mats.iter().any(|&k| m.materials[k].fy > 0.0) {
+    if !cl.mats.iter().any(|&k| J2::of(&m.materials[k]).fy > 0.0) {
         warnings.push("No material has a yield strength, so nothing yields: the answer is elastic.".into());
     }
+    warnings.extend(crate::solids::j2::notes(cl.mats.iter().map(|&k| &m.materials[k]), false));
     struct Pt {
         el: usize,
         g: Vec<[f64; 3]>,
@@ -1419,7 +1420,7 @@ pub(super) fn plastic3(m: &Model, cl: &Cloud, sys: &System, held: &[bool], inc: 
             }
         }
         e.2 += w;
-        pts.push(Pt { el: *el, g: g.clone(), w: *w, mat: J2 { e: mt.e, nu: mt.nu, fy: mt.fy, h: mt.hardening }, lm });
+        pts.push(Pt { el: *el, g: g.clone(), w: *w, mat: J2::of(mt), lm });
     }
     for e in &mut els {
         for mi in &mut e.1 {
@@ -1964,6 +1965,9 @@ pub(super) fn large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool], penalti
 /// κ 1⊗1 + 2Gθ (I − ⅓ 1⊗1) − 2G θ̄ n⊗n, with θ = 1 − 3GΔε̄/q and θ̄ = 3G/(3G + H) − (1 − θ) past
 /// yield (θ = 1, θ̄ = 0 while elastic).
 fn j2_tangent(mt: &crate::solids::j2::J2, eps: [f64; 6], st: &crate::solids::j2::State6) -> [[[[f64; 3]; 3]; 3]; 3] {
+    if mt.hard.is_some() {
+        return j2_tangent_steps(mt, eps, st);
+    }
     let g = mt.e / (2.0 * (1.0 + mt.nu));
     let kappa = mt.e / (3.0 * (1.0 - 2.0 * mt.nu));
     let ee: [f64; 6] = std::array::from_fn(|i| eps[i] - st.ep[i]);
@@ -1998,6 +2002,31 @@ fn j2_tangent(mt: &crate::solids::j2::J2, eps: [f64; 6], st: &crate::solids::j2:
     c
 }
 
+/// The tangent of the 0.11.7 return (Johnson–Cook, back stresses) as its own slope, by central
+/// differences of small strain steps (tensor components: a shear step moves both E_ij and E_ji).
+fn j2_tangent_steps(mt: &crate::solids::j2::J2, eps: [f64; 6], st: &crate::solids::j2::State6) -> [[[[f64; 3]; 3]; 3]; 3] {
+    let size = eps.iter().fold(0.0f64, |x, y| x.max(y.abs())).max(mt.fy / mt.e).max(1e-12);
+    let h = 1e-7 * size;
+    let idx = [(0, 0), (1, 1), (2, 2), (0, 1), (1, 2), (2, 0)];
+    let mut c = [[[[0.0; 3]; 3]; 3]; 3];
+    for (col, &(k, l)) in idx.iter().enumerate() {
+        let (mut ep, mut en) = (eps, eps);
+        ep[col] += h;
+        en[col] -= h;
+        let (sp, _) = mt.stress6(ep, st);
+        let (sn, _) = mt.stress6(en, st);
+        let share = if col < 3 { 1.0 } else { 0.5 };
+        for (row, &(i, j)) in idx.iter().enumerate() {
+            let v = share * (sp[row] - sn[row]) / (2.0 * h);
+            for (a, b) in [(i, j), (j, i)] {
+                c[a][b][k][l] = v;
+                c[a][b][l][k] = v;
+            }
+        }
+    }
+    c
+}
+
 /// Yielding with large movements of a meshed solid (0.7.4): total Lagrangian, small strains and
 /// large rotations (Bathe, *Finite Element Procedures*, §6.6): the Green–Lagrange strain E into
 /// the J2 radial return with each material's yield stress and hardening, giving the second
@@ -2024,11 +2053,12 @@ pub(super) fn plastic_large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool],
         let e = &mut els[*el];
         e.1 += w;
         e.2 = (e.2 .0.min(pts.len()), pts.len() + 1);
-        pts.push(Pt { g: g.clone(), w: *w, mat: J2 { e: mt.e, nu: mt.nu, fy: mt.fy, h: mt.hardening } });
+        pts.push(Pt { g: g.clone(), w: *w, mat: J2::of(mt) });
     }
     if !pts.iter().any(|p| p.mat.fy > 0.0) {
         warnings.push("No material has a yield strength, so nothing yields: the answer is elastic with large movements.".into());
     }
+    warnings.extend(crate::solids::j2::notes(cl.mats.iter().map(|&k| &m.materials[k]), false));
     let moved = presc.iter().any(|v| *v != 0.0);
     let fnorm = sys.f.iter().zip(held).filter(|(_, h)| !**h).map(|(v, _)| v * v).sum::<f64>().sqrt();
     if fnorm == 0.0 && !moved {
