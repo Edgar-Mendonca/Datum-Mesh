@@ -20,7 +20,12 @@ export type SectionShape =
   | { kind: "i"; h: number; b: number; tw: number; tf: number; r?: number } | { kind: "channel"; h: number; b: number; tw: number; tf: number }
   | { kind: "angle"; h: number; b: number; t: number } | { kind: "custom"; a: number; i: number; c: number; iy?: number; j?: number };
 export interface Section { id: number; name: string; shape: SectionShape }
-export interface Material { id: number; name: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; source: string; hardening?: number }
+export interface Material { id: number; name: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; source: string; hardening?: number; elastic?: Elastic }
+/** A material's elastic model (0.11.7, `solids/elastic.rs`); none: isotropic with E and ν. SI. */
+export type Elastic =
+  | { model: "orthotropic"; e1: number; e2: number; e3: number; nu12: number; nu13: number; nu23: number; g12: number; g13: number; g23: number }
+  | { model: "neo-hookean"; c10: number } | { model: "mooney-rivlin"; c10: number; c01: number }
+  | { model: "yeoh"; c10: number; c20: number; c30: number } | { model: "ogden"; mu: number[]; alpha: number[] };
 export type Geom = { kind: "poly"; pts: Pt[]; bulge: number[] } | { kind: "circle"; c: Pt; r: number };
 /** A plate of a 3D frame (0.4.1): the shape on a working plane at a depth, and its thickness. */
 export interface Plate { plane: "xy" | "zy" | "xz"; depth: number; t: number }

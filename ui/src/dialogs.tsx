@@ -1,6 +1,6 @@
 // Dialogs: materials, sections, a node at typed coordinates, and the help pages (shortcuts, getting
 // started, glossary), recovery and closing.
-import { For, Show, createSignal, createResource } from "solid-js";
+import { For, Show, createSignal, createResource, lazy } from "solid-js";
 import { Out, Material, Section, SectionShape, Props, LibMaterial, num } from "./api";
 /** A section's properties in one table (0.10.4, frames/sections.rs `Table`). */
 type SecTable = { a: number; i: number; iy: number; z: number; zy: number; s: number | null; sy: number | null; r: number; ry: number; j: number; c: number; cy: number; notes: string[] };
@@ -11,6 +11,8 @@ import { Dialog, Icon } from "./ui";
 import { Q, toU, fromU, unit, fmt } from "./units";
 import { fromD } from "./axes";
 import { showPlanned } from "./planned";
+const ELASTIC_WORD: Record<string, string> = { orthotropic: "orthotropic", "neo-hookean": "neo-Hookean", "mooney-rivlin": "Mooney–Rivlin", yeoh: "Yeoh", ogden: "Ogden" };
+const ElasticTab = lazy(() => import("./elastic").then(k => ({ default: k.ElasticTab })));
 
 /** A number field inside a dialog: display units in, SI out. */
 export const F = (p: { l: string; q: Q; v: number; set: (v: number) => void }) => (
@@ -35,7 +37,7 @@ export const materials = (focus?: number) => openDialog(() => {
         <div class="mlist">
           {/* 0.10.2 (the mock-ups): a search over the model's materials, each with its mark and what kind it is. */}
           <label class="msearch"><Icon n="search" /><input type="search" placeholder={`Search ${list().length} material${list().length === 1 ? "" : "s"}`} value={mq()} onInput={e => setMq(e.currentTarget.value)} /></label>
-          <For each={list().filter(x => x.name.toLowerCase().includes(mq().trim().toLowerCase()))}>{x => <button class="mrow" classList={{ on: x.id === cur() }} onClick={() => setCur(x.id)}><Icon n="material" /><span>{x.name}</span><small>{x.fy > 0 ? ((x.hardening ?? 0) > 0 ? "yielding, hardening" : "yielding") : "elastic"}</small></button>}</For>
+          <For each={list().filter(x => x.name.toLowerCase().includes(mq().trim().toLowerCase()))}>{x => <button class="mrow" classList={{ on: x.id === cur() }} onClick={() => setCur(x.id)}><Icon n="material" /><span>{x.name}</span><small>{x.elastic ? ELASTIC_WORD[x.elastic.model] : x.fy > 0 ? ((x.hardening ?? 0) > 0 ? "yielding, hardening" : "yielding") : "elastic"}</small></button>}</For>
           <p class="ibtns"><button class="btn sm pri" onClick={() => library(id => setCur(id))}>From the library…</button> <button class="btn sm" title="A material sent from Datum Atlas (a .dlink file)" onClick={() => import("./link").then(k => k.readLink())}>From Datum Atlas…</button></p>
           <p class="ibtns"><button class="btn sm" onClick={add}>Add a copy</button><button class="btn sm" onClick={del} disabled={list().length < 2}>Delete</button></p>
           <p class="muted small">The library: metals and plastics from Datum Atlas, each with its source.</p></div>
@@ -51,8 +53,8 @@ export const materials = (focus?: number) => openDialog(() => {
               <label>Used by</label><span class="muted">{usedBy(mm().id)}</span>
             </Show>
             <Show when={mtab() === "elastic"}>
-              <F l="Young's modulus E" q="modulus" v={mm().e} set={e => put({ e })} />
-              <label>Poisson's ratio ν</label><input class="mono" value={mm().nu} onChange={numIn(v => put({ nu: v }), () => mm().nu)} />
+              {/* 0.11.7: the elastic model (isotropic, orthotropic, rubber), loaded on demand. */}
+              <ElasticTab m={mm()} put={put} />
             </Show>
             <Show when={mtab() === "yield"}>
               <label>Model</label><span>{mm().fy > 0 ? "Yielding (von Mises), hardening in a straight line" : "Elastic only"}</span>

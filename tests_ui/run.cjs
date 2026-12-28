@@ -1714,7 +1714,35 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.ribbon button[title="Materials"]'); await p.waitForTimeout(150);
   await p.click('.dlg .dtabs button[data-mtab="elastic"]'); await p.waitForTimeout(100);
   check("the Materials dialog shows E in GPa, on its Elastic tab", (await p.textContent(".dlg")).includes("GPa"));
-  await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+  // 0.11.7: the elastic model: isotropic, orthotropic or a rubber model, loaded on demand.
+  {
+    await p.waitForSelector(".dlg select[data-elastic-model]", { timeout: 3000 }).catch(() => {});
+    const opts = await p.$$eval(".dlg select[data-elastic-model] option", els => els.map(e => e.value));
+    check("the Elastic tab offers isotropic, orthotropic and the four rubber models (0.11.7)", JSON.stringify(opts) === JSON.stringify(["isotropic", "orthotropic", "neo-hookean", "mooney-rivlin", "yeoh", "ogden"]) && (await p.inputValue(".dlg select[data-elastic-model]")) === "isotropic", JSON.stringify(opts));
+    const mat = (await p.evaluate(() => window.__cur.m.materials[0]));
+    await p.selectOption(".dlg select[data-elastic-model]", "mooney-rivlin"); await p.waitForTimeout(150);
+    const op = (await ops()).pop();
+    const sent = op?.Set?.item?.Material?.elastic;
+    const c10 = mat.e / (4 * (1 + mat.nu));
+    check("choosing Mooney–Rivlin sends the model with starting constants from E and ν (C10 = μ/2, C01 = 0), in SI", sent?.model === "mooney-rivlin" && Math.abs(sent.c10 - c10) < 1e-6 * c10 && sent.c01 === 0, JSON.stringify(op));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    // A model whose materials have an Ogden and an orthotropic model: their fields, in MPa and GPa.
+    const ogden = { ...mat, id: 901, name: "Treloar rubber", e: 2.535e6, nu: 0.4999, elastic: { model: "ogden", mu: [0.63e6, 0.0012e6, -0.01e6], alpha: [1.3, 5, -2] } };
+    const ortho = { ...mat, id: 902, name: "Carbon UD", elastic: { model: "orthotropic", e1: 138e9, e2: 9e9, e3: 9e9, nu12: 0.3, nu13: 0.3, nu23: 0.45, g12: 6.9e9, g13: 6.9e9, g23: 3.1e9 } };
+    await p.evaluate(([f, a, b]) => { window.__next = { ...f.portal, m: { ...f.portal.m, materials: [a, b] } }; }, [fix, ogden, ortho]);
+    await open("portal"); await p.waitForTimeout(300);
+    await stepHead(1); await p.click('.ribbon button[title="Materials"]'); await p.waitForTimeout(200);
+    await p.click('.dlg .dtabs button[data-mtab="elastic"]'); await p.waitForSelector(".dlg select[data-elastic-model]", { timeout: 3000 }).catch(() => {});
+    const txt = await p.textContent(".dlg");
+    check("an Ogden material shows its terms (μ in MPa, α), Add a term, and E at rest from the engine", (await p.inputValue(".dlg select[data-elastic-model]")) === "ogden" && ["μ1", "μ2", "μ3", "α1", "α3", "MPa"].every(w => txt.includes(w)) && (await p.$$(".dlg [data-ogden-add]")).length === 1 && (await p.$$(".dlg [data-rubber-e]")).length === 1, txt.slice(0, 400));
+    check("…and the list says which model each material has", txt.includes("Ogden") && txt.includes("orthotropic"));
+    await p.click('.dlg .mrow:has-text("Carbon UD")'); await p.waitForTimeout(200);
+    const t2 = await p.textContent(".dlg");
+    check("an orthotropic material shows its nine constants in GPa and says its axes are the model's", (await p.inputValue(".dlg select[data-elastic-model]")) === "orthotropic" && ["E1", "E2", "E3", "ν12", "ν13", "ν23", "G12", "G13", "G23", "GPa", "model's x, y, z"].every(w => t2.includes(w)) && (await p.inputValue('.dlg input[data-el="nu23"]')) === "0.45", t2.slice(0, 500));
+    named(t2 + txt).length && check("the Elastic tab names no commercial product", false, named(t2 + txt).join());
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await open("portal"); await p.waitForTimeout(200);
+  }
   for (const v of ["Mesh", "Results", "Report", "Model"]) { await go(p, v); await p.waitForTimeout(100); }
   for (const k of ["Print", "Options", "Roadmap", "Updates", "Export", "Home"]) { await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(100); await p.click(`.bs aside button:has-text("${k}")`); await p.waitForTimeout(200); }
   check("print preview draws the model", true);

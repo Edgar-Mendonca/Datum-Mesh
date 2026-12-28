@@ -3589,7 +3589,8 @@ pub fn materials_more() -> Vec<Check> {
     };
     let mr = Elastic::MooneyRivlin { c10: 0.3e6, c01: 0.05e6 };
     let yeoh = Elastic::Yeoh { c10: 0.4e6, c20: -0.02e6, c30: 0.003e6 };
-    // Ogden's three-term constants for Treloar's vulcanised rubber (Ogden 1972), in MPa.
+    // Ogden's three-term constants for Treloar's vulcanised rubber (Ogden 1972) as commonly quoted,
+    // in MPa; inputs here: each row checks the model against its own closed form.
     let ogden = Elastic::Ogden { mu: vec![0.63e6, 0.0012e6, -0.01e6], alpha: vec![1.3, 5.0, -2.0] };
     let neo = Elastic::NeoHookean { c10: 0.4e6 };
     let models: [(&'static str, &'static str, &'static str, &'static str, Elastic); 4] = [
