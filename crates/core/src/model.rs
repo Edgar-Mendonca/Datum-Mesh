@@ -1173,6 +1173,10 @@ pub struct Model {
     /// 0.11.1: springs and dashpots on reference points.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub springs: Vec<Spring>,
+    /// 0.11.6: what was dropped or changed when a damaged file was opened. Nothing is solved
+    /// until the repairs are accepted (`Op::AcceptRepairs`); kept in the file until then.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repairs: Vec<String>,
     /// The next free id (ids are unique across every kind of item).
     pub next: u32,
 }
@@ -1214,6 +1218,7 @@ impl Default for Model {
             sets: vec![],
             refs: vec![],
             springs: vec![],
+            repairs: vec![],
             next: 1,
         }
     }
@@ -1872,7 +1877,29 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
         }
     }
     repair(&mut m, &mut warn);
+    note_repairs(&mut m, &warn);
     Ok((m, warn))
+}
+
+/// 0.11.6: a damaged file opened with only a warning, so a model that had lost loads or supports
+/// could be solved as if whole. What was repaired is kept with the model until accepted.
+pub fn note_repairs(m: &mut Model, what: &[String]) {
+    for w in what {
+        if !m.repairs.contains(w) {
+            m.repairs.push(w.clone());
+        }
+    }
+}
+
+/// 0.11.6: nothing is solved while the repairs of a damaged file wait to be accepted.
+pub fn refuse_repairs(m: &Model) -> Result<(), String> {
+    if m.repairs.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "This model was repaired when it was opened, so it may have lost loads, supports or other items: {} Check the model against what it should hold, then accept the repairs (the Model tree, Repaired When Opened › Accept the Repairs; on the command line, apply {{\"AcceptRepairs\": {{}}}}) and solve.",
+        m.repairs.join(" ")
+    ))
 }
 
 pub fn to_json(m: &Model) -> String {

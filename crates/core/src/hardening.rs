@@ -391,6 +391,38 @@ mod tests {
     }
 
     #[test]
+    fn a_repaired_file_is_not_solved_until_its_repairs_are_accepted() {
+        // 0.11.6: a damaged file opened with a warning and solved as if whole, though it had lost
+        // a load. Its repairs now stay with the model, refuse every solve, survive a save, and are
+        // accepted by an undoable edit.
+        use crate::doc::{Doc, Op};
+        let good = crate::examples::get("portal").unwrap();
+        let (clean, warn) = model::from_json(&model::to_json(&good)).unwrap();
+        assert!(warn.is_empty() && clean.repairs.is_empty(), "{warn:?}");
+        assert!(crate::solve_for(&clean, None).is_ok());
+        let mut v: serde_json::Value = serde_json::from_str(&model::to_json(&good)).unwrap();
+        v["loads"][0]["kind"] = serde_json::json!({"kind": "warp"});
+        let (m, warn) = model::from_json(&v.to_string()).unwrap();
+        assert_eq!(m.loads.len(), good.loads.len() - 1);
+        assert_eq!(m.repairs, warn);
+        let e = crate::solve_for(&m, None).unwrap_err();
+        assert!(e.contains("repaired when it was opened") && e.contains("could not be read and were left out"), "{e}");
+        assert!(crate::modes(&m, 3).unwrap_err().contains("accept the repairs"));
+        assert!(crate::buckling(&m, 1).unwrap_err().contains("accept the repairs"));
+        // Saved before accepting: still waiting when opened again, listed once.
+        let (again, _) = model::from_json(&model::to_json(&m)).unwrap();
+        assert_eq!(again.repairs, m.repairs);
+        let mut d = Doc::new(m);
+        d.apply(Op::AcceptRepairs {}).unwrap();
+        assert!(d.m.repairs.is_empty());
+        assert!(crate::solve_for(&d.m, None).is_ok());
+        assert!(d.apply(Op::AcceptRepairs {}).unwrap_err().contains("Nothing waits"));
+        d.undo();
+        assert!(!d.m.repairs.is_empty(), "accepting is undone like any edit");
+        assert!(!model::to_json(&clean).contains("repairs"), "a whole file does not carry the field");
+    }
+
+    #[test]
     fn random_frames_solve_or_say_why_and_always_balance() {
         // Random frames with random supports and loads: the solver never panics; when it answers,
         // the reactions balance the loads and every member's curve meets its nodes.

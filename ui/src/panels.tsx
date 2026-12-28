@@ -264,6 +264,9 @@ export const Tree = () => {
         <Show when={m()}>{mm => <>
           <div class="troot" title="The model's name, analysis, units and notes" onClick={() => { setSel([]); setPopWhat("model"); setInspOpen(true); }}><img src="logo.svg" alt="" /><b>{mm().name}</b><small>{ANALYSES.find(a => a[0] === mm().analysis)?.[1]}</small></div>
           <Step n={1} t={fs()[0].t} done={fs()[0].done} why={fs()[0].why}>
+          <Show when={(mm().repairs ?? []).length}><Branch t="Repaired When Opened" icon="info" n={mm().repairs!.length} help="repairs" mark={{ ok: false, why: "The file was damaged: check what was changed, then accept the repairs to solve" }}>
+            <For each={mm().repairs!}>{x => <Row2 icon="info" label={x} />}</For>
+            <Row2 icon="check" label="Accept the Repairs" sub="after checking the model" run={() => act({ AcceptRepairs: {} })} /></Branch></Show>
           <Show when={zUp()}><OriginBranch /></Show>
           <Show when={isSolidA(mm().analysis) && (cad()?.features.length || cad()?.bodies.length)}>
             <Branch t="History" icon="list" n={cad()!.features.length} help="modelling">

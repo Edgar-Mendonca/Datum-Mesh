@@ -65,6 +65,7 @@ pub enum Modes {
 /// 0.11.1: reference points and springs are solved on meshed solids only; sets on frames are
 /// turned into what they hold.
 fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, String> {
+    model::refuse_repairs(m)?;
     if !m.refs.is_empty() && (m.volume.is_none() || !m.parts.is_empty()) {
         return Err("Reference points, springs and point masses act on meshed solids: mesh the solid (step 4) first.".into());
     }
@@ -106,9 +107,10 @@ pub(crate) fn refuse_thermal_on_solids(m: &model::Model) -> Result<(), String> {
 
 /// The lowest `count` natural frequencies and mode shapes of the model.
 pub fn modes(m: &model::Model, count: usize) -> Result<Modes, String> {
-    let count = count.clamp(1, 30);
+    let asked = count;
+    let count = count.clamp(1, MOST_MODES);
     let m = &*prepared(m)?;
-    match m.analysis {
+    let r = match m.analysis {
         model::Analysis::Frame => frame::modes(m, count).map(Modes::Frame),
         model::Analysis::Space => space::modes(m, count).map(Modes::Space),
         model::Analysis::Solid if !m.parts.is_empty() => solids::assembly::modes(m, count).map(Modes::Solid),
@@ -117,18 +119,56 @@ pub fn modes(m: &model::Model, count: usize) -> Result<Modes, String> {
         model::Analysis::SolidHeat => Err("Natural frequencies are for 3D solids in stress, not heat conduction.".into()),
         model::Analysis::Heat => Err("Natural frequencies are for frames and for parts in stress (plane stress, plane strain or axisymmetric), not heat conduction.".into()),
         _ => plane::modes(m, count).map(Modes::Plane),
-    }
+    }?;
+    Ok(r.counted(asked))
 }
 
 /// The lowest `count` buckling load factors of a frame, plane (0.2.3) or 3D (0.2.6): every load
 /// times λ buckles it.
 pub fn buckling(m: &model::Model, count: usize) -> Result<Modes, String> {
-    let count = count.clamp(1, 30);
+    let asked = count;
+    let count = count.clamp(1, MOST_MODES);
     let m = &*prepared(m)?;
-    match m.analysis {
+    let r = match m.analysis {
         model::Analysis::Frame => frame::buckling(m, count).map(Modes::Buckle),
         model::Analysis::Space => space::buckling(m, count).map(Modes::Buckle3),
         _ => Err("Buckling is for frames and trusses in this release; parts come later.".into()),
+    }?;
+    Ok(r.counted(asked))
+}
+
+/// The most modes or buckling shapes one solve finds.
+pub const MOST_MODES: usize = 30;
+
+impl Modes {
+    /// How many shapes were found, and the result's warnings.
+    fn found(&mut self) -> (usize, &mut Vec<String>) {
+        match self {
+            Modes::Frame(x) => (x.modes.len(), &mut x.warnings),
+            Modes::Plane(x) => (x.modes.len(), &mut x.warnings),
+            Modes::Buckle(x) => (x.modes.len(), &mut x.warnings),
+            Modes::Space(x) => (x.modes.len(), &mut x.warnings),
+            Modes::Buckle3(x) => (x.modes.len(), &mut x.warnings),
+            Modes::Solid(x) => (x.modes.len(), &mut x.warnings),
+        }
+    }
+
+    /// 0.11.6: the count asked for was clamped to 1–30 and the solvers return fewer shapes than
+    /// asked when the model has fewer ways to move; both now say so instead of passing quietly.
+    fn counted(mut self, asked: usize) -> Self {
+        let buckle = matches!(self, Modes::Buckle(_) | Modes::Buckle3(_));
+        let (n, warn) = self.found();
+        let what = if buckle { "buckling shapes" } else { "natural frequencies" };
+        if asked == 0 {
+            warn.push(format!("No {what} were asked for; the lowest is given."));
+        } else if asked > MOST_MODES {
+            warn.push(format!("{asked} {what} were asked for; at most {MOST_MODES} are found in one solve, so {n} are given."));
+        } else if n < asked && !buckle {
+            warn.push(format!("{asked} natural frequencies were asked for; the model has only {n} ways to move that carry mass, so {n} are given."));
+        } else if n < asked && n > 0 {
+            warn.push(format!("{asked} buckling shapes were asked for; {n} were found under these loads."));
+        }
+        self
     }
 }
 
@@ -167,6 +207,30 @@ pub fn solve(m: &model::Model) -> Result<Results, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_mode_count_that_was_cut_says_so() {
+        // 0.11.6: more than 30 asked for, or more than the model has, came back fewer with no word.
+        let portal = crate::examples::get("portal").unwrap();
+        let mut r = crate::modes(&portal, 40).unwrap();
+        let (n, w) = r.found();
+        assert_eq!(n, crate::MOST_MODES);
+        assert!(w.iter().any(|x| x.contains("40 natural frequencies were asked for; at most 30")), "{w:?}");
+        let mut r = crate::modes(&portal, 3).unwrap();
+        let (n, w) = r.found();
+        assert_eq!(n, 3);
+        assert!(!w.iter().any(|x| x.contains("asked for")), "{w:?}");
+        // A truss of few joints has fewer ways to move than 30.
+        let truss = crate::examples::get("truss").unwrap();
+        let mut r = crate::modes(&truss, 30).unwrap();
+        let (n, w) = r.found();
+        assert!(n < 30, "{n}");
+        assert!(w.iter().any(|x| x.contains(&format!("the model has only {n} ways to move that carry mass"))), "{w:?}");
+        let mut r = crate::buckling(&portal, 0).unwrap();
+        let (n, w) = r.found();
+        assert_eq!(n, 1);
+        assert!(w.iter().any(|x| x.contains("No buckling shapes were asked for; the lowest is given")), "{w:?}");
+    }
+
     #[test]
     fn every_example_solves_and_balances() {
         // The crushed tube (0.10.7) is solved in time and checked in benchmark 42, with its own warnings.

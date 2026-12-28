@@ -390,6 +390,17 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("Tell Me finds commands", (await p.textContent(".pal")).includes("Pressure"));
   await p.keyboard.press("Escape");
 
+  // 0.11.6: a damaged file opened with a warning and solved as if whole; its repairs are now
+  // listed in the Model tree with Accept the Repairs (the engine refuses to solve until then).
+  await p.evaluate(f => { const w = ["1 of the loads could not be read and were left out."]; window.__next = { ...f.portal, m: { ...f.portal.m, repairs: w }, warnings: w }; }, fix);
+  await open("blank-frame"); await p.waitForTimeout(300);
+  const repToast = await p.textContent("body");
+  await stepHead(1);
+  const repTree = await p.textContent(".tree");
+  check("a repaired file lists its repairs in the Model tree, says to accept them, and offers Accept the Repairs (0.11.6)", repTree.includes("Repaired When Opened") && repTree.includes("1 of the loads could not be read and were left out.") && repToast.includes("accept the repairs") && !!(await p.$('.tree .ti:has(span:text-is("Accept the Repairs"))')));
+  await p.click('.tree .ti:has(span:text-is("Accept the Repairs"))'); await p.waitForTimeout(200);
+  check("Accept the Repairs is an edit sent to the engine (0.11.6)", JSON.stringify(await lastOp()) === JSON.stringify({ AcceptRepairs: {} }), JSON.stringify(await lastOp()));
+
   // 11. The ribbon never scrolls sideways.
   for (const w of [1280, 1600, 1000]) {
     await p.setViewportSize({ width: w, height: 900 });
@@ -825,6 +836,14 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.keyboard.press("Escape");
   // 0.11.3: the solver left thermal loads on 3D solids out; the ribbon no longer offers them.
   check("a 3D solid in stress offers no Temperature Change, Edge Temperature or Convection (thermal stress in 3D comes later)", !(await p.$('.ribbon button:has-text("Temperature Change")')) && !(await p.$('.ribbon button:has-text("Edge Temperature")')) && !(await p.$('.ribbon button:has-text("Convection")')) && !!(await p.$('.ribbon button:has-text("Pressure")')));
+  // 0.11.6: Tell Me still offered them.
+  await p.keyboard.press("Control+k"); await p.keyboard.type("temperature"); await p.waitForTimeout(100);
+  const palT = await p.textContent(".pal"); await p.keyboard.press("Escape");
+  await p.keyboard.press("Control+k"); await p.keyboard.type("convection"); await p.waitForTimeout(100);
+  const palC = await p.textContent(".pal"); await p.keyboard.press("Escape");
+  await p.keyboard.press("Control+k"); await p.keyboard.type("pressure"); await p.waitForTimeout(100);
+  const palP = await p.textContent(".pal"); await p.keyboard.press("Escape");
+  check("Tell Me on a 3D solid in stress offers no thermal loads either, but still offers Pressure (0.11.6)", !palT.includes("Temperature change (thermal stress)") && !palT.includes("Fixed temperature") && !palC.includes("Convection") && palP.includes("Pressure"), palT + " | " + palC);
   await p.click('.planebar button:text-is("Finish Editing")'); await p.waitForTimeout(250);
   await p.evaluate(() => { window.__solveKey = "bracket3d_results"; });
   await p.keyboard.press("F5"); await p.waitForTimeout(500);

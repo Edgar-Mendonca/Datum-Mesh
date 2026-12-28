@@ -140,6 +140,9 @@ pub enum Op {
     /// 0.11.4: which mesher makes hexahedra (Datum Mesh's own, or Gmsh's mapping for comparing).
     HexMesher { by: crate::model::HexMesher },
     SetMeta { name: String, notes: String },
+    /// 0.11.6: the repairs made when a damaged file was opened are checked and accepted; the
+    /// model may be solved again (undoable).
+    AcceptRepairs {},
     /// Display groups (0.10.21): replace the model's named groups (names trimmed, empty names and
     /// repeats dropped).
     SetDisplayGroups { groups: Vec<crate::model::DisplayGroup> },
@@ -1165,6 +1168,12 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             }
         }
         Op::HexMesher { by } => m.mesh.hex_mesher = by,
+        Op::AcceptRepairs {} => {
+            if m.repairs.is_empty() {
+                return Err("Nothing waits to be accepted: the model was not repaired when it was opened.".into());
+            }
+            m.repairs.clear();
+        }
         Op::SetSettings { s } => {
             m.analysis = s.analysis;
             m.units = s.units;

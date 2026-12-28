@@ -720,8 +720,10 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
     let peeq = nodal(&qd, &gps, nn, |g| g.ep);
     let p1: Vec<f64> = (0..nn).map(|i| 0.5 * (sx[i] + sy[i]) + (0.25 * (sx[i] - sy[i]).powi(2) + txy[i] * txy[i]).sqrt()).collect();
     let p2: Vec<f64> = (0..nn).map(|i| 0.5 * (sx[i] + sy[i]) - (0.25 * (sx[i] - sy[i]).powi(2) + txy[i] * txy[i]).sqrt()).collect();
-    let fy_of = |i: usize| -> f64 { let _ = i; m.materials.first().map_or(0.0, |x| x.fy) };
-    let sf: Vec<f64> = (0..nn).map(|i| if fy_of(i) > 0.0 && vm[i] > 0.0 { fy_of(i) / vm[i] } else { 0.0 }).collect();
+    // Each node's yield stress, for the safety factor: the lowest of its quadrilaterals' known ones
+    // (0.11.6: it was the first material's, whichever the node's elements were made of).
+    let fy_node = yield_at_nodes(&qd.q, &mats, nn);
+    let sf: Vec<f64> = (0..nn).map(|i| if fy_node[i] > 0.0 && vm[i] > 0.0 { fy_node[i] / vm[i] } else { 0.0 }).collect();
     let fields = vec![
         field("ux", u.iter().map(|d| d[0]).collect(), nodes),
         field("uy", u.iter().map(|d| d[1]).collect(), nodes),
@@ -796,6 +798,20 @@ fn vm_of(s: &[f64; 4]) -> f64 {
     (0.5 * ((s[0] - s[1]).powi(2) + (s[1] - s[3]).powi(2) + (s[3] - s[0]).powi(2)) + 3.0 * s[2] * s[2]).sqrt()
 }
 
+/// Each node's yield stress for the safety factor: the lowest known (above zero) of the
+/// quadrilaterals it belongs to; 0 where none is known (0.11.6).
+fn yield_at_nodes(quads: &[[usize; 4]], mats: &[Mat], nn: usize) -> Vec<f64> {
+    let mut fy = vec![f64::INFINITY; nn];
+    for (q, mt) in quads.iter().zip(mats) {
+        if mt.fy > 0.0 {
+            for &a in q {
+                fy[a] = fy[a].min(mt.fy);
+            }
+        }
+    }
+    fy.into_iter().map(|f| if f.is_finite() { f } else { 0.0 }).collect()
+}
+
 /// A Gauss-point value averaged onto the nodes (each element's mean to its corners).
 fn nodal(qd: &Quads, gps: &[[Gp; 4]], nn: usize, f: impl Fn(&Gp) -> f64) -> Vec<f64> {
     let (mut s, mut w) = (vec![0.0; nn], vec![0.0; nn]);
@@ -830,4 +846,25 @@ pub fn tube(r: f64, t: f64, h: f64, crush: f64, fy: f64, size: f64, duration: f6
     d.apply(Op::Add { item: Item::Step(Step { kind: StepKind::Explicit, duration, dt, name: "Crush".into(), ..Default::default() }) }).expect("step");
     d.m.mesh.size = size;
     d.m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_node_takes_the_weaker_yield_of_its_own_quadrilaterals() {
+        // 0.11.6: the safety factor took the first material's yield stress everywhere. Two
+        // quadrilaterals side by side, 250 MPa and 100 MPa, sharing nodes 1 and 4; a third of
+        // unknown yield (0) on its own nodes.
+        let mat = |fy: f64| Mat { k: 1.0, mu: 1.0, rho: 1.0, fy, h: 0.0 };
+        let quads = [[0, 1, 4, 3], [1, 2, 5, 4], [6, 7, 8, 9]];
+        let fy = yield_at_nodes(&quads, &[mat(250e6), mat(100e6), mat(0.0)], 10);
+        assert_eq!(fy[0], 250e6);
+        assert_eq!(fy[3], 250e6);
+        assert_eq!(fy[1], 100e6);
+        assert_eq!(fy[4], 100e6);
+        assert_eq!(fy[2], 100e6);
+        assert!(fy[6..].iter().all(|f| *f == 0.0), "unknown yield gives no safety factor");
+    }
 }

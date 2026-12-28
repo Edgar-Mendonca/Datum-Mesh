@@ -13,7 +13,8 @@ export const setOut = (o: Out | null | undefined) => {
     if (sel().some(i => !ids.has(i))) setSel(sel().filter(i => ids.has(i)));
     if (edgeSel() && !o.m.shapes.some(s => s.id === edgeSel()!.shape)) setEdgeSel(null);
   });
-  if (o.warnings?.length) toast(`Opened with repairs: ${o.warnings.join(" ")}`);
+  // 0.11.6: a repaired file is not solved until its repairs are accepted (the Model tree).
+  if (o.warnings?.length) toast(`Opened with repairs: ${o.warnings.join(" ")} Check the model, then accept the repairs under Repaired When Opened in the Model tree to solve.`);
 };
 export const allIds = (m: Model) => [...m.nodes, ...m.members, ...m.shapes, ...m.supports, ...m.loads, ...(m.parts ?? []), ...m.materials, ...m.sections, ...(m.cases ?? []), ...(m.combos ?? []), ...(m.steps ?? [])].map(x => x.id);
 
@@ -171,6 +172,7 @@ export const describeOp = (op: any): string => {
   if (k === "AddMember") return "Added a member";
   if (k === "Move") return `Moved ${v.ids?.length === 1 ? "one item" : `${v.ids?.length ?? 0} items`}`;
   if (k === "SetSettings") return "Changed the model's settings";
+  if (k === "AcceptRepairs") return "Accepted the repairs made when the file was opened";
   return k.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase());
 };
 export const act = async (op: object, quiet = false): Promise<Out | null> => {

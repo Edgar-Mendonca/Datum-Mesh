@@ -78,6 +78,8 @@ export const C = {
       batch(() => { setModes(r); setModesStale(false); setModeSel(0); setModeOn(true); setView("model"); setTab("results"); });
       if (r.kind === "solid") import("./plane3").then(p => p.setPlane("3d"));
       toast(`${r.modes.length} natural frequencies: the lowest is ${num(r.modes[0].f, 4)} Hz.`, true);
+      // 0.11.6: fewer than asked for (a small model, or the most one solve finds) is said.
+      for (const w of (r as { warnings?: string[] }).warnings ?? []) note(w, "warn");
       endRun(true);
     } catch (e) { endRun(false, String(e)); toast(String(e)); }
     finally { setSolving(false); }
@@ -151,6 +153,11 @@ export const C = {
 
 /** The equilibrium check from the engine: the largest force or moment imbalance, relative to the size of the loads. */
 export const imbalanceOf = (r: { imbalance: number }) => r.imbalance;
+
+/** 0.11.6: Tell Me offered thermal loads on a 3D solid in stress, which the engine refuses
+ * (thermal stress in 3D comes later); it offers only what the open model can use, as the ribbon does. */
+const THERMAL = new Set(["Fixed temperature", "Heat flux", "Convection", "Heat generation", "Temperature change (thermal stress)"]);
+export const offered = (name: string) => !(model()?.analysis === "solid" && THERMAL.has(name));
 
 export const ALL_CMDS: [string, () => void, string?][] = [
   ["Solve", () => C.solve(), "F5"], ["Natural frequencies and mode shapes", () => C.modes()], ["Buckling load factors and shapes", () => C.buckling()], ["Mesh the part", () => C.mesh()], ["Refine the mesh near an edge or point", () => C.tool("refine")], ["Quadratic elements (6-node)", () => C.meshSettings({ order: 2 })], ["Linear elements (3-node)", () => C.meshSettings({ order: 1 })], ["Automatic element size", () => C.meshSettings({ size: 0 })],

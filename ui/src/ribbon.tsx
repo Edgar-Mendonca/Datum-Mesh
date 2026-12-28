@@ -8,7 +8,7 @@ import { For, Show, JSX, createSignal, createMemo, onMount, lazy, Suspense } fro
 const AsmGroups = lazy(() => import("./asmtools"));
 import { holeD, setHoleD, edgeSize, setEdgeSize, sketch, solidRes, modes, modeOn, setModeOn, toast, call, out, model, tab, setTab, setBackstage, openMenu, openDialog, closeDialog, theme, setTheme, sel, opts, setOpts, tool, act, results, show, solving, partRes, setSel, setEdgeSel, view, setView, frameRes, spaceRes } from "./store";
 import { fieldsFor, curField } from "./parts";
-import { C, ALL_CMDS } from "./cmds";
+import { C, ALL_CMDS, offered } from "./cmds";
 import * as D from "./dialogs";
 import * as K from "./sketch";
 import { CasePicker, casesDialog, envelope, hasEnvelope } from "./cases";
@@ -286,7 +286,7 @@ const CadGroups = () => {
 /** Tell Me / command search (Ctrl+K). */
 export const palette = () => openDialog(() => {
   const [q, setQ] = createSignal(""), [k, setK] = createSignal(0);
-  const list = createMemo(() => { const s = q().toLowerCase(); return ALL_CMDS.filter(c => c[0].toLowerCase().includes(s)).slice(0, 14); });
+  const list = createMemo(() => { const s = q().toLowerCase(); return ALL_CMDS.filter(c => offered(c[0]) && c[0].toLowerCase().includes(s)).slice(0, 14); });
   const go = (i: number) => { const c = list()[i]; if (c) { closeDialog(); setTimeout(() => c[1]()); } };
   let input!: HTMLInputElement;
   onMount(() => input.focus());

@@ -14,6 +14,7 @@ use crate::Results;
 
 /// Solve the model by its steps, for the load case or combination chosen in the window.
 pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
+    crate::model::refuse_repairs(m)?;
     // 0.10.14: nothing is solved while something waits on a face the solid no longer has.
     let lost = crate::model::missing(m);
     if !lost.is_empty() {

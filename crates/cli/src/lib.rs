@@ -30,6 +30,7 @@ pub fn catalogue() -> Vec<Command> {
         Command { name: "redo", what: "Redo the edit undone last.", params: none },
         Command { name: "check", what: "The model check of a frame: loose nodes, nodes nearly meeting, overlapping members, pieces nothing holds, short members, design members broken; worst first.", params: || json!({ "type": "object", "properties": { "near": { "type": "number", "description": "nodes closer than this (m) are reported; default 0.005" } } }) },
         Command { name: "solve", what: "Solve the open model (its steps, or one linear static step) under all its loads, a load case or a combination. Returns a summary: the balance of loads and reactions, the extremes, warnings; with full: true every result.", params: || json!({ "type": "object", "properties": { "case": { "type": "integer" }, "combo": { "type": "integer" }, "full": { "type": "boolean" } } }) },
+        Command { name: "modes", what: "The open model's lowest natural frequencies (Hz), or with buckling: true its lowest buckling load factors under all its loads, a load case or a combination (0.11.6). count: how many, 1 to 30 (default 6); fewer than asked (a model with fewer ways to move, or more than 30 asked) is said in warnings.", params: || json!({ "type": "object", "properties": { "count": { "type": "integer" }, "buckling": { "type": "boolean" }, "case": { "type": "integer" }, "combo": { "type": "integer" } } }) },
         Command { name: "export", what: "Solve the open model and write its results to a file (0.10.21): CSV, every node (or every station of every member) with its place, movement and values; or VTU, the mesh with its values for free open viewers. SI units.", params: || json!({ "type": "object", "properties": { "path": { "type": "string", "description": "The file to write" }, "format": { "type": "string", "enum": ["csv", "vtu"], "description": "csv or vtu (default: from the path's extension)" } }, "required": ["path"] }) },
         Command { name: "mech_checks", what: "Mechanics checks of every design member (stress against yield, Euler buckling, deflection from the chord) and the storey drift, each with its status and working; not a design code.", params: none },
         Command { name: "member_values", what: "Axial force, shear, moment and deflection at a distance (m) along a design member, both sides of a jump.", params: || json!({ "type": "object", "properties": { "id": { "type": "integer" }, "at": { "type": "number" }, "case": { "type": "integer" }, "combo": { "type": "integer" } }, "required": ["id", "at"] }) },
@@ -199,6 +200,15 @@ impl Session {
                 let ms = &self.doc.m.mesh;
                 Ok(json!({ "type": if ms.auto { "automatic" } else if ms.hex { "hexahedra" } else { "tetrahedra" }, "order": ms.order, "gmsh_limit_s": ms.gmsh_limit(), "chosen": self.doc.m.volume.as_ref().map(|v| v.choice.clone()).filter(|c| !c.is_empty()) }))
             }
+            "modes" => {
+                let count = p.get("count").and_then(Value::as_u64).unwrap_or(6) as usize;
+                let buckle = p.get("buckling").and_then(Value::as_bool).unwrap_or(false);
+                let r = if buckle { datum_core::buckling_for(&self.doc.m, count, which(p))? } else { datum_core::modes(&self.doc.m, count)? };
+                let v = to(&r)?;
+                let key = if buckle { "lambda" } else { "f" };
+                let values: Vec<f64> = v["modes"].as_array().map(|a| a.iter().filter_map(|x| x[key].as_f64()).collect()).unwrap_or_default();
+                Ok(json!({ "kind": v["kind"], if buckle { "load_factors" } else { "frequencies_hz" }: values, "warnings": v["warnings"] }))
+            }
             "mesh_quality" => {
                 let ms = self.doc.m.volume.as_deref().ok_or("The open model has no 3D mesh (mesh its solids in the window, or open a model with one).")?;
                 let mut q = to(datum_core::solids::quality::report(ms))?;
@@ -253,6 +263,20 @@ pub fn mcp_reply(s: &mut Session, msg: &Value) -> Option<Value> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn modes_say_when_fewer_come_back_than_asked() {
+        // 0.11.6: the command line had no frequencies, and the window's count was cut quietly.
+        let mut s = super::Session::default();
+        s.run("new", &serde_json::json!({ "example": "portal" })).unwrap();
+        let r = s.run("modes", &serde_json::json!({ "count": 40 })).unwrap();
+        assert_eq!(r["frequencies_hz"].as_array().unwrap().len(), 30);
+        assert!(r["warnings"].to_string().contains("at most 30"), "{r}");
+        let r = s.run("modes", &serde_json::json!({ "count": 2 })).unwrap();
+        assert_eq!(r["frequencies_hz"].as_array().unwrap().len(), 2);
+        let r = s.run("modes", &serde_json::json!({ "buckling": true, "count": 1 })).unwrap();
+        assert!(r["load_factors"][0].as_f64().unwrap() > 0.0, "{r}");
+    }
+
     use super::*;
 
     #[test]

@@ -710,7 +710,9 @@ async fn open(app: AppHandle, st: State<'_, St>, cad: State<'_, CadSt>, path: Op
     let Some(path) = path.map(PathBuf::from).or_else(|| pick(&app, "Datum Mesh model", &["dmesh"])) else { return Ok(None) };
     let text = std::fs::read_to_string(&path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
     let (text, geometry, lost) = split_file(&text);
-    let (m, mut warnings) = model::from_json(&text)?;
+    let (mut m, mut warnings) = model::from_json(&text)?;
+    // 0.11.6: lost geometry is a repair to accept too.
+    model::note_repairs(&mut m, &lost);
     warnings.extend(lost);
     remember(&app, &path);
     *cad.lock() = geometry.unwrap_or_default();
@@ -868,7 +870,9 @@ fn recover(app: AppHandle, st: State<St>, cad: State<CadSt>, keep: bool) -> R<Op
     }
     let (file, _) = files.ok_or("No recovered model was found.")?;
     let (text, geometry, lost) = split_file(&std::fs::read_to_string(file).map_err(|e| e.to_string())?);
-    let (m, mut warnings) = model::from_json(&text)?;
+    let (mut m, mut warnings) = model::from_json(&text)?;
+    // 0.11.6: lost geometry is a repair to accept too.
+    model::note_repairs(&mut m, &lost);
     warnings.extend(lost);
     *cad.lock() = geometry.unwrap_or_default();
     let mut a = st.lock();
