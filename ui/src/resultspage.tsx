@@ -18,6 +18,7 @@ export const residualText = (r: number | null | undefined) => r == null ? "not m
 /** A contact face's name (results.tsx stays clear of the tree's module, which imports it). */
 const faceName = (m: Model, t: Target) => { if (t.on !== "face") return "A face"; const n = m.volume?.faces[t.face]?.name; return n ? (m.volume?.source === "geometry" ? faceLabel(n) : n) : `Face ${t.face + 1}`; };
 import { ModesTable } from "./modes";
+import { AccuracyCard } from "./accuracy";
 
 
 const Eq = (p: { r: FrameResults }) => {
@@ -164,6 +165,7 @@ export const SolidResultsPage = (p: { r: SolidResults }) => {
   return <>
     <Show when={stale()}><p class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={C.solve}>Solve again</button></p></Show>
     <Show when={r().warnings.length}><For each={r().warnings}>{w => <p class="issue warn">{w}</p>}</For></Show>
+    <Show when={r().accuracy}>{a => <AccuracyCard a={a()} solid />}</Show>
     <h2>Mesh</h2>
     <table class="tbl"><tbody>
       <Show when={m().volume} fallback={<>
@@ -202,6 +204,7 @@ export const PartResultsPage = (p: { r: PartResults }) => {
   const m = () => model()!;
   const fields = () => fieldsFor(p.r.kind === "heat" ? "heat" : m().analysis).filter(d => d.key !== "sf" || p.r.fields.find(f => f.key === "sf")!.max > 0);
   return <>
+    <Show when={(p.r as PlaneResults).accuracy}>{a => <AccuracyCard a={a()} />}</Show>
     <Show when={p.r.kind === "plane"}>{_ => { const r = p.r as PlaneResults; return <>
       <h2>Equilibrium check <Help k="equilibrium" /></h2>
       <p classList={{ okline: !r.unchecked && r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 || r.unchecked ? "info" : "check"} /> {r.unchecked ?? (r.imbalance > 1e-6 ? `The reactions miss the loads by ${num(r.imbalance * 100, 2)} %.` : `The reactions balance the loads (difference ${num(r.imbalance * 100, 2)} % of the load).`)}</p>
@@ -231,7 +234,7 @@ export const PartResultsPage = (p: { r: PartResults }) => {
     <h2>Mesh and solver</h2>
     <table class="tbl"><tbody>
       <tr><td>Elements</td><td class="r">{p.r.mesh.tris.length.toLocaleString()} {p.r.mesh.order === 2 ? "6-node" : "3-node"} triangles</td></tr>
-      <tr><td>Nodes</td><td class="r">{p.r.mesh.nodes.length.toLocaleString()}</td></tr>
+      <tr><td>Nodes</td><td class="r">{(p.r.mesh.nodes.length - (p.r.mesh.split?.length ?? 0)).toLocaleString()}{p.r.mesh.split?.length ? ` (${p.r.mesh.split.length.toLocaleString()} more shown where materials meet, one for each side)` : ""}</td></tr>
       <tr><td>Element size</td><td class="r">{fmt("len", p.r.mesh.size)}</td></tr>
       <tr><td>Smallest angle · worst aspect</td><td class="r">{num(p.r.mesh.quality.min_angle, 3)}° · {num(p.r.mesh.quality.max_aspect, 3)}</td></tr>
       <tr><td>Equations</td><td class="r">{p.r.stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{p.r.stats.nonzeros.toLocaleString()}</td></tr>

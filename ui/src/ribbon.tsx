@@ -500,6 +500,7 @@ export const Ribbon = () => {
           <G l="Mesh" h="mesh"><B big i="mesh" l="Mesh" run={C.mesh} off={solving()} title="Mesh the part and show it" />
             <S><B i="mesh" l="Element Size" dd={sizeMenu} /><T i="refine" l="Refine Near" t="refine" title="Click an edge or a point: elements a quarter of the size there" /><B i="view" l="Show the Mesh" on={view() === "mesh"} run={() => view() === "mesh" ? setView("model") : C.mesh()} title="Show the elements (the mesh view), or go back to the part" /></S></G>
           <G l="Elements" h="elements"><S><B i="tri6" l="Quadratic (6-node)" on={m()?.mesh.order === 2} run={() => C.meshSettings({ order: 2 })} /><B i="tri3" l="Linear (3-node)" on={m()?.mesh.order === 1} run={() => C.meshSettings({ order: 1 })} /></S></G>
+          <G l="Accuracy" h="accuracy"><B big i="refine" l="Refine to a Target Error" on={!!m()?.mesh.adapt} off={heat()} dd={e => import("./accuracy").then(k => k.refineMenu(e))} /></G>
           <G l="Quality" h="mesh"><S><B i="quality" l="Colour by Quality" on={show().quality && view() === "mesh"} run={() => { C.show({ quality: view() !== "mesh" || !show().quality }); if (view() !== "mesh") C.mesh(); }} /><B i="table" l="Mesh Statistics" run={() => import("./console").then(k => k.showTables())} title="The mesh's elements, sizes and shapes, and its worst elements, in a table under the view" /></S></G>
         </Show>
       </Show>

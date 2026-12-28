@@ -14,6 +14,7 @@ pub mod quality;
 pub mod refs;
 pub mod solid;
 pub mod tet;
+pub mod accuracy;
 pub mod assembly;
 pub mod contact;
 pub mod crush;

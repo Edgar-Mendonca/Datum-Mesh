@@ -728,7 +728,7 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
     // Results at the end.
     let tris: Vec<Vec<u32>> = qd.q.iter().flat_map(|q| [vec![q[0] as u32, q[1] as u32, q[2] as u32], vec![q[0] as u32, q[2] as u32, q[3] as u32]]).collect();
     let mat2: Vec<u32> = qd.mat.iter().flat_map(|&m| [m as u32, m as u32]).collect();
-    let mesh = Mesh { nodes: qd.nodes.clone(), tris: tris.clone(), order: 1, mat: mat2, edges: qd.bedges.clone(), points: vec![], size: ms.size, quality: ms.quality.clone() };
+    let mesh = Mesh { nodes: qd.nodes.clone(), tris: tris.clone(), order: 1, mat: mat2, edges: qd.bedges.clone(), points: vec![], size: ms.size, quality: ms.quality.clone(), split: vec![] };
     let draw: Vec<[u32; 3]> = tris.iter().map(|t| [t[0], t[1], t[2]]).collect();
     let nodes = &qd.nodes;
     let s = |i: usize| nodal(&qd, &gps, nn, |g| g.sig[i]);
@@ -808,6 +808,7 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
         path: Some(path),
         frames: Some(fr),
         large: true,
+        accuracy: None,
     })
 }
 

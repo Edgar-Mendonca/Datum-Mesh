@@ -65,6 +65,10 @@ pub struct PlaneResults {
     /// Moved far, so drawn true to size (0.10.10: large deformation, crushing).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub large: bool,
+    /// 0.11.9: how far to trust the result (elastic static solves): the estimated error, the
+    /// verdict, where the error is largest and any passes of refinement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub accuracy: Option<Box<super::accuracy::Accuracy>>,
 }
 
 /// An elastic-plastic solve's record (0.5.0).
@@ -223,11 +227,91 @@ pub(crate) fn edge_geo(nodes: &[[f64; 2]], e: &mesh::BEdge, s: f64) -> ([f64; 2]
 }
 pub(crate) const G3: [(f64, f64); 3] = [(0.112_701_665_379_258_3, 5.0 / 18.0), (0.5, 8.0 / 18.0), (0.887_298_334_620_741_7, 5.0 / 18.0)];
 
-/// Mesh and solve a plane stress or plane strain model.
+/// Mesh and solve a plane stress or plane strain model; with Refine to a Target Error
+/// (0.11.9), remesh from the estimated errors and solve again until the target or the passes.
 pub fn solve(m: &Model) -> Result<PlaneResults, String> {
     check_part(m)?;
     let ms = mesh::mesh(m)?;
-    solve_mesh(m, ms)
+    let r = solve_mesh(m, ms)?;
+    match m.mesh.adapt {
+        Some(a) => adapt(m, r, a),
+        None => Ok(r),
+    }
+}
+
+/// The most triangles one pass of refinement may ask for (each pass is a full solve).
+pub const ADAPT_MOST: f64 = 150_000.0;
+
+/// 0.11.9: refinement to a target error. Each pass gives every element a new size from its error
+/// (`accuracy::new_sizes`), takes the smallest at each node, grades the sizes (no more than 0.3
+/// times the distance between neighbours) and meshes the part again with them; the local sizes
+/// asked for still hold. Stops at the target, after the passes, or when the next mesh would be
+/// too large (said in the card's note).
+fn adapt(m: &Model, first: PlaneResults, a: crate::model::Adapt) -> Result<PlaneResults, String> {
+    use super::accuracy::{new_sizes, Pass};
+    let (target, most) = a.bounded();
+    let pass = |r: &PlaneResults| Pass { elements: r.mesh.tris.len(), nodes: r.mesh.nodes.len() - r.mesh.split.len(), eta: r.accuracy.as_ref().map(|x| x.eta).unwrap_or(0.0) };
+    let mut passes = vec![pass(&first)];
+    let mut r = first;
+    let mut note = None;
+    while passes.len() < most {
+        let Some(acc) = r.accuracy.clone() else { break };
+        if acc.eta <= target || acc.verdict == "unloaded" {
+            break;
+        }
+        let ms = &r.mesh;
+        let ne = ms.tris.len();
+        let total = acc.energy + acc.error;
+        // Each element's ‖e‖ₑ² back from its share (%): ‖e‖ₑ² = (v/100)² (‖u‖² + ‖e‖²)/N.
+        let err = r.elem.iter().find(|f| f.key == "err").map(|f| f.v.clone()).unwrap_or_default();
+        let err2: Vec<f64> = err.iter().map(|v| (v / 100.0).powi(2) * total / ne as f64).collect();
+        let corner = |k: usize| [0, 1, 2].map(|q| ms.nodes[ms.tris[k][q] as usize]);
+        let area = |k: usize| { let [p, q, w] = corner(k); ((q[0] - p[0]) * (w[1] - p[1]) - (w[0] - p[0]) * (q[1] - p[1])).abs() / 2.0 };
+        // The size of an equilateral triangle of the same area.
+        let h: Vec<f64> = (0..ne).map(|k| (4.0 * area(k) / 3f64.sqrt()).sqrt()).collect();
+        let mut hn = new_sizes(&h, &err2, &acc, target, ms.order as usize);
+        // Not past the triangles one pass may have: all sizes scaled up together if so.
+        let count: f64 = (0..ne).map(|k| area(k) / (hn[k] * hn[k] * 0.43)).sum();
+        if count > ADAPT_MOST {
+            let f = (count / ADAPT_MOST).sqrt();
+            hn.iter_mut().for_each(|x| *x *= f);
+            note = Some(format!("Pass {} was held to about {} elements (each pass is a full solve).", passes.len() + 1, ADAPT_MOST as usize));
+        }
+        let mut nodal = vec![f64::INFINITY; ms.nodes.len()];
+        for (k, t) in ms.tris.iter().enumerate() {
+            for &q in t {
+                nodal[q as usize] = nodal[q as usize].min(hn[k]);
+            }
+        }
+        let tris: Vec<[u32; 3]> = ms.tris.iter().map(|t| [t[0], t[1], t[2]]).collect();
+        let sf = mesh::SizeField::new(&ms.nodes, &tris, nodal, 0.3);
+        let next = match mesh::mesh_sized(m, Some(&sf)).and_then(|ms| solve_mesh(m, ms)) {
+            Ok(x) => x,
+            Err(e) => {
+                note = Some(format!("Refinement stopped after pass {}: {e}", passes.len()));
+                break;
+            }
+        };
+        passes.push(pass(&next));
+        r = next;
+    }
+    let eta = r.accuracy.as_ref().map(|x| x.eta).unwrap_or(0.0);
+    let reached = eta <= target;
+    if !reached && note.is_none() {
+        note = Some(format!(
+            "The target of {:.1} % was not reached in {} passes ({:.1} % now). Where the error stays high (a sharp inside corner, a point load) the stress has no finite value to converge to: round the corner or spread the load, or allow more passes.",
+            target * 100.0,
+            passes.len(),
+            eta * 100.0
+        ));
+    }
+    if let Some(acc) = r.accuracy.as_mut() {
+        acc.target = Some(target);
+        acc.passes = passes;
+        acc.reached = Some(reached);
+        acc.note = note;
+    }
+    Ok(r)
 }
 
 /// The natural frequencies and mode shapes of a part (0.2.2), with consistent masses from each
@@ -679,9 +763,25 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
         }
         reactions.push(Reaction { support: *sid, fx: r[0], fy: r[1] });
     }
-    // Stresses at each element's nodes, averaged over the elements that share a node (weighted by area).
-    let mut acc = vec![[0.0f64; 4]; nn];
-    let mut wsum = vec![0.0f64; nn];
+    // As for frames: moments are judged against the forces times the model's reach from the
+    // origin (a pressure on a bore centred there has no moment of its own to compare with).
+    let reach = ms.nodes.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f64::max) + m.bounds().map(|b| (b[2] - b[0]).max(b[3] - b[1])).unwrap_or(0.0);
+    applied.scale[1] = applied.scale[0] * reach;
+    // In a turned solid, radial forces round the circle cancel by themselves and moments about the
+    // origin mean nothing: only the forces along the axis must balance.
+    let imbalance = if axi {
+        if applied.scale[0] > 0.0 { (applied.sum[1] + reacted.sum[1]).abs() / applied.scale[0] } else { 0.0 }
+    } else {
+        imbalance(applied.sum, reacted.sum, applied.scale)
+    };
+    // Stresses at each element's nodes, averaged over the elements of the same material that
+    // share a node (weighted by area). 0.11.9: a node where materials meet has one value per
+    // material (`Split`): the stress jumps there, and averaging across hid the jump.
+    let split = super::accuracy::Split::new(nn, &ms.tris, |e| ms.mat[e]);
+    let nd = split.len();
+    let did = |k: usize, q: usize| split.id(ms.tris[k][q], ms.mat[k]);
+    let mut acc = vec![[0.0f64; 4]; nd];
+    let mut wsum = vec![0.0f64; nd];
     let ne = ms.tris.len();
     let mut ecols: Vec<(&'static str, Vec<f64>)> = ["sx", "sy", "txy", "sz", "vm", "s1", "s2", "sf"].iter().map(|k| (*k, Vec::with_capacity(ne))).collect();
     let mut centres = Vec::with_capacity(ne);
@@ -726,7 +826,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
                 s = [sg[0], sg[1], sg[3]];
                 sz = sg[2];
             }
-            let n = tri[q] as usize;
+            let n = did(k, q);
             for r in 0..3 {
                 acc[n][r] += s[r] * area;
             }
@@ -743,25 +843,48 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     }
     let fy_node = {
         // The weakest yield strength of the elements at each node.
-        let mut v = vec![f64::INFINITY; nn];
+        let mut v = vec![f64::INFINITY; nd];
         for (k, tri) in ms.tris.iter().enumerate() {
             let fy = mats[&ms.mat[k]].fy;
-            for &n in tri {
-                v[n as usize] = v[n as usize].min(fy);
+            for q in 0..tri.len() {
+                let n = did(k, q);
+                v[n] = v[n].min(fy);
             }
         }
         v
     };
-    let mut cols: Vec<(&'static str, Vec<f64>)> = ["ux", "uy", "umag", "sx", "sy", "txy", "sz", "vm", "s1", "s2", "sf"].iter().map(|k| (*k, Vec::with_capacity(nn))).collect();
-    for n in 0..nn {
-        let w = wsum[n].max(1e-300);
-        let st = stress_set([acc[n][0] / w, acc[n][1] / w, acc[n][2] / w, acc[n][3] / w], fy_node[n]);
+    // The nodes shown: the mesh's, then one more at an interface for each material past the first.
+    let shown: Vec<[f64; 2]> = (0..nd).map(|i| ms.nodes[split.base(i)]).collect();
+    let mut cols: Vec<(&'static str, Vec<f64>)> = ["ux", "uy", "umag", "sx", "sy", "txy", "sz", "vm", "s1", "s2", "sf"].iter().map(|k| (*k, Vec::with_capacity(nd))).collect();
+    for i in 0..nd {
+        let n = split.base(i);
+        let w = wsum[i].max(1e-300);
+        let st = stress_set([acc[i][0] / w, acc[i][1] / w, acc[i][2] / w, acc[i][3] / w], fy_node[i]);
         let vals = [u[2 * n], u[2 * n + 1], u[2 * n].hypot(u[2 * n + 1]), st[0], st[1], st[2], st[3], st[4], st[5], st[6], st[7]];
         for (k, v) in vals.iter().enumerate() {
             cols[k].1.push(*v);
         }
     }
-    let mut fields: Vec<Field> = cols.into_iter().map(|(key, v)| field(key, v, &ms.nodes)).collect();
+    // 0.11.9: the accuracy card of an elastic result, and each element's estimated error.
+    let mut accuracy = None;
+    if gauss_out.is_none() {
+        let (card, err) = estimate(m, &ms, &split, &u, dt.as_deref(), &area_w, imbalance);
+        let mut node_err = vec![0.0; nd];
+        let mut cnt = vec![0.0; nd];
+        for (k, tri) in ms.tris.iter().enumerate() {
+            for q in 0..tri.len() {
+                node_err[did(k, q)] += err[k];
+                cnt[did(k, q)] += 1.0;
+            }
+        }
+        for (v, c) in node_err.iter_mut().zip(&cnt) {
+            *v /= f64::max(*c, 1.0);
+        }
+        cols.push(("err", node_err));
+        ecols.push(("err", err));
+        accuracy = Some(Box::new(card));
+    }
+    let mut fields: Vec<Field> = cols.into_iter().map(|(key, v)| field(key, v, &shown)).collect();
     if let Some(g) = &gauss_out {
         // Equivalent plastic strain at the nodes, from the elements round each (by area).
         let mut acc = vec![0.0; nn];
@@ -774,31 +897,140 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
                 w[n as usize] += det0.abs();
             }
         }
-        fields.push(field("peeq", (0..nn).map(|i| if w[i] > 0.0 { acc[i] / w[i] } else { 0.0 }).collect(), &ms.nodes));
+        fields.push(field("peeq", (0..nd).map(|i| { let i = split.base(i); if w[i] > 0.0 { acc[i] / w[i] } else { 0.0 } }).collect(), &shown));
     }
     if let Some(t) = temps {
-        fields.push(field("t", t, &ms.nodes));
+        fields.push(field("t", (0..nd).map(|i| t[split.base(i)]).collect(), &shown));
+    }
+    let elem = ecols.into_iter().map(|(key, v)| field(key, v, &centres)).collect();
+    let disp = (0..nd).map(|i| { let n = split.base(i); [u[2 * n], u[2 * n + 1]] }).collect();
+    // The mesh as shown: each element on its material's nodes (the same mesh where there is one material).
+    let tris: Option<Vec<Vec<u32>>> = (nd > nn).then(|| (0..ms.tris.len()).map(|k| (0..ms.tris[k].len()).map(|q| did(k, q) as u32).collect()).collect());
+    let mut ms = ms;
+    if let Some(tris) = tris {
+        ms.tris = tris;
+        ms.nodes = shown;
+        ms.split = split.of.clone();
     }
     let draw = draw_tris(&ms);
-    let elem = ecols.into_iter().map(|(key, v)| field(key, v, &centres)).collect();
-    let disp = (0..nn).map(|n| [u[2 * n], u[2 * n + 1]]).collect();
     let size = m.bounds().map(|b| (b[2] - b[0]).max(b[3] - b[1])).unwrap_or(1.0);
     let umax = (0..nn).map(|n| u[2 * n].hypot(u[2 * n + 1])).fold(0.0, f64::max);
     if umax > 0.1 * size {
         warnings.push(format!("The largest movement is {:.0} % of the part's size: far beyond small deflections, so this linear answer is not reliable. Check the supports, loads and units.", umax / size * 100.0));
     }
-    // As for frames: moments are judged against the forces times the model's reach from the
-    // origin (a pressure on a bore centred there has no moment of its own to compare with).
-    let reach = ms.nodes.iter().map(|p| p[0].hypot(p[1])).fold(0.0, f64::max) + m.bounds().map(|b| (b[2] - b[0]).max(b[3] - b[1])).unwrap_or(0.0);
-    applied.scale[1] = applied.scale[0] * reach;
-    // In a turned solid, radial forces round the circle cancel by themselves and moments about the
-    // origin mean nothing: only the forces along the axis must balance.
-    let imbalance = if axi {
-        if applied.scale[0] > 0.0 { (applied.sum[1] + reacted.sum[1]).abs() / applied.scale[0] } else { 0.0 }
-    } else {
-        imbalance(applied.sum, reacted.sum, applied.scale)
-    };
-    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false })))
+    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false, accuracy })))
+}
+
+/// The 3-point rule on the triangle (exact to degree 2): the sampling points of 6-node triangles
+/// for the recovery (their stresses there are the most accurate; Zienkiewicz and Zhu 1992).
+const G3T: [(f64, f64); 3] = [(1.0 / 6.0, 1.0 / 6.0), (2.0 / 3.0, 1.0 / 6.0), (1.0 / 6.0, 2.0 / 3.0)];
+
+/// The stress (x, y, xy, and the hoop or across-the-plane one) of element `k` at a point.
+fn stress_at(m: &Model, ms: &Mesh, k: usize, d: &[[f64; 4]; 4], mt: &crate::model::Material, u: &[f64], dt: Option<&[f64]>, xi: f64, eta: f64) -> ([f64; 2], [f64; 6], f64, Vec<f64>) {
+    let axi = m.analysis == Analysis::Axi;
+    let tri = &ms.tris[k];
+    let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
+    let (b, n, det) = bmat(&xy, ms.order, xi, eta, axi);
+    let mut eps = [0.0; 4];
+    for (i, c) in b.iter().enumerate() {
+        let ui = u[2 * tri[i / 2] as usize + i % 2];
+        for r in 0..4 {
+            eps[r] += c[r] * ui;
+        }
+    }
+    if let Some(dt) = dt {
+        let t: f64 = n.iter().zip(tri).map(|(ni, &i)| ni * dt[i as usize]).sum();
+        let e = mt.alpha * t * if m.analysis == Analysis::Strain { 1.0 + mt.nu } else { 1.0 };
+        for (r, e0) in [e, e, 0.0, if axi { e } else { 0.0 }].iter().enumerate() {
+            eps[r] -= e0;
+        }
+    }
+    let s4 = dot4(d, eps);
+    let p = [n.iter().zip(&xy).map(|(ni, q)| ni * q[0]).sum(), n.iter().zip(&xy).map(|(ni, q)| ni * q[1]).sum()];
+    (p, [s4[0], s4[1], s4[2], s4[3], 0.0, 0.0], det, n)
+}
+
+/// 0.11.9: the recovery-based error estimate of an elastic result (`accuracy`): σ* by patch
+/// recovery within each material, then each element's ‖e‖² = ∫ (σ* − σh)ᵀ D⁻¹ (σ* − σh) dV and
+/// ‖u‖² = ∫ σhᵀ D⁻¹ σh dV by the 6-point rule (exact for the 6-node triangle's degree-4 integrand).
+/// Returns the card and each element's error (%); the card's `error` and `energy` give ‖e‖ₑ² back.
+fn estimate(m: &Model, ms: &Mesh, split: &super::accuracy::Split, u: &[f64], dt: Option<&[f64]>, area_w: &dyn Fn([f64; 2]) -> f64, imbalance: f64) -> (super::accuracy::Accuracy, Vec<f64>) {
+    use super::accuracy as acc;
+    let mats: std::collections::HashMap<u32, &crate::model::Material> = m.materials.iter().map(|x| (x.id, x)).collect();
+    // In plane stress and strain the in-plane stresses carry all the energy (σz does no work in
+    // plane strain, εz = 0); a turned solid adds its hoop stress.
+    let comps = if m.analysis == Analysis::Axi { 4 } else { 3 };
+    let ne = ms.tris.len();
+    let dm: Vec<[[f64; 4]; 4]> = (0..ne).map(|k| dmat_of(m.analysis, mats[&ms.mat[k]])).collect();
+    let sample_pts: &[(f64, f64)] = if ms.order == 2 { &G3T } else { &[(1.0 / 3.0, 1.0 / 3.0)] };
+    let samples: acc::Samples = (0..ne)
+        .map(|k| sample_pts.iter().map(|&(xi, eta)| { let (p, s, _, _) = stress_at(m, ms, k, &dm[k], mats[&ms.mat[k]], u, dt, xi, eta); ([p[0], p[1], 0.0], s) }).collect())
+        .collect();
+    let nodes3: Vec<[f64; 3]> = ms.nodes.iter().map(|p| [p[0], p[1], 0.0]).collect();
+    let rm = acc::Mesh { dim: 2, nodes: &nodes3, els: &ms.tris, corners: 3, degree: ms.order as usize, mat: &ms.mat, comps: 4 };
+    let star = acc::recover(&rm, split, &samples);
+    let mut err2 = vec![0.0; ne];
+    let mut u2 = vec![0.0; ne];
+    let mut centres = Vec::with_capacity(ne);
+    for k in 0..ne {
+        let mut d6 = [[0.0; 6]; 6];
+        for i in 0..4 {
+            for j in 0..4 {
+                d6[i][j] = dm[k][i][j];
+            }
+        }
+        let c = acc::inverse(&d6, comps);
+        let tri = &ms.tris[k];
+        for &(xi, eta, w) in gauss(2) {
+            let (p, sh, det, n) = stress_at(m, ms, k, &dm[k], mats[&ms.mat[k]], u, dt, xi, eta);
+            let mut ds = [0.0; 6];
+            for (q, nq) in n.iter().enumerate() {
+                let s = &star[split.id(tri[q], ms.mat[k])];
+                for r in 0..4 {
+                    ds[r] += nq * s[r];
+                }
+            }
+            for r in 0..4 {
+                ds[r] -= sh[r];
+            }
+            let f = w * det.abs() * area_w(p);
+            err2[k] += f * acc::energy(&c, &ds, comps);
+            u2[k] += f * acc::energy(&c, &sh, comps);
+        }
+        let xy: Vec<[f64; 2]> = tri.iter().take(3).map(|&i| ms.nodes[i as usize]).collect();
+        centres.push([(xy[0][0] + xy[1][0] + xy[2][0]) / 3.0, (xy[0][1] + xy[1][1] + xy[2][1]) / 3.0, 0.0]);
+    }
+    acc::card(&err2, &u2, &centres, imbalance)
+}
+
+/// 0.11.9, for the benchmarks: the true error of a solved part in the energy norm squared,
+/// ∫ (σ − σh)ᵀ D⁻¹ (σ − σh) dV against an exact stress field (x, y, xy, hoop or across), by the
+/// 6-point rule. Mechanical loads only (no free thermal strain).
+pub(crate) fn error_against(m: &Model, r: &PlaneResults, exact: &dyn Fn([f64; 2]) -> [f64; 4]) -> f64 {
+    let ms = &r.mesh;
+    let axi = m.analysis == Analysis::Axi;
+    let t = if m.analysis == Analysis::Strain { 1.0 } else { m.thickness };
+    let comps = if axi { 4 } else { 3 };
+    let u: Vec<f64> = r.disp.iter().flat_map(|d| [d[0], d[1]]).collect();
+    let mut total = 0.0;
+    for k in 0..ms.tris.len() {
+        let mt = m.materials.iter().find(|x| x.id == ms.mat[k]).expect("material");
+        let d = dmat_of(m.analysis, mt);
+        let mut d6 = [[0.0; 6]; 6];
+        for i in 0..4 {
+            for j in 0..4 {
+                d6[i][j] = d[i][j];
+            }
+        }
+        let c = super::accuracy::inverse(&d6, comps);
+        for &(xi, eta, w) in gauss(2) {
+            let (p, sh, det, _) = stress_at(m, ms, k, &d, mt, &u, None, xi, eta);
+            let ex = exact(p);
+            let ds = [ex[0] - sh[0], ex[1] - sh[1], ex[2] - sh[2], ex[3] - sh[3], 0.0, 0.0];
+            total += w * det.abs() * if axi { std::f64::consts::TAU * p[0] } else { t } * super::accuracy::energy(&c, &ds, comps);
+        }
+    }
+    total
 }
 
 /// What the elastic-plastic solve hands back to `run`.
@@ -1152,6 +1384,25 @@ mod tests {
     use super::*;
     use crate::doc::{Doc, Item, Op};
     use crate::model::{Geom, Load, Shape, Support};
+
+    #[test]
+    fn a_refined_part_keeps_its_supports_loads_and_balance() {
+        // 0.11.9: refinement to a target error remeshes from a size field: the loads and supports
+        // still find their edges, the balance holds, and each pass is recorded.
+        let mut d = patch(Analysis::Stress, 1, 0.05);
+        let s = d.m.shapes[0].id;
+        d.apply(Op::Add { item: Item::Shape(Shape { material: 1, geom: Geom::Circle { c: [0.1, 0.05], r: 0.02 }, hole: true, ..Shape::default() }) }).unwrap();
+        let _ = s;
+        d.m.mesh.adapt = Some(crate::model::Adapt { target: 0.03, passes: 4 });
+        let r = solve(&d.m).unwrap();
+        let a = r.accuracy.as_ref().unwrap();
+        assert!(a.passes.len() >= 2 && a.passes.len() <= 4, "{:?}", a.passes);
+        assert!(a.passes.windows(2).all(|w| w[1].elements > w[0].elements), "{:?}", a.passes);
+        assert!(r.imbalance < 1e-9, "{}", r.imbalance);
+        assert_eq!(a.target, Some(0.03));
+        assert_eq!(a.reached, Some(a.eta <= 0.03));
+        assert!(r.elem.iter().any(|f| f.key == "err") && r.fields.iter().any(|f| f.key == "err"));
+    }
 
     fn patch(analysis: Analysis, order: u8, size: f64) -> Doc {
         let mut d = Doc::new(Model::new(analysis));

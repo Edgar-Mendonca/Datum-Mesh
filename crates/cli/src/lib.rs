@@ -85,6 +85,12 @@ pub fn summary(r: &Value) -> Value {
     if let Some(fs) = r["fields"].as_array() {
         out["fields"] = Value::Array(fs.iter().map(|f| json!({ "key": f["key"], "name": f["name"], "min": f["min"], "max": f["max"] })).collect());
     }
+    // 0.11.9: the accuracy card: the estimated error, the verdict in words, where it is largest
+    // and any passes of refinement.
+    let a = &r["accuracy"];
+    if a.is_object() {
+        out["accuracy"] = json!({ "estimated_error": a["eta"], "verdict": a["verdict"], "words": a["words"], "largest_at_m": a["at"], "balanced": a["balanced"], "target": a["target"], "passes": a["passes"], "reached": a["reached"], "note": a["note"] });
+    }
     out
 }
 
@@ -326,6 +332,23 @@ mod tests {
         let err = s.run("apply", &json!({ "ops": bad }));
         assert!(err.is_err());
         assert_eq!(s.doc.m, before);
+    }
+
+    #[test]
+    fn a_solve_summary_says_how_far_to_trust_it() {
+        // 0.11.9: the accuracy card in the summary: the estimated error and the verdict in words.
+        let mut s = Session::default();
+        s.run("new", &json!({ "example": "bracket" })).unwrap();
+        let r = s.run("solve", &json!({})).unwrap();
+        let a = &r["accuracy"];
+        let eta = a["estimated_error"].as_f64().unwrap();
+        assert!(eta > 0.0 && eta < 1.0, "{r}");
+        assert!(["good", "acceptable", "refine"].contains(&a["verdict"].as_str().unwrap()), "{a}");
+        assert!(a["words"].as_str().unwrap().contains("Estimated error"), "{a}");
+        // Refined to a target: the passes are listed.
+        s.doc.m.mesh.adapt = Some(datum_core::model::Adapt { target: 0.5 * eta, passes: 3 });
+        let r = s.run("solve", &json!({})).unwrap();
+        assert!(r["accuracy"]["passes"].as_array().is_some_and(|p| p.len() >= 2), "{r}");
     }
 
     #[test]

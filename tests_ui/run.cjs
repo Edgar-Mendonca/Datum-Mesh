@@ -490,6 +490,45 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("the largest and smallest values are marked", (await p.$$(".mm.max")).length === 1 && (await p.$$(".mm.min")).length === 1 && (await p.textContent(".mm.max")).includes("MPa"));
   check("the legend shows the equilibrium check for the part", (await p.textContent(".legend")).includes("reactions balance the loads"));
   check("shapes are not filled over the contours", await p.$eval(".dsvg", el => el.classList.contains("under")));
+  // 0.11.9: proof on every result. The legend's accuracy line, the estimated error coloured per
+  // element, the card on the results page and Refine to a Target Error on the Mesh tab.
+  {
+    await p.evaluate(() => { window.__saveCur = window.__cur; });
+    const acc = br.accuracy;
+    const al = await p.textContent(".legend .accline").catch(() => "");
+    check("the legend says how far to trust the result: the estimated error and its verdict (0.11.9)", !!acc && /Estimated error [\d.]+ %: (good|acceptable|refine the mesh)/.test(al) && al.includes(String(+(acc.eta * 100).toPrecision(2))), al);
+    await p.click(".legend .accline .lnk:has-text('Show')"); await p.waitForTimeout(250);
+    const errPaint = await p.$eval("canvas.contours", el => { const d = el.getContext("2d").getImageData(0, 0, el.width, el.height).data; let n = 0; for (let i = 3; i < d.length; i += 4 * 97) if (d[i] > 0) n++; return n; });
+    check("…Show colours each element by its estimated error, per element (0.11.9)", (await p.$eval(".legend .fpick", el => el.value)) === "err" && await p.$eval(".legend .seg button:nth-child(2)", el => el.classList.contains("on")) && errPaint > 50 && br.elem.some(f => f.key === "err" && f.v.length === br.mesh.tris.length), String(errPaint));
+    check("…and the error's largest element is marked (0.11.9)", (await p.$$(".mm.max")).length === 1);
+    await p.selectOption(".legend .fpick", "vm"); await p.click(".legend .seg button:has-text('Smoothed')"); await p.waitForTimeout(150);
+    await go(p, "Results"); await p.waitForTimeout(250);
+    const card = await p.textContent(".acccard").catch(() => "");
+    check("the results page has the accuracy card: verdict, η, where it is largest, the balance (0.11.9)", card.includes("How far to trust this result") && card.includes("Estimated error η") && card.includes("Largest near") && card.includes("the reactions balance the loads") && card.includes("Zienkiewicz"), card.slice(0, 300));
+    await p.click(".acccard button:has-text('Refine to a Target Error')"); await p.waitForTimeout(250);
+    await p.click('.menu button:has-text("Target 2 %")'); await p.waitForTimeout(250);
+    const aop = await p.evaluate(() => window.__calls.filter(c => c[0] === "apply").map(c => c[1].op).pop());
+    check("Refine to a Target Error stores the target and the passes in the model's mesh settings (0.11.9)", Math.abs((aop?.SetSettings?.s?.mesh?.adapt?.target ?? 0) - 0.02) < 1e-12 && aop.SetSettings.s.mesh.adapt.passes === 5, JSON.stringify(aop?.SetSettings?.s?.mesh));
+    await go(p, "Model"); await p.waitForTimeout(150);
+    await p.evaluate(() => { window.__solveKey = "bracket_adapt_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(500);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const ad = unpack(fix.bracket_adapt_results).accuracy;
+    await go(p, "Results"); await p.waitForTimeout(250);
+    const card2 = await p.textContent(".acccard").catch(() => "");
+    check("a refined result lists each pass with its elements and estimated error (0.11.9)", ad.passes.length >= 2 && (await p.$$(".acccard tbody tr")).length >= 3 + ad.passes.length && card2.includes(`Refinement to ${+(ad.target * 100).toPrecision(3)} %`) && card2.includes(ad.passes.at(-1).elements.toLocaleString()), card2.slice(0, 400));
+    await go(p, "Model"); await p.waitForTimeout(150);
+    await p.evaluate(() => { window.__solveKey = "bracket_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__solveKey = null; });
+    await stepHead(4); await p.waitForTimeout(150);
+    check("the Mesh tab of a part offers Refine to a Target Error (0.11.9)", (await p.$$('.ribbon button:has-text("Refine to a Target Error")')).length === 1);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("target error"); await p.waitForTimeout(100);
+    const palA = await p.textContent(".pal"); await p.keyboard.press("Escape");
+    check("Tell Me finds Refine to a target error (0.11.9)", palA.includes("Refine to a target error"), palA.slice(0, 200));
+    await stepHead(6); await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__cur = window.__saveCur; });
+  }
   // Probe: hover the middle of the vertical leg (x 10 mm, y 60 mm).
   const leg = await p.evaluate(() => { const r = document.querySelector('.shape').getBoundingClientRect(); return [r.left + r.width * 0.1, r.top + r.height * 0.35]; });
   await p.mouse.move(leg[0], leg[1]); await p.waitForTimeout(200);
@@ -1144,6 +1183,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.keyboard.press("F5"); await p.waitForTimeout(600);
   await p.evaluate(() => { window.__solveKey = null; });
   check("a solved mesh is coloured and balanced", (await p.textContent(".legend")).includes("reactions balance the loads") && (await p.textContent(".legend")).includes("Von Mises"), (await p.textContent(".legend")).slice(0, 200));
+  check("a solved meshed solid carries its estimated error under the balance (0.11.9)", /Estimated error [\d.]+ %/.test(await p.textContent(".legend .accline").catch(() => "")) && !!unpack(fix.elbow_results).accuracy && unpack(fix.elbow_results).fields.some(f => f.key === "err"));
   // 0.11.2: a mesh of 20-node bricks: what it is in the tree and above the view, its mesh lines
   // the bricks' own edges (not the diagonals of the triangles drawn), solved and balanced.
   await open("elbowhex"); await p.waitForTimeout(400);

@@ -433,7 +433,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
     let mat2: Vec<u32> = qd.mat.iter().flat_map(|&m| [m as u32, m as u32]).collect();
     let equations = held.iter().filter(|h| !**h).count();
     Ok(PlaneResults {
-        mesh: crate::solids::mesh::Mesh { nodes: x0.clone(), tris: tris.clone(), order: 1, mat: mat2, edges: qd.bedges.clone(), points: vec![], size: ms.size, quality: ms.quality.clone() },
+        mesh: crate::solids::mesh::Mesh { nodes: x0.clone(), tris: tris.clone(), order: 1, mat: mat2, edges: qd.bedges.clone(), points: vec![], size: ms.size, quality: ms.quality.clone(), split: vec![] },
         draw: tris.iter().map(|t| [t[0], t[1], t[2]]).collect(),
         disp,
         fields,
@@ -449,6 +449,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
         path: Some(ppath),
         frames: Some(frames),
         large: true,
+        accuracy: None,
     })
 }
 

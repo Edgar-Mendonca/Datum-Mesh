@@ -75,7 +75,9 @@ export interface DynInfo { kind: "spectrum" | "history"; modes: ModeRow[]; total
 export interface Curve { node: number; step: number[]; load: number[]; ux: number[]; uy: number[]; uz?: number[]; rz: number[]; stable: boolean[]; peak: number; peak_step: number; iterations: number }
 export interface Envelope { over: string[]; members: { id: number; n_max: number; n_min: number; v: number; m: number; t: number; deflection: number; util: number; governs: string }[]; reactions: { node: number; max: number[]; min: number[] }[]; warnings: string[] }
 export interface LibSection { name: string; family: string; shape: SectionShape; table_area: number }
-export interface MeshSettings { size: number; order: number; min_angle: number; refine: { at: Target; size: number }[]; layers?: number; /** 0.11.2: modelled solids in hexahedra. */ hex?: boolean; /** 0.11.4: counts or sizes (m) on named edges. */ seeds?: Seed[]; /** 0.11.4: who makes hexahedra (default ours). */ hex_mesher?: "datum" | "gmsh"; /** 0.11.5: Element Type Automatic (bricks where ours maps or sweeps, else tetrahedra). */ auto?: boolean; /** 0.11.5: Gmsh's time limit for one job (s); 0: ten minutes. */ gmsh_limit?: number }
+export interface MeshSettings { size: number; order: number; min_angle: number; refine: { at: Target; size: number }[]; layers?: number; /** 0.11.2: modelled solids in hexahedra. */ hex?: boolean; /** 0.11.4: counts or sizes (m) on named edges. */ seeds?: Seed[]; /** 0.11.4: who makes hexahedra (default ours). */ hex_mesher?: "datum" | "gmsh"; /** 0.11.5: Element Type Automatic (bricks where ours maps or sweeps, else tetrahedra). */ auto?: boolean; /** 0.11.5: Gmsh's time limit for one job (s); 0: ten minutes. */ gmsh_limit?: number; /** 0.11.9: Refine to a Target Error (target a fraction, solves at most). */ adapt?: Adapt | null }
+/** 0.11.9: refinement to a target estimated error (2D parts). */
+export interface Adapt { target: number; passes: number }
 /** A seed on an edge of a modelled solid (0.11.4): a count, or a size (m). */
 export interface Seed { edge: string; count?: number; size?: number }
 /** The mesh quality report (0.11.4), computed by the engine. */
@@ -133,10 +135,12 @@ export interface Check { bench: number; name: string; quantity: string; q: strin
 export interface BEdge { shape: number; edge: number; n: [number, number, number] }
 export interface Quality { min_angle: number; max_aspect: number; good: number;
   /** Mesh statistics (0.10.3). */ elements?: number; angle_bands?: number[]; aspect_bands?: number[]; edges?: [number, number, number]; worst?: { element: number; at: [number, number, number]; angle: number; aspect: number }[] }
-export interface Mesh { nodes: Pt[]; tris: number[][]; order: number; mat: number[]; edges: BEdge[]; points: [Pt, number][]; size: number; quality: Quality }
+export interface Mesh { nodes: Pt[]; tris: number[][]; order: number; mat: number[]; edges: BEdge[]; points: [Pt, number][]; size: number; quality: Quality; /** 0.11.9, results: the mesh nodes copied (one more per material where materials meet), last in `nodes`. */ split?: number[] }
+/** 0.11.9: how far to trust a static stress result: the estimated error in the energy norm (Zienkiewicz–Zhu), the verdict, where the error is largest, the balance, any passes of refinement. */
+export interface Accuracy { eta: number; error: number; energy: number; verdict: "good" | "acceptable" | "refine" | "unloaded"; words: string; at: P3; share: number; imbalance: number; balanced: boolean; elements: number; method: string; target?: number; passes?: { elements: number; nodes: number; eta: number }[]; reached?: boolean; note?: string }
 export interface Field { key: string; v: number[]; min: number; max: number; at_min: Pt; at_max: Pt }
 export interface PlaneReaction { support: number; fx: number; fy: number }
-export interface PlaneResults { kind: "plane"; /** 0.10.22: why the balance was not checked (an explicit crush). */ unchecked?: string; mesh: Mesh; draw: [number, number, number][]; disp: Pt[]; fields: Field[]; elem: Field[]; reactions: PlaneReaction[]; applied: [number, number, number]; reacted: [number, number, number]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[]; path?: PartPath }
+export interface PlaneResults { kind: "plane"; /** 0.10.22: why the balance was not checked (an explicit crush). */ unchecked?: string; mesh: Mesh; draw: [number, number, number][]; disp: Pt[]; fields: Field[]; elem: Field[]; reactions: PlaneReaction[]; applied: [number, number, number]; reacted: [number, number, number]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[]; path?: PartPath; accuracy?: Accuracy }
 /** An elastic-plastic solve's record (0.5.0). */
 export interface PartPath { load: number[]; umax: number[]; peeq: number[]; first_yield: number | null; reached: boolean; iterations: number; /** Faces moved by set amounts (0.7.4): the force they take (N). */ force?: number[] }
 export interface Flow { id: number; q: number }
@@ -161,7 +165,7 @@ export const solidDisp = (r: SolidResults | SolidHeatResults): P3[] => r.kind ==
 export interface SolidResults {
   kind: "solid"; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][]; edges?: [number, number][] }; disp: P3[]; fields: Field3[]; contact?: ContactOut[]; history?: { t: number[]; umax: number[]; kinetic: number[]; strain: number[]; work: number[]; dt: number; dt_stable: number; steps: number; peak: number };
   reactions: { support: number; f: P3; m?: P3 }[]; /** 0.11.1: the reference points' movements and turns. */ points?: { id: number; at: P3; u: P3; turn: P3 }[]; applied: number[]; reacted: number[]; scale: [number, number]; imbalance: number; stats: SolveStats; warnings: string[];
-  elements: number; nodes: number; layers: number; order: number; size: number; quality: Quality;
+  elements: number; nodes: number; layers: number; order: number; size: number; quality: Quality; accuracy?: Accuracy;
   /** Every node, its movement and field values (in the order of `fields`), and tetrahedra: for the cutting plane. */
   volume?: { nodes: P3[]; disp: P3[]; tets: [number, number, number, number][]; v: number[][] };
   /** An elastic-plastic solve's record (0.5.1). */

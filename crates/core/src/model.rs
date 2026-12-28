@@ -1046,6 +1046,26 @@ pub struct MeshSettings {
     /// default, [`GMSH_LIMIT`].
     #[serde(skip_serializing_if = "is_zero")]
     pub gmsh_limit: f64,
+    /// 0.11.9: refine the mesh by itself to a target estimated error (2D parts in stress); None:
+    /// mesh once, as set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapt: Option<Adapt>,
+}
+
+/// 0.11.9: Refine to a Target Error: remesh from each element's estimated error until the whole
+/// result's error is at most `target` (a fraction: 0.05 is 5 %), in at most `passes` solves.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Adapt {
+    pub target: f64,
+    pub passes: u32,
+}
+
+impl Adapt {
+    /// The target and the passes as the solve uses them: 0.5 % to 50 %, 1 to 10 solves.
+    pub fn bounded(&self) -> (f64, usize) {
+        let t = if self.target.is_finite() { self.target.clamp(0.005, 0.5) } else { 0.05 };
+        (t, (self.passes as usize).clamp(1, 10))
+    }
 }
 
 /// 0.11.5: Gmsh's time limit (s) when the mesh settings give none: ten minutes.
@@ -1087,7 +1107,7 @@ impl HexMesher {
 
 impl Default for MeshSettings {
     fn default() -> Self {
-        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum, auto: false, gmsh_limit: 0.0 }
+        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum, auto: false, gmsh_limit: 0.0, adapt: None }
     }
 }
 
