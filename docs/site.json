@@ -87,23 +87,26 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.9–0.11.10",
-      "title": "Proof on every result, coupled fields",
+      "v": "0.11.9–0.11.12",
+      "title": "Proof on every result, coupled fields, and our own geometry engine begins",
       "when": "Next",
       "items": [
-        "0.11.9 An accuracy card on every result (stresses kept apart where materials meet), and meshes that refine by themselves",
-        "0.11.10 Heat and stress solved together; beams and plates joined to solids"
+        "0.11.9 An accuracy card on every result, stresses kept apart where materials meet, meshes that refine by themselves; geometry foundations (G1)",
+        "0.11.10 Heat and stress solved together; our own sketcher, behind a setting (G2)",
+        "0.11.11 Mixed elements; beams and plates joined to solids; our own solid structure and STEP export (G3)",
+        "0.11.12 Job queue and Python; extrude, revolve, cut, hole and patterns on our own engine (G4)"
       ]
     },
     {
-      "v": "0.11.11+",
-      "title": "More physics",
+      "v": "0.11.13–0.12.0",
+      "title": "More physics, and our own geometry engine by default",
       "when": "After",
       "items": [
-        "Job queue and Python",
-        "Current flow, electrostatics and Joule heating; acoustics; piezoelectrics",
-        "Explicit dynamics; curved shells for solid parts",
-        "Export to a CalculiX input file"
+        "0.11.13 Current flow, electrostatics, Joule heating; Booleans (G5)",
+        "0.11.14 Acoustics, piezoelectrics; fillets, chamfers, shell, draft (G6)",
+        "0.11.15 Explicit dynamics; STEP import (G7)",
+        "0.11.16 Curved shells, CalculiX input export; sweep, loft, splines, assemblies (G8)",
+        "0.12.0 Our own geometry engine by default; the adapted one removed"
       ]
     },
     {

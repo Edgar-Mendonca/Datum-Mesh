@@ -1,4 +1,4 @@
-# Plan: our own geometry engine (draft, 2026-12-28)
+# Plan: our own geometry engine (2026-12-28, approved by the user)
 
 **Goal.** Replace the adapted geometry engine in `geometry/` with one written by us, the same way the
 solver was written: from published methods, tested against known answers, in small numbered
@@ -57,6 +57,13 @@ for our hex mesher. Ours does not have to be as large; it has to do those things
 | G8 The rest | Sweep, loft, splines in sketches, interference, assemblies of parts | Every command the window sends answered by ours |
 | Switch | Ours the default for one release with the old one as a fallback, then `geometry/` deleted, its credit removed from NOTICE, the installer smaller | All examples, benchmarks and UI checks pass with the old engine gone |
 
+## Releases
+
+Each release carries one solver item and one geometry stage, built side by side:
+G1 0.11.9, G2 0.11.10, G3 0.11.11, G4 0.11.12, G5 0.11.13, G6 0.11.14, G7 0.11.15, G8 0.11.16, the
+switch 0.12.0. Our engine stays behind a setting until 0.12.0. A stage that is not ready ships what
+is proven and moves the rest up one.
+
 ## What this gives along the way
 
 - After G4, most models people make (sketch, extrude, revolve, holes, patterns) run on our engine.
@@ -70,5 +77,4 @@ for our hex mesher. Ours does not have to be as large; it has to do those things
   rather than return a broken solid.
 - Some commands of the old engine may be dropped if nobody uses them; each drop is named in the
   changelog.
-- This is many releases of work (roughly 12 to 20). The solver's roadmap (accuracy card, coupled
-  fields) can run alongside it; the user decides the order.
+- This is many releases of work; Booleans and blends may take more than one release each.
