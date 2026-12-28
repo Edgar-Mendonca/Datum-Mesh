@@ -6,6 +6,8 @@ edition = "2021"
 description = "Datum Mesh engine: the model and its edits, sections, meshing, finite elements, solver, results and benchmarks."
 
 [dependencies]
+# Our own geometry engine (crates/geo): its rows of the verification report (benchmark 54).
+datum-geo = { path = "../geo" }
 serde.workspace = true
 serde_json.workspace = true
 # Sparse Cholesky (MIT), https://github.com/sarah-quinones/faer-rs

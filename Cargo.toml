@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cad", "crates/cli", "src-tauri"]
+members = ["crates/core", "crates/cad", "crates/cli", "crates/geo", "src-tauri"]
 # geometry/: the geometry engine (its own workspace), driven headless through crates/cad.
 exclude = ["geometry"]
 

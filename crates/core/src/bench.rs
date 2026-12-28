@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 52;
-pub const ROWS_AT_LEAST: usize = 640;
+pub const BENCHMARKS: u32 = 54;
+pub const ROWS_AT_LEAST: usize = 640 + 100;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3561,7 +3561,20 @@ pub fn run() -> Vec<Check> {
     v.extend(metals());
     v.extend(element_choice());
     v.extend(materials_more());
+    v.extend(geometry_foundations());
     v
+}
+
+/// Benchmark 54 (0.11.9): our own geometry engine's foundations (`crates/geo`, stage G1): curve
+/// lengths (circle, arcs, ellipses against the Gauss–Kummer series), NURBS circles and ellipses
+/// exact to rounding, curvatures of curves and of every analytic surface from the fundamental
+/// forms, knot insertion and splitting leaving the curve unchanged, projections recovering their
+/// parameters, areas and volumes of spheres, cylinders, cones and tori (analytic and as NURBS)
+/// by integrating the surfaces, the NURBS forms lying on the analytic surfaces, each closed-form
+/// intersection against a hand-derived answer, and rigid transforms keeping distances and
+/// composing correctly. The rows are the engine's own (`datum_geo::verification`).
+pub fn geometry_foundations() -> Vec<Check> {
+    datum_geo::verification().into_iter().map(|r| check(54, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
 }
 
 /// Benchmark 52 (0.11.7): rubber models and orthotropic elasticity. Rubber: each model's
@@ -4958,6 +4971,7 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Our bricks against Gmsh's own meshes in the ordinary tests", why: "Gmsh is a separate program, not installed where the tests run, so the side by side with its transfinite bricks and tetrahedra is a record run by hand (docs/verification/gmsh.md, 0.11.5); benchmark 50 compares our bricks with 10-node tetrahedra on structured grids instead, which are not Gmsh's meshes." },
         Gap { what: "Acceptance limits for the mesh quality metrics", why: "The quality report gives each metric's extremes, mean and histogram (0.11.4) and refuses only invalid meshes (inverted, repeated, faces on three elements); no limit on a metric is enforced, as published limits depend on each metric's definition and on the analysis." },
         Gap { what: "The incompatible-mode brick against CalculiX's C3D8I", why: "Their movements agree to rounding on regular meshes and by 4e-4 on a distorted one (the modes can be corrected for distortion in more than one published way; Datum Mesh's passes the patch test on distorted patches, benchmark 48). Their natural frequencies differ by 0.02 to 0.3 % even on a regular mesh, which is recorded, not resolved (docs/verification/calculix.md); Datum Mesh's are checked against a bar's exact frequencies (benchmark 48)." },
+        Gap { what: "Our own geometry engine (benchmark 54) in use", why: "Stage G1 only: its curves, surfaces, projections and closed-form intersections are checked against closed forms, but nothing in the window or the meshers uses it yet (the sketcher, the solids and the Booleans are later stages), and the geometry in use is still the adapted engine. NURBS degree elevation, intersections of trimmed faces, of cones and tori, and of NURBS surfaces are not built. Projections onto NURBS and ellipses start from the nearest of a few samples in each knot span and then follow Newton's method, so they find a nearest point near the best sample: on a strongly curved piece that can be a local, not the global, nearest point; this is checked only on the rows' cases." },
     ]
 }
 
