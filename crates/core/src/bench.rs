@@ -3505,7 +3505,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 50;
+pub const BENCHMARKS: u32 = 51;
 pub const ROWS_AT_LEAST: usize = 552;
 
 pub fn run() -> Vec<Check> {
@@ -3558,6 +3558,7 @@ pub fn run() -> Vec<Check> {
     v.extend(setup_essentials());
     v.extend(hexahedra());
     v.extend(hex_mesher());
+    v.extend(metals());
     v.extend(element_choice());
     v
 }
@@ -4432,6 +4433,253 @@ pub struct Gap {
     pub why: &'static str,
 }
 
+/// Benchmark 51 (0.11.7): metal plasticity. A material point under uniaxial stress (the J2
+/// return in all six components, the lateral strains free): the Johnson–Cook curve (Johnson and
+/// Cook 1983) at several strains and its rate factor in a timed return; cyclic strain with linear
+/// kinematic hardening (Prager), the Bauschinger effect in closed form, also combined with linear
+/// isotropic hardening; Armstrong–Frederick's back stress saturating at C/γ along its closed-form
+/// exponential and back; Chaboche as the sum of its back stresses; the ratcheting each cycle of a
+/// stress cycle with a mean (Armstrong–Frederick, closed form) and none with Prager (shakedown).
+/// Then through the solvers: a plane-stress strip with Johnson–Cook and a 3D bar with Prager and
+/// isotropic hardening, pulled to a load (uniform states: exact).
+fn metals() -> Vec<Check> {
+    use crate::model::{Step, StepKind};
+    use crate::solids::j2::{BackStress, JohnsonCook, Metal, State6, J2};
+    let mut v = vec![];
+    let (e, fy) = (200e9, 300e6);
+    let mat = |jc: Option<JohnsonCook>, back: &[(f64, f64)], h: f64| {
+        let mut mt = Material::steel(1);
+        (mt.e, mt.nu, mt.fy, mt.hardening, mt.rho) = (e, 0.3, fy, h, 0.0);
+        mt.metal = Some(Metal { johnson_cook: jc, back: back.iter().map(|&(c, gamma)| BackStress { c, gamma }).collect() });
+        mt
+    };
+    // Strain-driven uniaxial path from `st` to `to` in steps of `de`: the last stress and history.
+    let drive = |m: &J2, st: &mut State6, from: f64, to: f64, de: f64| -> f64 {
+        let n = ((to - from).abs() / de).ceil().max(1.0) as usize;
+        let mut s = 0.0;
+        for k in 1..=n {
+            let (sx, s2) = m.uniaxial(from + (to - from) * k as f64 / n as f64, st);
+            *st = s2;
+            s = sx;
+        }
+        s
+    };
+    // Johnson–Cook, 4340 steel's constants (Johnson and Cook 1983, Table 1): the flow stress at
+    // plastic strains 0.05 to 0.5, and in time the rate factor at 1000/s.
+    let jc = JohnsonCook { a: 792e6, b: 510e6, n: 0.26, c: 0.014, rate0: 1.0, m: 1.03, t_room: 294.0, t_melt: 1793.0 };
+    let src_jc = "Johnson and Cook 1983: σy = (A + B εᵖⁿ)(1 + C ln ε̇*)(1 − T*ᵐ), 4340 steel's constants";
+    {
+        let m = J2::of(&mat(Some(jc), &[], 0.0));
+        let name = "Johnson–Cook, uniaxial stress at a material point (4340 steel, no time: rate factor 1)";
+        let mut st = State6::default();
+        let mut eps = 0.0;
+        for target in [0.05, 0.1, 0.2, 0.5] {
+            // Strain to reach this plastic strain: εᵖ + σ/E.
+            let to = target + jc.strain_part(target) / e;
+            let s = drive(&m, &mut st, eps, to, 1e-3);
+            eps = to;
+            let q: &'static str = Box::leak(format!("Flow stress at εᵖ = {target}: A + B εᵖⁿ").into_boxed_str());
+            v.push(check(51, name, q, "stress", jc.strain_part(target), s, 1e-9, src_jc));
+        }
+        // In time: strain at 1000/s (1 µs increments); the flow stress takes 1 + C ln(ε̇ᵖ/ε̇₀)
+        // from the last increment's plastic strain rate.
+        let dt = 1e-6;
+        let mt = m.timed(dt);
+        let mut st = State6::default();
+        let mut sx = 0.0;
+        let mut before = st;
+        for k in 1..=100 {
+            before = st;
+            let (s, s2) = mt.uniaxial(1e-3 * k as f64, &st);
+            st = s2;
+            sx = s;
+        }
+        let rate = (st.alpha - before.alpha) / dt;
+        let name = "Johnson–Cook in time: uniaxial strain at 1000/s, 1 µs increments (4340 steel)";
+        v.push(check(51, name, "Flow stress (A + B εᵖⁿ)(1 + C ln(ε̇ᵖ/ε̇₀)), ε̇ᵖ of the last increment", "stress", jc.strain_part(st.alpha) * (1.0 + jc.c * rate.ln()), sx, 1e-9, src_jc));
+        v.push(check(51, name, "Plastic strain rate over the strain rate (steady flow: near 1)", "ratio", 1.0, rate / 1000.0, 1e-2, "Uniaxial flow: ε̇ᵖ = ε̇ − σ̇/E"));
+    }
+    // Prager (linear kinematic): cyclic strain ±2 %.
+    let src_k = "Prager's linear kinematic hardening: uniaxially σ = β ± σy, β = C εᵖ (exact)";
+    {
+        let c = 10e9;
+        let m = J2::of(&mat(None, &[(c, 0.0)], 0.0));
+        let name = "Prager, cyclic uniaxial strain ±2 % (C = 10 GPa, σy = 300 MPa)";
+        let mut st = State6::default();
+        let s1 = drive(&m, &mut st, 0.0, 0.02, 1e-3);
+        let ep1 = (e * 0.02 - fy) / (e + c);
+        v.push(check(51, name, "Stress at +2 %: σy + C εᵖ", "stress", fy + c * ep1, s1, 1e-9, src_k));
+        // Unloading: elastic until σ = β − σy (the elastic range 2σy, moved: the Bauschinger effect).
+        let beta = c * ep1;
+        let rev = beta - fy;
+        let mut st2 = st;
+        let (_, at_rev) = m.uniaxial(0.02 - (s1 - rev) / e * (1.0 - 1e-9), &st2);
+        let (_, past) = m.uniaxial(0.02 - (s1 - rev) / e * (1.0 + 1e-6), &st2);
+        let onset = at_rev.alpha == st.alpha && past.alpha > st.alpha;
+        v.push(check(51, name, "Reverse yield at σ = C εᵖ − σy, an elastic range of 2σy (1 = yes)", "ratio", 1.0, if onset { 1.0 } else { 0.0 }, 0.0, src_k));
+        let s2 = drive(&m, &mut st2, 0.02, -0.02, 1e-3);
+        let ep2 = (-e * 0.02 + fy) / (e + c);
+        v.push(check(51, name, "Stress at −2 %: −σy + C εᵖ", "stress", -fy + c * ep2, s2, 1e-9, src_k));
+        let s3 = drive(&m, &mut st2, -0.02, 0.02, 1e-3);
+        v.push(check(51, name, "Stress at +2 % again (the loop closes)", "stress", s1, s3, 1e-9, src_k));
+        // With linear isotropic hardening too: the surface grows and moves.
+        let h = 2e9;
+        let m = J2::of(&mat(None, &[(c, 0.0)], h));
+        let name = "Prager with linear isotropic hardening, strain +2 % then back (C = 10 GPa, H = 2 GPa)";
+        let mut st = State6::default();
+        let s1 = drive(&m, &mut st, 0.0, 0.02, 1e-3);
+        let ep1 = (e * 0.02 - fy) / (e + c + h);
+        v.push(check(51, name, "Stress at +2 %: σy + (H + C) εᵖ", "stress", fy + (h + c) * ep1, s1, 1e-9, src_k));
+        let rev = c * ep1 - (fy + h * ep1);
+        let (_, at_rev) = m.uniaxial(0.02 - (s1 - rev) / e * (1.0 - 1e-9), &st);
+        let (_, past) = m.uniaxial(0.02 - (s1 - rev) / e * (1.0 + 1e-6), &st);
+        let onset = at_rev.alpha == st.alpha && past.alpha > st.alpha;
+        v.push(check(51, name, "Reverse yield at σ = C εᵖ − (σy + H ᾱ) (1 = yes)", "ratio", 1.0, if onset { 1.0 } else { 0.0 }, 0.0, src_k));
+    }
+    // Armstrong–Frederick: β = C/γ (1 − e^(−γ εᵖ)) loading, back from (εᵖ₀, β₀):
+    // β = −C/γ + (β₀ + C/γ) e^(−γ (εᵖ₀ − εᵖ)). Backward Euler in strain steps of 10⁻⁵: the
+    // exponent is off by γΔεᵖ/2 relatively, under 2 × 10⁻⁴ here.
+    let src_af = "Armstrong and Frederick 1966: dβ = ⅔ C dεᵖ − γ β dεᵖ (closed form, uniaxial); steps of 10⁻⁵";
+    let (c, g) = (20e9, 40.0);
+    {
+        let m = J2::of(&mat(None, &[(c, g)], 0.0));
+        let name = "Armstrong–Frederick, uniaxial strain to +20 % and back to −20 % (C = 20 GPa, γ = 40)";
+        let mut st = State6::default();
+        let mut eps = 0.0;
+        for to in [0.01, 0.03, 0.2] {
+            let s = drive(&m, &mut st, eps, to, 1e-5);
+            eps = to;
+            let ep = st.ep[0];
+            let q: &'static str = Box::leak(format!("Stress at {} %: σy + C/γ (1 − e^(−γ εᵖ))", to * 100.0).into_boxed_str());
+            v.push(check(51, name, q, "stress", fy + c / g * (1.0 - (-g * ep).exp()), s, 1e-3, src_af));
+        }
+        v.push(check(51, name, "Back stress at +20 %, saturated (e^(−γ εᵖ) < 10⁻³): C/γ", "stress", c / g, 1.5 * st.beta[0][0], 1e-3, src_af));
+        let (ep0, b0) = (st.ep[0], 1.5 * st.beta[0][0]);
+        let s = drive(&m, &mut st, 0.2, -0.2, 1e-5);
+        let ep = st.ep[0];
+        let b = -c / g + (b0 + c / g) * (-g * (ep0 - ep)).exp();
+        v.push(check(51, name, "Stress at −20 %: β − σy, β = −C/γ + (β₀ + C/γ) e^(−γ(εᵖ₀ − εᵖ))", "stress", b - fy, s, 1e-3, src_af));
+    }
+    // Chaboche: the sum of three back stresses, one linear (γ = 0).
+    {
+        let back = [(60e9, 300.0), (10e9, 30.0), (1e9, 0.0)];
+        let m = J2::of(&mat(None, &back, 0.0));
+        let name = "Chaboche, three back stresses (60 GPa/300, 10 GPa/30, 1 GPa linear), uniaxial strain to 10 %";
+        let src = "Chaboche 1986, 1989: β = Σ βₖ, each Armstrong–Frederick (closed form, uniaxial); steps of 10⁻⁵";
+        let mut st = State6::default();
+        let mut eps = 0.0;
+        for to in [0.005, 0.02, 0.1] {
+            let s = drive(&m, &mut st, eps, to, 1e-5);
+            eps = to;
+            let ep = st.ep[0];
+            let want = fy + back.iter().map(|&(c, g)| if g > 0.0 { c / g * (1.0 - (-g * ep).exp()) } else { c * ep }).sum::<f64>();
+            let q: &'static str = Box::leak(format!("Stress at {} %: σy + Σ Cₖ/γₖ (1 − e^(−γₖ εᵖ))", to * 100.0).into_boxed_str());
+            v.push(check(51, name, q, "stress", want, s, 1e-3, src));
+        }
+    }
+    // Ratcheting: a stress cycle between σmax and σmin (mean above zero). Once the cycle is
+    // steady each turn ends on the surface (β = σmax − σy, σmin + σy), and Armstrong–Frederick
+    // ratchets (1/γ)[ln((C/γ − βmin)/(C/γ − βmax)) − ln((C/γ + βmax)/(C/γ + βmin))] a cycle;
+    // Prager none (shakedown to a closed loop).
+    {
+        let (smax, smin) = (700e6, -300e6);
+        // Up to σmax, then `n` cycles down to σmin and back: the axial plastic strain at each σmax.
+        let cycle = |m: &J2, n: usize| -> Vec<f64> {
+            let (mut st, mut ex) = (State6::default(), 0.0);
+            let mut go = |st: &mut State6, a: f64, b: f64| {
+                for k in 1..=5000 {
+                    let (x, s2) = m.uniaxial_at(a + (b - a) * k as f64 / 5000.0, st, ex);
+                    ex = x;
+                    *st = s2;
+                }
+            };
+            go(&mut st, 0.0, smax);
+            let mut ends = vec![st.ep[0]];
+            for _ in 0..n {
+                go(&mut st, smax, smin);
+                go(&mut st, smin, smax);
+                ends.push(st.ep[0]);
+            }
+            ends
+        };
+        let ends = cycle(&J2::of(&mat(None, &[(c, g)], 0.0)), 4);
+        let got = ends[4] - ends[3];
+        let (bmax, bmin, r) = (smax - fy, smin + fy, c / g);
+        let want = (((r - bmin) / (r - bmax)).ln() - ((r + bmax) / (r + bmin)).ln()) / g;
+        let name = "Stress cycles 700 to −300 MPa (mean 200 MPa), Armstrong–Frederick (C = 20 GPa, γ = 40)";
+        v.push(check(51, name, "Ratcheting strain each cycle (fourth cycle)", "ratio", want, got, 1e-3, src_af));
+        let ends = cycle(&J2::of(&mat(None, &[(c, 0.0)], 0.0)), 4);
+        let name = "Stress cycles 700 to −300 MPa (mean 200 MPa), Prager (C = 20 GPa)";
+        v.push(check(51, name, "Ratcheting strain each cycle over the first loading's plastic strain (shakedown: 0)", "ratio", 1.0, 1.0 + (ends[4] - ends[3]).abs() / ends[0].abs(), 1e-9, src_k));
+    }
+    // Through the solvers, uniform states (exact): a plane-stress strip with Johnson–Cook, a 3D
+    // bar with Prager and linear isotropic hardening.
+    {
+        let (mut d, ids) = part(Analysis::Stress, e, 0.3, vec![(Geom::rect(0.0, 0.0, 1.0, 0.1), false)]);
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..mat(Some(jc), &[], 0.0) };
+        d.m.mesh.size = 0.05;
+        let id = ids[0];
+        edge_support(&mut d, id, 3, SupportKind::Roller);
+        edge_support(&mut d, id, 0, SupportKind::Roller);
+        let sig = 1.4 * jc.a;
+        let force = sig * 0.1 * d.m.thickness;
+        edge_load(&mut d, id, 1, LoadKind::Traction { fx: force, fy: 0.0, total: true, fz: 0.0 });
+        add(&mut d, Op::Add { item: Item::Step(Step { kind: StepKind::Newton, increments: 8, ..Default::default() }) });
+        let Ok(crate::Results::Plane(r)) = crate::solve_for(&d.m, None) else { panic!("JC strip") };
+        let ep = ((sig - jc.a) / jc.b).powf(1.0 / jc.n);
+        let name = "Strip pulled to 1.4 A, plane stress, Johnson–Cook (4340 steel)";
+        v.push(check(51, name, "Stretch L(σ/E + ((σ − A)/B)^(1/n))", "len", sig / e + ep, r.field("ux").max, 1e-6, src_jc));
+        v.push(check(51, name, "Equivalent plastic strain ((σ − A)/B)^(1/n)", "ratio", ep, r.field("peeq").max, 1e-6, src_jc));
+        let said = r.warnings.iter().any(|w| w.contains("rate factor taken as 1"));
+        v.push(check(51, name, "The result says the rate factor is 1 in a step without time (1 = yes)", "ratio", 1.0, if said { 1.0 } else { 0.0 }, 0.0, "The solve's notes"));
+    }
+    {
+        let (mut d, ids) = part(Analysis::Solid, e, 0.3, vec![(Geom::rect(0.0, 0.0, 1.0, 0.1), false)]);
+        let (c, h) = (6e9, 2e9);
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..mat(None, &[(c, 0.0)], h) };
+        d.m.mesh.size = 0.05;
+        d.m.mesh.layers = 2;
+        d.m.thickness = 0.1;
+        let id = ids[0];
+        edge_support(&mut d, id, 3, SupportKind::Symmetry);
+        edge_support(&mut d, id, 0, SupportKind::Symmetry);
+        add_id(&mut d, Item::Support(Support { id: 0, at: Target::End { front: false }, kind: SupportKind::Symmetry }));
+        let sig = 1.5 * fy;
+        edge_load(&mut d, id, 1, LoadKind::Traction { fx: sig * 0.1 * 0.1, fy: 0.0, total: true, fz: 0.0 });
+        add(&mut d, Op::Add { item: Item::Step(Step { kind: StepKind::Newton, increments: 6, ..Default::default() }) });
+        let Ok(crate::Results::Solid(r)) = crate::solve_for(&d.m, None) else { panic!("Prager bar") };
+        let name = "Bar pulled to 1.5 σy, 3D solid, Prager C = 6 GPa with isotropic H = 2 GPa";
+        v.push(check(51, name, "Stretch L(σ/E + (σ − σy)/(H + C))", "len", sig / e + (sig - fy) / (h + c), r.field("ux").max, 1e-6, src_k));
+        v.push(check(51, name, "Equivalent plastic strain (σ − σy)/(H + C)", "ratio", (sig - fy) / (h + c), r.field("peeq").max, 1e-6, src_k));
+        v.push(check(51, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+    }
+    // Yielding with large movements (10-node tetrahedra, the return's own slope as the tangent):
+    // a bar pulled 1 % by its end face, Prager C = 6 GPa with H = 2 GPa. Green's strain
+    // E = (λ² − 1)/2 into the return: S = σy + (H + C) εᵖ, εᵖ = (E·Exx − σy)/(E + H + C), P = λ S.
+    {
+        use crate::solids::tet::grid;
+        let (c, h) = (6e9, 2e9);
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..mat(None, &[(c, 0.0)], h) };
+        d.m.volume = Some(Box::new(grid([8, 2, 2], 2, |q| [q[0], 0.1 * q[1], 0.1 * q[2]]).unwrap()));
+        let on = |d: &Doc, k: usize, val: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|q| (q[k] - val).abs() < 1e-9).expect("face") };
+        for k in 0..3 {
+            let t = on(&d, k, 0.0);
+            add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+        }
+        let end = on(&d, 0, 1.0);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: end, kind: LoadKind::Settlement { dx: 0.01, dy: 0.0, dz: 0.0 } }));
+        add(&mut d, Op::Add { item: Item::Step(Step { kind: StepKind::LargePlastic, increments: 10, ..Default::default() }) });
+        let Ok(crate::Results::Solid(r)) = crate::solve_for(&d.m, None) else { panic!("large Prager bar") };
+        let p = r.path.as_ref().expect("path");
+        let ex = (1.01f64 * 1.01 - 1.0) / 2.0;
+        let ep = (e * ex - fy) / (e + h + c);
+        let name = "Bar pulled 1 % by its end face, yielding with large movements, Prager C = 6 GPa with H = 2 GPa";
+        v.push(check(51, name, "Force at the end, λ (σy + (H + C) εᵖ) A₀", "force", 1.01 * (fy + (h + c) * ep) * 0.01, p.force.last().copied().unwrap_or(0.0), 1e-4, "Uniaxial stress, total Lagrangian (S from the return, P = F S), exact"));
+    }
+    v
+}
+
 /// The solver paths and claims with no check against a known answer yet, and what was measured.
 pub fn not_verified() -> Vec<Gap> {
     vec![
@@ -4447,6 +4695,7 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
         Gap { what: "Hexahedra beyond linear statics, frequencies and heat", why: "The 8- and 20-node bricks are checked in linear static solves, natural frequencies and steady heat conduction (benchmark 48, and against CalculiX). Yielding, large deformation, contact, explicit dynamics and assemblies refuse hexahedral meshes (0.11.2): the incompatible modes as built are for small strains only." },
         Gap { what: "Reduced integration of hexahedra", why: "Not built: the 20-node brick under 2 × 2 × 2 points has spurious zero-energy modes that need checks (and hourglass control for the 8-node one) first. Files asking for C3D8R or C3D20R are refused (0.11.2)." },
+        Gap { what: "Metal plasticity beyond its closed forms (0.11.7)", why: "Johnson–Cook and the back stresses (Prager, Armstrong–Frederick, Chaboche) are checked at a material point under cyclic uniaxial strain and stress and, monotonic, through the plane, 3D and large-movement solvers (benchmark 51). Not yet: cyclic loading through a solver (a part's or solid's steps do not follow one another), the temperature term with a solved temperature field (taken at the room temperature: T* = 0), back stresses in crushing in time (refused) and under large rotations (the small-strain return on Green's strain, as for the straight line). The rate factor in crushing in time is checked at one point, not on a whole crush." },
         Gap { what: "Meshes of tetrahedra and hexahedra together", why: "Not read: a mesh with both, or with prisms or pyramids (a hex-dominant mesh), is refused with a message (0.11.2); transition elements are not built." },
         Gap { what: "20-node bricks with curved faces from Gmsh", why: "The bricks with mid-edge nodes on curved edges are checked on generated meshes (the thick cylinder and NAFEMS LE10, benchmark 48); the curved hexahedra Gmsh maps from modelled solids are checked only for positive Jacobians when read, not against a known answer." },
         Gap { what: "Thermal stress in 3D solids", why: "Not solved: a temperature change, a held temperature, convection or heat on a 3D solid in stress is refused with a message (0.11.3); 2D parts solve their thermal stress (benchmarks), 3D solids their temperatures only." },
@@ -4787,6 +5036,57 @@ mod tests {
         let rows = super::element_choice();
         for r in &rows {
             assert!(r.pass, "{}: {} = {} (reference {})", r.name, r.quantity, r.result, r.reference);
+        }
+    }
+
+    #[test]
+    fn benchmark_51_metals() {
+        let rows = super::metals();
+        for r in &rows {
+            eprintln!("{} | {} | {:.6e} vs {:.6e} | {:.2e} (tol {:.0e})", r.name, r.quantity, r.result, r.reference, r.error, r.tolerance);
+        }
+        for r in &rows {
+            assert!(r.pass, "{}: {} = {} (reference {}, error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn newton_converges_with_the_metal_models() {
+        // 0.11.7: a plate with a hole (plane stress, a gradient of yielding) pulled to 0.9 σy on
+        // its gross section in 8 increments; the tangent is each return's own slope. The
+        // iterations for each model against the straight hardening line's, measured.
+        use super::*;
+        use crate::model::{Step, StepKind};
+        use crate::solids::j2::{BackStress, JohnsonCook, Metal};
+        let run = |metal: Option<Metal>| -> (usize, usize, bool) {
+            let (mut d, ids) = part(Analysis::Stress, 200e9, 0.3, vec![(Geom::rect(0.0, 0.0, 0.5, 0.2), false), (Geom::Circle { c: [0.0, 0.0], r: 0.05 }, true)]);
+            let mt = &mut d.m.materials[0];
+            (mt.fy, mt.hardening, mt.rho, mt.metal) = (300e6, 2e9, 0.0, metal);
+            d.m.mesh.size = 0.02;
+            let id = ids[0];
+            edge_support(&mut d, id, 3, SupportKind::Roller);
+            edge_support(&mut d, id, 0, SupportKind::Roller);
+            let force = 0.9 * 300e6 * 0.2 * d.m.thickness;
+            edge_load(&mut d, id, 1, LoadKind::Traction { fx: force, fy: 0.0, total: true, fz: 0.0 });
+            add(&mut d, Op::Add { item: Item::Step(Step { kind: StepKind::Newton, increments: 8, ..Default::default() }) });
+            let Ok(crate::Results::Plane(r)) = crate::solve_for(&d.m, None) else { panic!("plate") };
+            let p = r.path.as_ref().expect("path");
+            (p.iterations, p.load.len() - 1, p.reached)
+        };
+        let jc = JohnsonCook { a: 300e6, b: 400e6, n: 0.3, ..Default::default() };
+        let back = |v: &[(f64, f64)]| v.iter().map(|&(c, gamma)| BackStress { c, gamma }).collect();
+        let base = run(None);
+        for (what, m) in [
+            ("Prager", Metal { johnson_cook: None, back: back(&[(5e9, 0.0)]) }),
+            ("Armstrong–Frederick", Metal { johnson_cook: None, back: back(&[(40e9, 200.0)]) }),
+            ("Chaboche", Metal { johnson_cook: None, back: back(&[(60e9, 300.0), (10e9, 30.0), (1e9, 0.0)]) }),
+            ("Johnson–Cook", Metal { johnson_cook: Some(jc), back: vec![] }),
+            ("Johnson–Cook with Chaboche", Metal { johnson_cook: Some(jc), back: back(&[(60e9, 300.0), (10e9, 30.0)]) }),
+        ] {
+            let got = run(Some(m));
+            eprintln!("{what}: {} iterations in {} increments (straight line: {} in {})", got.0, got.1, base.0, base.1);
+            let per = |x: (usize, usize, bool)| x.0 as f64 / x.1.max(1) as f64;
+            assert!(got.2 && per(got) <= 1.5 * per(base) + 1.0, "{what}: {got:?} against {base:?}");
         }
     }
 
