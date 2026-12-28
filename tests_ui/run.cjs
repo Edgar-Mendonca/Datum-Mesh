@@ -526,6 +526,11 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.keyboard.press("Control+k"); await p.keyboard.type("target error"); await p.waitForTimeout(100);
     const palA = await p.textContent(".pal"); await p.keyboard.press("Escape");
     check("Tell Me finds Refine to a target error (0.11.9)", palA.includes("Refine to a target error"), palA.slice(0, 200));
+    // 0.11.9: the DXF dialog moved to its own chunk (dxf.tsx); it still opens.
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Import a DXF drawing"); await p.waitForTimeout(100); await p.keyboard.press("Enter"); await p.waitForTimeout(400);
+    const dxfD = await p.$$eval(".dlg", ds => ds.map(d => d.textContent).join(" | "));
+    check("Import a DXF drawing still opens its dialog, now loaded on demand (0.11.9)", dxfD.includes("Import a DXF drawing") && dxfD.includes("Drawing units"), dxfD.slice(0, 200));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(150);
     await stepHead(6); await p.waitForTimeout(100);
     await p.evaluate(() => { window.__cur = window.__saveCur; });
   }

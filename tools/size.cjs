@@ -7,7 +7,9 @@ const dir = path.join(__dirname, "../ui/dist/assets");
 // 0.10.2: whole window 1.6 → 1.8 MB (the user): the map of planned features and the help words, all loaded after startup.
 // 0.10.21: whole window 1.8 → 1.9 MB for the results tools (colour bands, display groups, export,
 // graphs, report builder), every one loaded only when first used; startup stays 480 kB.
-const BUDGET = { startup: 480e3, total: 1.9e6 };
+// 0.11.9: whole window 1.9 → 1.95 MB (the user) for the accuracy card and Refine to a Target
+// Error; startup stays 480 kB.
+const BUDGET = { startup: 480e3, total: 1.95e6 };
 const files = fs.readdirSync(dir).map(f => ({ f, n: fs.statSync(path.join(dir, f)).size }));
 const html = fs.readFileSync(path.join(dir, "../index.html"), "utf8");
 const loaded = new Set([...html.matchAll(/(?:src|href)="\.\/assets\/([^"]+\.js)"/g)].map(m => m[1]));

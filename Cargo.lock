@@ -799,7 +799,7 @@ dependencies = [
 
 [[package]]
 name = "datum-core"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "datum-geo",
  "faer",
@@ -812,7 +812,7 @@ dependencies = [
 
 [[package]]
 name = "datum-geo"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "serde",
 ]
@@ -980,7 +980,7 @@ dependencies = [
 
 [[package]]
 name = "datum-mesh"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "chrono",
  "datum-cad",
@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "datum-mesh-cli"
-version = "0.11.8"
+version = "0.11.9"
 dependencies = [
  "datum-core",
  "serde",

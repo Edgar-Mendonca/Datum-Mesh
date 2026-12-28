@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.9 — 2026-12-28
+
+Proof on every result, and the first stage of our own geometry engine. Two new benchmarks (53 and 54, 126 checks).
+
+- **The accuracy card.** Every linear static result of a 2D part, a meshed solid or an assembly now says how far to trust it: the estimated error in the energy norm (Zienkiewicz and Zhu's recovery-based estimate, the stresses recovered by superconvergent patch recovery), a verdict (good to 5 %, acceptable to 10 %, refine above), where the error is largest and how much of it sits in a tenth of the elements (a warning of a sharp inside corner or a point load when most of it does), and the equilibrium check. It is on the legend (Show, Details) and at the top of the results page.
+- **Estimated error (%)**: a new result to colour by, one value per element.
+- **Mesh › Accuracy › Refine to a Target Error (2D parts):** 10, 5, 2 or 1 %, in at most 3, 5 or 8 solves; each pass resizes the elements from their estimated error, and the card lists every pass. Solids are not refined by themselves yet; their card says where to refine by hand.
+- **Stresses kept apart where materials meet.** Nodal stresses are averaged only within one material, so a jump in stress at an interface shows as a jump, in 2D parts and in meshed solids.
+- **Our own geometry engine, stage G1** (`crates/geo`, written from the textbooks): points, frames and rigid transforms, one tolerance rule, lines, arcs, ellipses and NURBS curves, planes, cylinders, cones, spheres, tori and NURBS surfaces, and the closed-form intersections between lines, planes, spheres and cylinders. Benchmark 54 checks 100 lengths, areas, volumes, curvatures, projections and intersections against exact answers. Not used by the window yet.
+- **Licences in the installer.** The program now installs its licence and notice files (a `licences` folder beside it), including those of the adapted geometry engine.
+- **Smaller source tree.** The adapted geometry engine's parts the program never used (its own window, GPU drawing, devices and tools) were removed, and 386 unused libraries with them; nothing the program does changed.
+- **Command line and MCP:** the `solve` summary has an `accuracy` entry.
+
+Fixed while testing: two shapes sharing an edge left a seam of missing triangles along it (their points came out a rounding apart); the points are now merged.
+
+Not built or not verified: an estimate for nonlinear, dynamic, heat, frame and plate results, swept solids and crushing; refinement of 3D solids; the estimate's effectivity at singular points; geometry intersections with cones, tori and NURBS, and trimmed faces.
+
 ## 0.11.8 — 2026-12-28
 
 The material models of 0.11.7 on the ribbon. They were only on the Materials dialog's tabs, and every button in the ribbon's material group was dimmed (planned), so the new models looked unbuilt.
