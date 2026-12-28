@@ -232,9 +232,9 @@ fn subspace(k: &System, m: &[(usize, usize, f64)], held: &[bool], count: usize, 
         }
         // The values, in the order wanted (lowest λ first), and their vectors in the same order.
         let (l2, q) = match kind {
-            Kind::Vibration => general_eigen(&kr, &mrr)?,
+            Kind::Vibration => general_eigen(&kr, &mrr).or_else(|_| general_eigen_on_range(&kr, &mrr, f64::INFINITY))?,
             Kind::Buckling => {
-                let (mu, q) = general_eigen(&mrr, &kr)?;
+                let (mu, q) = general_eigen(&mrr, &kr).or_else(|_| general_eigen_on_range(&mrr, &kr, f64::NEG_INFINITY))?;
                 let order: Vec<usize> = (0..p).rev().collect();
                 (order.iter().map(|&c| if mu[c] > 0.0 { 1.0 / mu[c] } else { f64::INFINITY }).collect(), q.iter().map(|row| order.iter().map(|&c| row[c]).collect()).collect())
             }
@@ -310,7 +310,29 @@ fn general_eigen(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f6
             c[j][i] = v;
         }
     }
-    // Jacobi.
+    let v = jacobi(&mut c);
+    let mut idx: Vec<usize> = (0..p).collect();
+    idx.sort_by(|&i, &j| c[i][i].total_cmp(&c[j][j]));
+    let vals: Vec<f64> = idx.iter().map(|&i| c[i][i]).collect();
+    // z = L⁻ᵀ y for each eigenvector y.
+    let mut q = vec![vec![0.0; p]; p];
+    for (col, &i) in idx.iter().enumerate() {
+        let y: Vec<f64> = (0..p).map(|r| v[r][i]).collect();
+        let mut z = vec![0.0; p];
+        for r in (0..p).rev() {
+            z[r] = (y[r] - (r + 1..p).map(|k| l[k][r] * z[k]).sum::<f64>()) / l[r][r];
+        }
+        for r in 0..p {
+            q[r][col] = z[r];
+        }
+    }
+    Ok((vals, q))
+}
+
+/// Jacobi rotations on the symmetric `c` until it is diagonal (its diagonal then holds the
+/// eigenvalues); returns the rotations, whose columns are the eigenvectors.
+fn jacobi(c: &mut [Vec<f64>]) -> Vec<Vec<f64>> {
+    let p = c.len();
     let mut v = vec![vec![0.0; p]; p];
     for i in 0..p {
         v[i][i] = 1.0;
@@ -348,21 +370,43 @@ fn general_eigen(a: &[Vec<f64>], b: &[Vec<f64>]) -> Result<(Vec<f64>, Vec<Vec<f6
             }
         }
     }
-    let mut idx: Vec<usize> = (0..p).collect();
-    idx.sort_by(|&i, &j| c[i][i].total_cmp(&c[j][j]));
-    let vals: Vec<f64> = idx.iter().map(|&i| c[i][i]).collect();
-    // z = L⁻ᵀ y for each eigenvector y.
-    let mut q = vec![vec![0.0; p]; p];
-    for (col, &i) in idx.iter().enumerate() {
-        let y: Vec<f64> = (0..p).map(|r| v[r][i]).collect();
-        let mut z = vec![0.0; p];
-        for r in (0..p).rev() {
-            z[r] = (y[r] - (r + 1..p).map(|k| l[k][r] * z[k]).sum::<f64>()) / l[r][r];
-        }
-        for r in 0..p {
-            q[r][col] = z[r];
+    v
+}
+
+/// 0.11.7: A z = λ B z when B, the small problem's positive matrix, has lost rank: the subspace's
+/// vectors became dependent (many shapes asked of a problem with fewer: a frame's geometric
+/// stiffness acts only through members carrying axial force). Solved on the range of B
+/// (B = V D Vᵀ, the directions with D above round-off kept, z = V D^(−1/2) w); the missing values
+/// are `pad` with zero vectors, so they are never taken as answers.
+fn general_eigen_on_range(a: &[Vec<f64>], b: &[Vec<f64>], pad: f64) -> Result<(Vec<f64>, Vec<Vec<f64>>), String> {
+    let p = a.len();
+    let mut d = b.to_vec();
+    let v = jacobi(&mut d);
+    let dmax = (0..p).map(|i| d[i][i]).fold(0.0f64, f64::max);
+    let keep: Vec<usize> = (0..p).filter(|&i| d[i][i] > 1e-10 * dmax).collect();
+    let k = keep.len();
+    if k == 0 {
+        return Err("The solve lost its way (a matrix that should be positive is not); try a finer mesh or check the densities.".into());
+    }
+    // T = V_k D_k^(−1/2) (p × k); C = Tᵀ A T.
+    let t: Vec<Vec<f64>> = (0..p).map(|r| keep.iter().map(|&i| v[r][i] / d[i][i].sqrt()).collect()).collect();
+    let at: Vec<Vec<f64>> = (0..p).map(|r| (0..k).map(|c| (0..p).map(|m| a[r][m] * t[m][c]).sum()).collect()).collect();
+    let mut c: Vec<Vec<f64>> = (0..k).map(|i| (0..k).map(|j| (0..p).map(|r| t[r][i] * at[r][j]).sum()).collect()).collect();
+    for i in 0..k {
+        for j in 0..i {
+            let x = (c[i][j] + c[j][i]) / 2.0;
+            c[i][j] = x;
+            c[j][i] = x;
         }
     }
+    let w = jacobi(&mut c);
+    let mut idx: Vec<usize> = (0..k).collect();
+    idx.sort_by(|&i, &j| c[i][i].total_cmp(&c[j][j]));
+    let found: Vec<(f64, Vec<f64>)> = idx.iter().map(|&i| (c[i][i], (0..p).map(|r| (0..k).map(|m| t[r][m] * w[m][i]).sum()).collect())).collect();
+    let pads = (0..p - k).map(|_| (pad, vec![0.0; p]));
+    let all: Vec<(f64, Vec<f64>)> = if pad < 0.0 { pads.chain(found).collect() } else { found.into_iter().chain(pads).collect() };
+    let vals = all.iter().map(|x| x.0).collect();
+    let q = (0..p).map(|r| all.iter().map(|x| x.1[r]).collect()).collect();
     Ok((vals, q))
 }
 

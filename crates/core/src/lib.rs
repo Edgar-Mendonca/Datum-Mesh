@@ -209,6 +209,7 @@ pub fn solve(m: &model::Model) -> Result<Results, String> {
 mod tests {
     #[test]
     fn a_mode_count_that_was_cut_says_so() {
+        use crate::Modes;
         // 0.11.6: more than 30 asked for, or more than the model has, came back fewer with no word.
         let portal = crate::examples::get("portal").unwrap();
         let mut r = crate::modes(&portal, 40).unwrap();
@@ -225,6 +226,14 @@ mod tests {
         let (n, w) = r.found();
         assert!(n < 30, "{n}");
         assert!(w.iter().any(|x| x.contains(&format!("the model has only {n} ways to move that carry mass"))), "{w:?}");
+        // 0.11.7: thirty shapes of the portal failed ("a matrix that should be positive is not").
+        let mut r = crate::buckling(&portal, 30).unwrap();
+        let (n, _) = r.found();
+        let Modes::Buckle(b) = &r else { panic!("a frame's buckling") };
+        assert!(n >= 1 && b.residuals.iter().all(|x| *x < 1e-6), "{n} {:?}", b.residuals);
+        let low = crate::buckling(&portal, 1).unwrap();
+        let Modes::Buckle(b1) = &low else { panic!() };
+        assert!((b.modes[0].lambda - b1.modes[0].lambda).abs() <= 1e-8 * b1.modes[0].lambda, "the lowest factor is the same however many are asked for");
         let mut r = crate::buckling(&portal, 0).unwrap();
         let (n, w) = r.found();
         assert_eq!(n, 1);
