@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.7 — 2026-12-28
+
+Materials: how metals harden past yield, rubber models for large stretches, and materials stiffer one way than another. Two new benchmarks (51 and 52, 88 checks).
+
+- **Metal plasticity (Materials › Yielding).** The Johnson–Cook flow stress, (A + B εᵖⁿ)(1 + C ln ε̇*)(1 − T*ᵐ), in place of the straight hardening line; and kinematic hardening with up to three back stresses: Prager (linear), Armstrong–Frederick and Chaboche, alone or with either isotropic law. Solved by radial return with one scalar equation (Simo and Hughes, ch. 3) in plane stress, plane strain, axisymmetric and 3D yielding, yielding with large movements, and (Johnson–Cook) crushing in time, where the rate factor uses each point's plastic strain rate. Without a time the rate factor is 1, and the temperature term is taken at room temperature; each result says so. Benchmark 51 (29 checks): the flow stress, cyclic loops against their closed forms, ratcheting and shakedown, and the models through the solvers.
+- **Rubber models (Materials › Elastic).** Mooney–Rivlin, Yeoh and Ogden (up to six terms), and neo-Hookean by C10, for large-deformation steps; the bulk stiffness from Poisson's ratio. A linear step uses the rubber's stiffness at rest. Benchmark 52 checks each model's uniaxial, equibiaxial and pure-shear stress against the closed forms, its small-strain stiffness, and bars and a strip of rubber stretched to twice their length.
+- **Orthotropic elasticity (Materials › Elastic).** Nine constants (E1, E2, E3, ν12, ν13, ν23, G12, G13, G23) on the model's axes, in linear static and natural-frequency solves of 3D solids (tetrahedra, bricks, swept solids, assemblies) and 2D parts. Constants that are not stable are refused, saying why. Benchmark 52: blocks pulled and sheared along each axis, in tetrahedra, bricks and plates, and isotropic constants entered as orthotropic giving the isotropic answers.
+- **Many buckling shapes solve.** Asking for many buckling shapes (30 on the portal frame) failed with "a matrix that should be positive is not"; the eigen-solver now works in the independent directions only, and the lowest shapes match a solve for few to 13 digits.
+- **Four Johnson–Cook metals in the library:** 4340 steel, OFHC copper, cartridge brass and 2024-T351, with A, B, n, C, m, the melting temperature and the density from Johnson and Cook's 1983 Table 1 (checked against the scanned paper) and the other values from the library's nearest grade. The paper gives no room temperature; 294 K is our choice, and each entry's source says so.
+- **Command line and MCP:** `apply` sets a material's `metal` and `elastic` models.
+
+Refused with the reason rather than solved: an orthotropic material in frames and plates, nonlinear, dynamic or explicit steps, or thermal stress; back stresses in crushing in time; a material with both a metal model and a rubber or orthotropic model.
+
+Fixed while testing: an orthotropic material that nothing was made of stopped a rubber model's large-deformation step; a rubber or orthotropic material's General tab drew a straight stress–strain line.
+
+Not built or not verified: material axes turned per part or along an edge; cyclic loading through a solver; the Johnson–Cook temperature term with a solved temperature field; back stresses under large rotations; an axisymmetric orthotropic case; fitting rubber constants to test data; the Ogden tangent is by differences (checked against the closed form to 1e-6).
+
 ## 0.11.6 — 2026-12-28
 
 The last four findings of the outside review of 0.11.1, each with a test. Materials move to 0.11.7, the accuracy card to 0.11.8, coupled fields to 0.11.9.

@@ -36,27 +36,29 @@ pub fn library() -> Vec<LibMaterial> {
 }
 
 /// 0.11.7: the metals of Johnson and Cook's 1983 table that the library has a near grade of, as
-/// their own entries: the flow-stress constants (A, B, n, C, m, the melting temperature) from
-/// the table; the elastic and thermal values, the density, from the library's entry of the
-/// grade named (A as the yield strength); the reference rate 1/s and room temperature 294 K.
+/// their own entries: the flow-stress constants (A, B, n, C, m), the melting temperature and the
+/// density from Table 1 (checked against the scanned paper, 0.11.7); the elastic and thermal
+/// values from the library's entry of the grade named (A as the yield strength); the reference
+/// rate 1.0/s as the paper gives it. The paper gives no room temperature: 294 K is our choice.
 fn johnson_cook(lib: &[LibMaterial]) -> Vec<LibMaterial> {
     use crate::solids::j2::{JohnsonCook, Metal};
-    const TABLE: &str = "Johnson and Cook 1983, Table 1 (A, B, n, C, m, melting temperature)";
-    // (id, name, the library grade its other values come from, A, B, n, C, m, T_melt)
-    let rows: [(&str, &str, &str, f64, f64, f64, f64, f64, f64); 4] = [
-        ("steel-4340-jc", "Low alloy steel, AISI 4340, Rc 30 (Johnson–Cook)", "steel-4340", 792e6, 510e6, 0.26, 0.014, 1.03, 1793.0),
-        ("cu-ofhc-jc", "OFHC copper (Johnson–Cook)", "cu-c11000", 90e6, 292e6, 0.31, 0.025, 1.09, 1356.0),
-        ("cu-c26000-jc", "Cartridge brass (Johnson–Cook)", "cu-c26000", 112e6, 505e6, 0.42, 0.009, 1.68, 1189.0),
-        ("al-2024-t351-jc", "Aluminium 2024-T351 (Johnson–Cook)", "al-2024-t3", 265e6, 426e6, 0.34, 0.015, 1.0, 775.0),
+    const TABLE: &str = "Johnson and Cook 1983, Table 1 (A, B, n, C, m, melting temperature, density), reference rate 1.0/s; room temperature 294 K is Datum Mesh's choice (the paper gives none)";
+    // (id, name, the library grade its other values come from, A, B, n, C, m, T_melt, density, note)
+    let rows: [(&str, &str, &str, f64, f64, f64, f64, f64, f64, f64, &str); 4] = [
+        ("steel-4340-jc", "Low alloy steel, AISI 4340, Rockwell C-30 (Johnson–Cook)", "steel-4340", 792e6, 510e6, 0.26, 0.014, 1.03, 1793.0, 7830.0, ""),
+        ("cu-ofhc-jc", "OFHC copper, Rockwell F-30 (Johnson–Cook)", "cu-c11000", 90e6, 292e6, 0.31, 0.025, 1.09, 1356.0, 8960.0, ""),
+        ("cu-c26000-jc", "Cartridge brass, Rockwell F-67 (Johnson–Cook)", "cu-c26000", 112e6, 505e6, 0.42, 0.009, 1.68, 1189.0, 8520.0, ""),
+        ("al-2024-t351-jc", "Aluminium 2024-T351, Rockwell B-75 (Johnson–Cook)", "al-2024-t3", 265e6, 426e6, 0.34, 0.015, 1.0, 775.0, 2770.0, "; from torsion tests only, m = 1.00 a linear softening the authors assumed (p. 546)"),
     ];
     rows.iter()
-        .filter_map(|&(id, name, base, a, b, n, c, m, t_melt)| {
+        .filter_map(|&(id, name, base, a, b, n, c, m, t_melt, rho, note)| {
             let g = lib.iter().find(|x| x.id == base)?;
             Some(LibMaterial {
                 id: id.into(),
                 name: name.into(),
                 fy: a,
-                source: format!("{} (E, ν, density, conductivity, expansion; of {}); {TABLE}", g.source, g.name),
+                rho,
+                source: format!("{} (E, ν, conductivity, expansion; of {}); {TABLE}{note}", g.source, g.name),
                 metal: Some(Metal { johnson_cook: Some(JohnsonCook { a, b, n, c, rate0: 1.0, m, t_room: 294.0, t_melt }), back: vec![] }),
                 ..g.clone()
             })
@@ -92,6 +94,13 @@ mod tests {
         assert!(jc.iter().all(|l| l.source.contains("Johnson and Cook 1983")));
         let cu = super::get("cu-ofhc-jc").unwrap().to_material(3);
         let j = cu.metal.as_ref().and_then(|m| m.johnson_cook).unwrap();
-        assert_eq!((j.a, j.b, j.n, j.c, j.m, j.t_melt, cu.fy), (90e6, 292e6, 0.31, 0.025, 1.09, 1356.0, 90e6));
+        assert_eq!((j.a, j.b, j.n, j.c, j.m, j.t_melt, cu.fy, cu.rho), (90e6, 292e6, 0.31, 0.025, 1.09, 1356.0, 90e6, 8960.0));
+        // Table 1 as printed (checked against the scanned paper, 0.11.7): A, B in MPa, n, C, m, T_melt (K), density.
+        for (id, row) in [("steel-4340-jc", [792.0, 510.0, 0.26, 0.014, 1.03, 1793.0, 7830.0]), ("cu-c26000-jc", [112.0, 505.0, 0.42, 0.009, 1.68, 1189.0, 8520.0]), ("al-2024-t351-jc", [265.0, 426.0, 0.34, 0.015, 1.00, 775.0, 2770.0])] {
+            let l = super::get(id).unwrap();
+            let j = l.metal.as_ref().and_then(|m| m.johnson_cook).unwrap();
+            assert_eq!([j.a / 1e6, j.b / 1e6, j.n, j.c, j.m, j.t_melt, l.rho], row, "{id}");
+            assert!(l.source.contains("294 K is Datum Mesh's choice"), "{id}");
+        }
     }
 }
