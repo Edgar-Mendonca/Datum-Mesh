@@ -1233,6 +1233,15 @@ impl Default for Model {
 }
 
 impl Model {
+    /// Whether anything in the model is made of material `id`: a member, a shape, a part or the
+    /// meshed solid (0.11.7; an unused material does not stop a solve it could not take).
+    pub fn uses_material(&self, id: u32) -> bool {
+        self.members.iter().any(|x| x.material == id)
+            || self.shapes.iter().any(|x| !x.hole && x.material == id)
+            || self.parts.iter().any(|x| x.material == id)
+            || self.volume.as_ref().is_some_and(|v| if v.mats.is_empty() { v.material == id } else { v.mats.contains(&id) })
+    }
+
     /// A new, empty model with one material (structural steel) and, for frames, one section.
     pub fn new(analysis: Analysis) -> Model {
         let mut m = Model { analysis, ..Default::default() };

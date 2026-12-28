@@ -71,7 +71,7 @@ export const materials = (focus?: number) => openDialog(() => {
               <F l="Thermal expansion" q="expansion" v={mm().alpha} set={alpha => put({ alpha })} />
             </Show>
           </div>
-          <Show when={!hasMetal(mm())} fallback={<p class="muted small sscurve">Johnson–Cook or back stresses: the curve is the solver's own (Help › Verification, benchmark 51).</p>}><SsCurve e={mm().e} fy={mm().fy} h={mm().hardening ?? 0} /></Show></div>
+          <Show when={!hasMetal(mm()) && !mm().elastic} fallback={<p class="muted small sscurve">{mm().elastic ? `${ELASTIC_WORD[mm().elastic!.model]}: the curve is the solver's own (Help › Verification, benchmark 52).` : "Johnson–Cook or back stresses: the curve is the solver's own (Help › Verification, benchmark 51)."}</p>}><SsCurve e={mm().e} fy={mm().fy} h={mm().hardening ?? 0} /></Show></div>
         </div>}</Show>
       </div>
     </Dialog>

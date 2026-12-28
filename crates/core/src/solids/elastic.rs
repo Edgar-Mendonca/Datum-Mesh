@@ -243,16 +243,10 @@ impl crate::model::Material {
 /// them with the reason rather than treat them as isotropic.
 pub fn refuse_orthotropic(m: &crate::model::Model) -> Result<(), String> {
     use crate::model::{Analysis, LoadKind, StepKind};
-    let Some(mt) = m.materials.iter().find(|x| x.ortho().is_some()) else { return Ok(()) };
+    let Some(mt) = m.materials.iter().find(|x| x.ortho().is_some() && m.uses_material(x.id)) else { return Ok(()) };
     let why = match m.analysis {
         Analysis::Heat | Analysis::SolidHeat => return Ok(()),
-        Analysis::Frame | Analysis::Space => {
-            let id = mt.id;
-            if !m.members.iter().any(|x| x.material == id) && !m.shapes.iter().any(|x| x.material == id) {
-                return Ok(());
-            }
-            "frames, trusses and plates"
-        }
+        Analysis::Frame | Analysis::Space => "frames, trusses and plates",
         _ if m.steps.iter().any(|s| s.kind != StepKind::Linear) => "a nonlinear or dynamic step",
         _ if m.loads.iter().any(|l| matches!(l.kind, LoadKind::Warming { .. } | LoadKind::Flux { .. } | LoadKind::Heat { .. } | LoadKind::Convection { .. })) || m.supports.iter().any(|s| matches!(s.kind, crate::model::SupportKind::Temperature { .. })) => "thermal stress",
         _ => return Ok(()),
@@ -342,6 +336,21 @@ mod tests {
         assert!(bad.check().is_err());
         assert!(Elastic::Ogden { mu: vec![1e6], alpha: vec![-2.0] }.check().is_err());
         assert!(Elastic::MooneyRivlin { c10: 1e5, c01: -2e5 }.check().is_err());
+    }
+
+    #[test]
+    fn only_an_orthotropic_material_in_use_stops_a_nonlinear_step() {
+        // 0.11.7, found in the real app: a rubber pipe in a large-deformation step was refused
+        // because of an orthotropic material nothing was made of.
+        use crate::model::{Analysis, Model, Part, Step, StepKind};
+        let mut m = Model::new(Analysis::Solid);
+        let mut o = m.materials[0].clone();
+        (o.id, o.name, o.elastic) = (9, "Carbon/epoxy".into(), Some(carbon()));
+        m.materials.push(o);
+        m.steps.push(Step { kind: StepKind::Large, ..Default::default() });
+        assert!(super::refuse_orthotropic(&m).is_ok());
+        m.parts.push(Part { id: 5, material: 9, ..Default::default() });
+        assert!(super::refuse_orthotropic(&m).unwrap_err().contains("Carbon/epoxy is orthotropic"));
     }
 
     #[test]

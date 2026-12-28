@@ -1762,6 +1762,11 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     const t2 = await p.textContent(".dlg");
     check("an orthotropic material shows its nine constants in GPa and says its axes are the model's", (await p.inputValue(".dlg select[data-elastic-model]")) === "orthotropic" && ["E1", "E2", "E3", "ν12", "ν13", "ν23", "G12", "G13", "G23", "GPa", "model's x, y, z"].every(w => t2.includes(w)) && (await p.inputValue('.dlg input[data-el="nu23"]')) === "0.45", t2.slice(0, 500));
     named(t2 + txt).length && check("the Elastic tab names no commercial product", false, named(t2 + txt).join());
+    // Found in the real app: a rubber material's General tab drew a straight line, "Elastic only".
+    await p.click('.dlg .mrow:has-text("Treloar rubber")'); await p.waitForTimeout(150);
+    await p.click('.dlg .dtabs button[data-mtab="general"]'); await p.waitForTimeout(150);
+    const t3 = await p.textContent(".dlg");
+    check("a rubber material's General tab draws no straight stress–strain line and points to benchmark 52", (await p.$$(".dlg svg[aria-label='Stress against strain']")).length === 0 && t3.includes("benchmark 52") && !t3.includes("Elastic only: give"), t3.slice(0, 400));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
     await open("portal"); await p.waitForTimeout(200);
   }
