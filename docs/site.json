@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.8: the new material models on the ribbon: Materials › Elastic Model… and Metal Plasticity…",
     "0.11.7: metal plasticity (Johnson–Cook, Prager, Armstrong–Frederick, Chaboche), rubber models (Mooney–Rivlin, Yeoh, Ogden) and orthotropic elasticity, each with its benchmark",
     "0.11.6: a damaged file is solved only after its repairs are accepted; fewer modes than asked for are said; the crush’s safety factor per material",
     "0.11.5: the element chosen for each model (bricks where our mesher can, else tetrahedra, with the reason); our bricks set beside Gmsh’s meshes; Gmsh that can be stopped",
@@ -86,16 +87,16 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.8–0.11.9",
+      "v": "0.11.9–0.11.10",
       "title": "Proof on every result, coupled fields",
       "when": "Next",
       "items": [
-        "0.11.8 An accuracy card on every result (stresses kept apart where materials meet), and meshes that refine by themselves",
-        "0.11.9 Heat and stress solved together; beams and plates joined to solids"
+        "0.11.9 An accuracy card on every result (stresses kept apart where materials meet), and meshes that refine by themselves",
+        "0.11.10 Heat and stress solved together; beams and plates joined to solids"
       ]
     },
     {
-      "v": "0.11.10+",
+      "v": "0.11.11+",
       "title": "More physics",
       "when": "After",
       "items": [

@@ -525,6 +525,7 @@ export const Ribbon = () => {
       <Show when={tab() === "properties"}>
         <G l="Materials" h="materials"><B big i="material" l="Materials" run={() => D.materials()} title="The materials of the model: pick from the library or type your own" />
           <S><B i="material" l="Assign ▾" off={!sel().length} dd={e => openMenu(e, (m()?.materials ?? []).map(x => ({ label: x.name, run: () => (frame() ? formatMembers : formatShapes)(() => ({ material: x.id })) })))} title="Give the selected parts or members a material" /></S></G>
+        <Show when={!frame() && !heat()}><G l="Material Models" h="materials"><S><B i="material" l="Elastic Model…" run={() => D.materials(undefined, "elastic")} title="Orthotropic, or a rubber model (neo-Hookean, Mooney–Rivlin, Yeoh, Ogden) for large stretches" /><B i="curve" l="Metal Plasticity…" run={() => D.materials(undefined, "yield")} title="How a metal hardens past yield: a straight line, Johnson–Cook, and kinematic hardening (Prager, Armstrong–Frederick, Chaboche)" /></S></G></Show>
         <Show when={frame()}><G l="Sections" h="sections"><B big i="section" l="Sections" run={() => D.sections()} title="Cross-sections of the members: steel tables, or typed sizes" /></G></Show>
       </Show>
       <Show when={tab() === "solve"}>

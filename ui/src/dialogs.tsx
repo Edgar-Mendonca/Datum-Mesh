@@ -24,14 +24,14 @@ export const F = (p: { l: string; q: Q; v: number; set: (v: number) => void }) =
 );
 
 /** Geometry › Materials: the model's materials and their values. */
-export const materials = (focus?: number) => openDialog(() => {
+export const materials = (focus?: number, tab?: "general" | "elastic" | "yield" | "heat") => openDialog(() => {
   const list = () => model()?.materials ?? [];
   const [cur, setCur] = createSignal<number>(focus ?? list()[0]?.id ?? 0);
   const m = () => list().find(x => x.id === cur());
   const put = (x: Partial<Material>) => { const mm = m(); if (mm) act({ Set: { item: { Material: { ...mm, ...x } } } }); };
   const add = async () => { const base = m() ?? list()[0]; const o = await act({ Add: { item: { Material: { ...base, id: 0, name: `${base.name} (copy)`, source: "Your own values" } } } }); if (o?.created.length) setCur(o.created[0]); };
   const del = async () => { const o = await act({ Delete: { ids: [cur()] } }); if (o) setCur(list()[0]?.id ?? 0); };
-  const [mtab, setMtab] = createSignal<"general" | "elastic" | "yield" | "heat">("general");
+  const [mtab, setMtab] = createSignal<"general" | "elastic" | "yield" | "heat">(tab ?? "general");
   const [mq, setMq] = createSignal("");
   const usedBy = (id: number) => { const mm = model()!; const n = mm.members.filter(x => x.material === id).length + mm.shapes.filter(x => (x as { material?: number }).material === id).length + (mm.parts ?? []).filter(x => (x as { material?: number }).material === id).length; return n ? `${n} ${mm.members.length ? (n === 1 ? "member" : "members") : n === 1 ? "part or shape" : "parts or shapes"}` : "nothing yet"; };
   return (

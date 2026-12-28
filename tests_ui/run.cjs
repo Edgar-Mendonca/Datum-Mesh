@@ -1768,7 +1768,21 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     const t3 = await p.textContent(".dlg");
     check("a rubber material's General tab draws no straight stress–strain line and points to benchmark 52", (await p.$$(".dlg svg[aria-label='Stress against strain']")).length === 0 && t3.includes("benchmark 52") && !t3.includes("Elastic only: give"), t3.slice(0, 400));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    // 0.11.8 (the user): the new models looked unbuilt, every button in the material group was
+    // dimmed. Elastic Model… and Metal Plasticity… are lit on a part and open their tab.
+    await open("bracket"); await p.waitForTimeout(300);
+    await stepHead(2); await p.waitForTimeout(150);
+    const lit = await p.$$eval('.ribbon button', bs => bs.filter(b => /Elastic Model…|Metal Plasticity…/.test(b.textContent) && !b.disabled && !b.classList.contains("planned")).map(b => b.textContent.trim()));
+    check("Materials › Elastic Model… and Metal Plasticity… are lit on a part (0.11.8)", lit.length === 2, JSON.stringify(lit));
+    await p.click('.ribbon button:has-text("Elastic Model…")'); await p.waitForTimeout(250);
+    check("…Elastic Model… opens the Materials dialog on its Elastic tab", (await p.$$('.dlg .dtabs button[data-mtab="elastic"].on')).length === 1);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.click('.ribbon button:has-text("Metal Plasticity…")'); await p.waitForTimeout(250);
+    check("…Metal Plasticity… opens it on its Yielding tab", (await p.$$('.dlg .dtabs button[data-mtab="yield"].on')).length === 1);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
     await open("portal"); await p.waitForTimeout(200);
+    await stepHead(2); await p.waitForTimeout(150);
+    check("…and not on a frame, which takes neither", (await p.$$('.ribbon button:has-text("Elastic Model…")')).length === 0);
   }
   for (const v of ["Mesh", "Results", "Report", "Model"]) { await go(p, v); await p.waitForTimeout(100); }
   for (const k of ["Print", "Options", "Roadmap", "Updates", "Export", "Home"]) { await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(100); await p.click(`.bs aside button:has-text("${k}")`); await p.waitForTimeout(200); }

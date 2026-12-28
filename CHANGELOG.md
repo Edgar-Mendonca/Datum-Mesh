@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.8 — 2026-12-28
+
+The material models of 0.11.7 on the ribbon. They were only on the Materials dialog's tabs, and every button in the ribbon's material group was dimmed (planned), so the new models looked unbuilt.
+
+- **Materials › Material Models:** Elastic Model… (orthotropic, or a rubber model: neo-Hookean, Mooney–Rivlin, Yeoh, Ogden) and Metal Plasticity… (the straight line, Johnson–Cook, kinematic hardening), each opening the Materials dialog on its tab. Shown for 2D parts and solids, not for frames or heat, which take neither. The features still to come stay dimmed beside them.
+- **Roadmap renumbered:** the accuracy card is now 0.11.9, heat and stress together 0.11.10, more physics 0.11.11 on.
+
+No change to the engine; the verification record is the same 640 checks.
+
 ## 0.11.7 — 2026-12-28
 
 Materials: how metals harden past yield, rubber models for large stretches, and materials stiffer one way than another. Two new benchmarks (51 and 52, 88 checks).
