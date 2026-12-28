@@ -11,23 +11,18 @@ folder too.
 - `crates/analysis` (datum-analysis): the study (material, supports and loads on named faces, mesh
   size), meshing through Gmsh (a separate program), the trace from mesh faces back to model faces,
   and the solve with `datum-core` (the root `crates/core`, our verified engine).
-- Branding: the name Datum Mesh in user-visible text, the mark (`assets/icons/ui/source/glyphs.rs`
-  `brand_mark_styled`, `assets/icons/app/shared/source/app_icon.rs`), the crimson accent
-  (`assets/styles/ui/palettes.rs`), the app ID, the updater (our GitHub releases,
-  `DatumMesh-x.y.z-setup.exe`), design files
-  `.dmx`.
-- Turned off: AI-client connections and agent chat at start-up, the control channel by default.
+- The names: the engine's crates, files, messages and the STEP header are Datum Mesh's (0.10.15).
 
 ## Rules kept from upstream (they keep the app solid)
 - No unwrap/expect/panic in non-test code; errors are `Result` with a message a user can act on.
-- Colours from theme tokens; one camera path; layering geom → sketch/kernel/render → doc → io →
+- Layering geom → sketch/kernel/render → doc → io →
   engine (analysis sits beside engine).
 - Everything a user does is a command or a stored change of the design (undo works).
 - Keep the licence files (LICENSE-MIT, LICENSE-APACHE, NOTICE, THIRD-PARTY-LICENSES.txt,
-  ATTRIBUTION.md) and the About box's notices.
+  ATTRIBUTION.md).
 
 ## Not kept
-- Upstream's contribution process (claims, draft PRs, its CI tasks), the wasm build, the upstream packaging and branding. Public text still never names or compares with commercial products
+- Upstream's contribution process and its CI tasks, the wasm build, the upstream packaging and branding. Public text still never names or compares with commercial products
   (root CLAUDE.md).
 
 ## Building and checking

@@ -63,6 +63,16 @@ jobs:
           d=$(dirname "$exe")
           for f in LICENSE.txt CREDITS.txt; do [ -f "$d/$f" ] && cp "$d/$f" "src-tauri/gmsh/$f"; done
           echo "Gmsh $ok from gmsh.info, run by Datum Mesh as a separate program (GPL). Source: https://gitlab.onelab.info/gmsh/gmsh" > src-tauri/gmsh/README.txt
+      # The licences and notices of Datum Mesh and of the open-source code in it, installed in
+      # licences/ (the MIT and Apache-2.0 licences ask for them wherever the code goes).
+      - name: Licences and notices
+        shell: bash
+        run: |
+          mkdir -p src-tauri/licences/geometry
+          cp LICENSE NOTICE src-tauri/licences/
+          cp geometry/LICENSE-MIT geometry/LICENSE-APACHE geometry/NOTICE geometry/THIRD-PARTY-LICENSES.txt geometry/ATTRIBUTION.md src-tauri/licences/geometry/
+          cp geometry/crates/brep/LICENSE src-tauri/licences/geometry/LICENSE-brep
+          cp geometry/crates/brep/NOTICE-UPSTREAM src-tauri/licences/geometry/NOTICE-brep
       - name: The command line (datum-mesh-cli, installed beside the program in cli/)
         shell: bash
         run: |
@@ -82,7 +92,7 @@ jobs:
           # once; a retry only bundles again).
           ok=""
           for i in 1 2 3 4 5 6; do
-            if npx tauri build --bundles nsis --config '{"bundle":{"resources":{"gmsh/":"gmsh/","cli/":"cli/"}}}'; then ok=1; break; fi
+            if npx tauri build --bundles nsis --config '{"bundle":{"resources":{"gmsh/":"gmsh/","cli/":"cli/","licences/":"licences/"}}}'; then ok=1; break; fi
             echo "Bundling failed (try $i of 6); waiting $((i * 90)) s"; sleep $((i * 90))
           done
           test -n "$ok" || { echo "The installer could not be made"; exit 1; }

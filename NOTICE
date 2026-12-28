@@ -24,7 +24,8 @@ Datum Mesh changed them: the analysis and the headless use behind the Datum wind
 and from 0.10.15 the names of the engine, its crates, files and messages. Their licences and
 notices are kept unchanged in geometry/LICENSE-MIT, geometry/LICENSE-APACHE, geometry/NOTICE,
 geometry/THIRD-PARTY-LICENSES.txt, geometry/ATTRIBUTION.md and geometry/crates/brep/LICENSE and
-NOTICE-UPSTREAM. Their dependencies are permissive (checked by cargo deny).
+NOTICE-UPSTREAM, and installed with the program in its licences folder (from 0.11.9). Their
+dependencies are permissive (checked by cargo deny).
 
 No GPL, LGPL or AGPL code is linked into Datum Mesh. Gmsh (GPL-2.0-or-later, https://gmsh.info,
 source at https://gitlab.onelab.info/gmsh/gmsh) is installed beside Datum Mesh, unchanged, in its own
