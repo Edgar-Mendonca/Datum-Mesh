@@ -391,6 +391,16 @@ mod tests {
     }
 
     #[test]
+    fn a_metal_model_is_refused_with_a_rubber_or_orthotropic_one() {
+        // 0.11.7: the return mapping assumes isotropic elasticity, so a material cannot take both.
+        let mut m = Model::new(Analysis::Solid);
+        m.materials[0].metal = Some(crate::solids::j2::Metal { back: vec![crate::solids::j2::BackStress { c: 10e9, gamma: 0.0 }], ..Default::default() });
+        m.check().unwrap();
+        m.materials[0].elastic = Some(crate::solids::elastic::Elastic::NeoHookean { c10: 0.4e6 });
+        assert!(m.check().unwrap_err().contains("isotropic elasticity only"));
+    }
+
+    #[test]
     fn a_repaired_file_is_not_solved_until_its_repairs_are_accepted() {
         // 0.11.6: a damaged file opened with a warning and solved as if whole, though it had lost
         // a load. Its repairs now stay with the model, refuse every solve, survive a save, and are

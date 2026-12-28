@@ -357,6 +357,7 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 }
                 Item::Material(mut x) => {
                     x.id = id;
+                    x.sync_elastic();
                     m.materials.push(x);
                 }
                 Item::Support(mut x) => {
@@ -456,7 +457,10 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 Item::Member(x) => put(&mut m.members, |y| y.id, x)?,
                 Item::Shape(x) => put(&mut m.shapes, |y| y.id, x)?,
                 Item::Section(x) => put(&mut m.sections, |y| y.id, x)?,
-                Item::Material(x) => put(&mut m.materials, |y| y.id, x)?,
+                Item::Material(mut x) => {
+                    x.sync_elastic();
+                    put(&mut m.materials, |y| y.id, x)?
+                }
                 Item::Support(x) => put(&mut m.supports, |y| y.id, x)?,
                 Item::Load(x) => put(&mut m.loads, |y| y.id, x)?,
                 Item::Case(x) => put(&mut m.cases, |y| y.id, x)?,

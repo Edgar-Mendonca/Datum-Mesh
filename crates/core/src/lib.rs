@@ -110,6 +110,7 @@ pub fn modes(m: &model::Model, count: usize) -> Result<Modes, String> {
     let asked = count;
     let count = count.clamp(1, MOST_MODES);
     let m = &*prepared(m)?;
+    solids::elastic::refuse_orthotropic(m)?;
     let r = match m.analysis {
         model::Analysis::Frame => frame::modes(m, count).map(Modes::Frame),
         model::Analysis::Space => space::modes(m, count).map(Modes::Space),
@@ -129,6 +130,7 @@ pub fn buckling(m: &model::Model, count: usize) -> Result<Modes, String> {
     let asked = count;
     let count = count.clamp(1, MOST_MODES);
     let m = &*prepared(m)?;
+    solids::elastic::refuse_orthotropic(m)?;
     let r = match m.analysis {
         model::Analysis::Frame => frame::buckling(m, count).map(Modes::Buckle),
         model::Analysis::Space => space::buckling(m, count).map(Modes::Buckle3),
@@ -188,6 +190,7 @@ pub fn buckling_for(m: &model::Model, count: usize, which: Option<cases::Which>)
 /// Solve the model as its analysis says: frames, plane stress or strain, or heat conduction.
 pub fn solve(m: &model::Model) -> Result<Results, String> {
     refuse_thermal_on_solids(m)?;
+    solids::elastic::refuse_orthotropic(m)?;
     let m = &*prepared(m)?;
     match m.analysis {
         model::Analysis::Frame if m.members.iter().any(|b| b.only != model::Only::Both) => frames::only::frame(m).map(Results::Frame),

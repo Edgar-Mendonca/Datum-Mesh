@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 51;
-pub const ROWS_AT_LEAST: usize = 581;
+pub const BENCHMARKS: u32 = 52;
+pub const ROWS_AT_LEAST: usize = 640;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3560,6 +3560,256 @@ pub fn run() -> Vec<Check> {
     v.extend(hex_mesher());
     v.extend(metals());
     v.extend(element_choice());
+    v.extend(materials_more());
+    v
+}
+
+/// Benchmark 52 (0.11.7): rubber models and orthotropic elasticity. Rubber: each model's
+/// homogeneous uniaxial, equibiaxial and pure-shear nominal stresses, nearly incompressible,
+/// against the incompressible closed forms (Treloar-type curves from the formulas); each model is
+/// Hooke's law at small strains with μ0 and E = 2μ0(1 + ν); bars of 10-node tetrahedra stretched
+/// to twice their length and a plane-strain strip pulled, against the compressible model's own
+/// homogeneous answer (exact). Orthotropic: a block of 10-node tetrahedra pulled along each axis
+/// (strain σ/Eᵢ and the two contractions νᵢⱼσ/Eᵢ, exact for a linear field), sheared in each
+/// plane (γ = τ/Gᵢⱼ), the same in 8-node bricks and in a plane-stress plate, the natural frequency
+/// of a block along its stiff axis, and isotropic constants entered as orthotropic reproducing
+/// the isotropic answers of the examples (tetrahedra, bricks, a swept solid, a 2D part) exactly.
+pub fn materials_more() -> Vec<Check> {
+    use crate::model::{Step, StepKind};
+    use crate::solids::elastic::Elastic;
+    use crate::solids::hyper::{nominal_incompressible, Hyper, Test};
+    use crate::solids::tet::{grid, hex_grid, TetMesh};
+    let mut v = vec![];
+    let mat = |x: Elastic, nu: f64| -> Material {
+        let mut m = Material::steel(1);
+        m.nu = nu;
+        m.rho = 0.0;
+        m.elastic = Some(x);
+        m.sync_elastic();
+        m
+    };
+    let mr = Elastic::MooneyRivlin { c10: 0.3e6, c01: 0.05e6 };
+    let yeoh = Elastic::Yeoh { c10: 0.4e6, c20: -0.02e6, c30: 0.003e6 };
+    // Ogden's three-term constants for Treloar's vulcanised rubber (Ogden 1972) as commonly quoted,
+    // in MPa; inputs here: each row checks the model against its own closed form.
+    let ogden = Elastic::Ogden { mu: vec![0.63e6, 0.0012e6, -0.01e6], alpha: vec![1.3, 5.0, -2.0] };
+    let neo = Elastic::NeoHookean { c10: 0.4e6 };
+    let models: [(&'static str, &'static str, &'static str, &'static str, Elastic); 4] = [
+        ("Neo-Hookean (C10 = 0.4 MPa)", "Neo-Hookean bar stretched to twice its length, 10-node tetrahedra (ν = 0.49)", "Small strains, neo-Hookean", "Treloar 1943; Rivlin 1948: P = 2C10 (λ − λ⁻²) and its biaxial and pure-shear forms", neo),
+        ("Mooney–Rivlin (C10 = 0.3, C01 = 0.05 MPa)", "Mooney–Rivlin bar stretched to twice its length, 10-node tetrahedra (ν = 0.49)", "Small strains, Mooney–Rivlin", "Mooney 1940; Rivlin 1948: P = 2 (λ − λ⁻²)(C10 + C01/λ), equibiaxial 2 (λ − λ⁻⁵)(C10 + λ²C01), pure shear 2 (λ − λ⁻³)(C10 + C01)", mr.clone()),
+        ("Yeoh (C10 = 0.4, C20 = −0.02, C30 = 0.003 MPa)", "Yeoh bar stretched to twice its length, 10-node tetrahedra (ν = 0.49)", "Small strains, Yeoh", "Yeoh 1993: the same forms with W1 = C10 + 2C20 (I1 − 3) + 3C30 (I1 − 3)²", yeoh),
+        ("Ogden, three terms (Treloar's rubber, Ogden 1972)", "Ogden bar stretched to twice its length, 10-node tetrahedra (ν = 0.49)", "Small strains, Ogden", "Ogden 1972: P = Σ μp (λ^(αp−1) − λ₃^αp / λ), λ₃ the free stretch of each test", ogden),
+    ];
+    let tests: [(Test, f64, &'static str); 4] = [
+        (Test::Uniaxial, 2.0, "Uniaxial tension to λ = 2: nominal stress"),
+        (Test::Uniaxial, 0.7, "Uniaxial compression to λ = 0.7: nominal stress"),
+        (Test::Equibiaxial, 2.0, "Equibiaxial tension to λ = 2: nominal stress"),
+        (Test::PureShear, 2.0, "Pure shear to λ = 2: nominal stress"),
+    ];
+    // A. The homogeneous tests, ν = 0.4999999 (κ/μ0 ≈ 3 × 10⁶) against the incompressible forms.
+    for (name, _, _, src, x) in &models {
+        let h = Hyper::of(&mat(x.clone(), 0.4999999)).expect("rubber");
+        for (t, l, q) in tests {
+            v.push(check(52, name, q, "stress", nominal_incompressible(x, t, l), h.homogeneous(t, l).0, 1e-4, src));
+        }
+    }
+    // B. Small strains: Hooke's law with μ0 and E = 2μ0(1 + ν), ν = 0.45.
+    for (_, _, small, _, x) in &models {
+        let nu = 0.45;
+        let mu0 = x.mu0().unwrap();
+        let h = Hyper::of(&mat(x.clone(), nu)).expect("rubber");
+        let e = 1e-7;
+        let g = h.cauchy(&[[1.0, e, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).unwrap();
+        let src = "Linearisation of the strain energy: μ0 = 2(C10 + C01), 2C10, ½Σμpαp; κ = 2μ0(1 + ν)/3(1 − 2ν)";
+        v.push(check(52, small, "Shear stress over shear strain: μ0", "stress", mu0, g[3] / e, 1e-5, src));
+        let young = 2.0 * mu0 * (1.0 + nu);
+        let (lam, mu) = (young * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)), mu0);
+        let s = h.cauchy(&[[1.0 + e, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).unwrap();
+        v.push(check(52, small, "Stress along over strain, the sides held: λ + 2μ of E = 2μ0(1 + ν)", "stress", lam + 2.0 * mu, s[0] / e, 1e-5, src));
+    }
+    let tdoc = |ms: TetMesh, mt: Material| -> Doc {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..mt };
+        d.m.volume = Some(Box::new(ms));
+        d
+    };
+    let on = |d: &Doc, c: usize, val: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|q| (q[c] - val).abs() < 1e-9).expect("face") };
+    let sup = |d: &mut Doc, at: Target, kind: SupportKind| { add_id(d, Item::Support(Support { id: 0, at, kind })); };
+    let load = |d: &mut Doc, at: Target, kind: LoadKind| { add_id(d, Item::Load(Load { case: 0, id: 0, at, kind })); };
+    let solid = |d: &Doc| { match crate::solve_for(&d.m, None) { Ok(crate::Results::Solid(r)) => r, other => panic!("{:?}", other.err()) } };
+    // C. Bars of rubber stretched to twice their length (the end force from the model's own
+    // homogeneous answer at ν = 0.49, so the bar's uniform state is exact).
+    for (_, bar, _, _, x) in models.iter().skip(1) {
+        let nu = 0.49;
+        let mt = mat(x.clone(), nu);
+        let (p, side) = Hyper::of(&mt).unwrap().homogeneous(Test::Uniaxial, 2.0);
+        let mut d = tdoc(grid([10, 1, 1], 2, |q| [0.2 * q[0], 0.02 * q[1], 0.02 * q[2]]).unwrap(), mt);
+        for (c, val) in [(0, 0.0), (1, 0.0), (2, 0.0)] {
+            let t = on(&d, c, val);
+            sup(&mut d, t, SupportKind::Symmetry);
+        }
+        let end = on(&d, 0, 0.2);
+        load(&mut d, end, LoadKind::Traction { fx: p * 0.02 * 0.02, fy: 0.0, fz: 0.0, total: true });
+        add(&mut d, Op::Add { item: Item::Step(Step { kind: StepKind::Large, increments: 10, ..Default::default() }) });
+        let r = solid(&d);
+        let src = "The compressible model's uniform uniaxial state (exact): the side stretch found so the stress across is zero";
+        v.push(check(52, bar, "End movement (λ − 1) L", "len", 0.2, r.field("ux").max, 1e-6, src));
+        v.push(check(52, bar, "True stress along it", "stress", p / (side * side), r.field("sx").max, 1e-6, src));
+    }
+    // D. A Mooney–Rivlin strip pulled to 1.8 times its length in plane strain (rollers on two
+    // sides): F = diag(λ, s, 1), the pure-shear state of the compressible model, exact.
+    {
+        let nu = 0.45;
+        let mt = mat(mr.clone(), nu);
+        let (p11, side) = Hyper::of(&mt).unwrap().homogeneous(Test::PureShear, 1.8);
+        let (mut d, ids) = part(Analysis::Strain, 1.0, nu, vec![(Geom::rect(0.0, 0.0, 0.2, 0.02), false)]);
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..mt };
+        d.m.mesh.size = 0.005;
+        let id = ids[0];
+        edge_support(&mut d, id, 3, SupportKind::Symmetry);
+        edge_support(&mut d, id, 0, SupportKind::Symmetry);
+        edge_load(&mut d, id, 1, LoadKind::Traction { fx: p11 * 0.02, fy: 0.0, total: true, fz: 0.0 });
+        add_id(&mut d, Item::Step(Step { kind: StepKind::Large, increments: 8, ..Default::default() }));
+        let r = match crate::solve_for(&d.m, None) { Ok(crate::Results::Plane(r)) => r, other => panic!("{:?}", other.err()) };
+        let name = "Mooney–Rivlin strip pulled to 1.8 times its length, plane strain (ν = 0.45)";
+        let src = "Uniform plane-strain tension of the compressible Mooney–Rivlin solid (exact; the stretch across found so the stress across is zero)";
+        v.push(check(52, name, "End movement (λ − 1) L", "len", 0.8 * 0.2, at(&r, "ux", [0.2, 0.01]), 1e-6, src));
+        v.push(check(52, name, "Side movement (s − 1) h", "len", (side - 1.0) * 0.02, at(&r, "uy", [0.1, 0.02]), 1e-6, src));
+    }
+    // E. Orthotropic blocks (a carbon-fibre-like set of constants, axis 1 the fibres along x).
+    let (e1, e2, e3, n12, n13, n23, g12, g13, g23) = (138e9, 9e9, 10e9, 0.3, 0.28, 0.45, 6.9e9, 6.0e9, 3.1e9);
+    let ortho = Elastic::Orthotropic { e1, e2, e3, nu12: n12, nu13: n13, nu23: n23, g12, g13, g23 };
+    let om = |rho: f64| -> Material { let mut m = mat(ortho.clone(), 0.3); m.e = 138e9; m.rho = rho; m };
+    let src_o = "Orthotropic Hooke's law, ε = Sσ (Jones, Mechanics of Composite Materials, §2.2): a uniform stress, exact in any mesh";
+    let (ee, nn): ([f64; 3], [[f64; 3]; 3]) = ([e1, e2, e3], [[0.0, n12, n13], [n12 * e2 / e1, 0.0, n23], [n13 * e3 / e1, n23 * e3 / e2, 0.0]]);
+    let keys = ["ux", "uy", "uz"];
+    let pulls: [(&'static str, &'static str, [&'static str; 2]); 3] = [
+        ("Orthotropic block pulled along x (axis 1), 10-node tetrahedra", "Strain along: σ/E1", ["Contraction along y: ν12 σ/E1", "Contraction along z: ν13 σ/E1"]),
+        ("Orthotropic block pulled along y (axis 2), 10-node tetrahedra", "Strain along: σ/E2", ["Contraction along x: ν21 σ/E2 (ν21 = ν12 E2/E1)", "Contraction along z: ν23 σ/E2"]),
+        ("Orthotropic block pulled along z (axis 3), 10-node tetrahedra", "Strain along: σ/E3", ["Contraction along x: ν31 σ/E3", "Contraction along y: ν32 σ/E3"]),
+    ];
+    let sig = 10e6;
+    for (i, (name, along, across)) in pulls.iter().enumerate() {
+        let mut d = tdoc(grid([2, 2, 2], 2, |q| q).unwrap(), om(0.0));
+        for c in 0..3 {
+            let t = on(&d, c, 0.0);
+            sup(&mut d, t, SupportKind::Symmetry);
+        }
+        let end = on(&d, i, 1.0);
+        let mut f = [0.0; 3];
+        f[i] = sig;
+        load(&mut d, end, LoadKind::Traction { fx: f[0], fy: f[1], fz: f[2], total: false });
+        let r = solid(&d);
+        v.push(check(52, name, along, "ratio", sig / ee[i], r.field(keys[i]).max, 1e-9, src_o));
+        let others: Vec<usize> = (0..3).filter(|&j| j != i).collect();
+        for (k, &j) in others.iter().enumerate() {
+            v.push(check(52, name, across[k], "ratio", nn[i][j] * sig / ee[i], -r.field(keys[j]).min, 1e-9, src_o));
+        }
+    }
+    // Shear in each plane: the bottom held, τ on the top and the two sides (a uniform simple
+    // shear, u = γ y along x for the xy plane).
+    let shears: [(&'static str, usize, usize, f64); 3] = [
+        ("Orthotropic block sheared in the xy plane, 10-node tetrahedra", 0, 1, g12),
+        ("Orthotropic block sheared in the yz plane, 10-node tetrahedra", 1, 2, g23),
+        ("Orthotropic block sheared in the zx plane, 10-node tetrahedra", 2, 0, g13),
+    ];
+    for (name, a, b, g) in shears {
+        // Movement along a, varying with b: held on the face b = 0, τ along a on b = 1, and
+        // ±τ along b on the faces a = 1 and a = 0.
+        let mut d = tdoc(grid([2, 2, 2], 2, |q| q).unwrap(), om(0.0));
+        let base = on(&d, b, 0.0);
+        sup(&mut d, base, SupportKind::Fixed);
+        let tau = 5e6;
+        let tr = |c: usize, val: f64| { let mut f = [0.0; 3]; f[c] = val; LoadKind::Traction { fx: f[0], fy: f[1], fz: f[2], total: false } };
+        let top = on(&d, b, 1.0);
+        load(&mut d, top, tr(a, tau));
+        let s1 = on(&d, a, 1.0);
+        load(&mut d, s1, tr(b, tau));
+        let s0 = on(&d, a, 0.0);
+        load(&mut d, s0, tr(b, -tau));
+        let r = solid(&d);
+        let q = match a { 0 => "Movement of the top, τ/G12 × height", 1 => "Movement of the top, τ/G23 × height", _ => "Movement of the top, τ/G13 × height" };
+        v.push(check(52, name, q, "ratio", tau / g, r.field(keys[a]).max, 1e-9, src_o));
+    }
+    // The pull along y in 8-node bricks (incompatible modes) and 20-node bricks.
+    for (order, name) in [(1u8, "Orthotropic block pulled along y, 8-node bricks"), (2u8, "Orthotropic block pulled along y, 20-node bricks")] {
+        let mut d = tdoc(hex_grid([2, 2, 2], order, |q| q).unwrap(), om(0.0));
+        for c in 0..3 {
+            let t = on(&d, c, 0.0);
+            sup(&mut d, t, SupportKind::Symmetry);
+        }
+        let end = on(&d, 1, 1.0);
+        load(&mut d, end, LoadKind::Traction { fx: 0.0, fy: sig, fz: 0.0, total: false });
+        let r = solid(&d);
+        v.push(check(52, name, "Strain along: σ/E2", "ratio", sig / e2, r.field("uy").max, 1e-9, src_o));
+        v.push(check(52, name, "Contraction along z: ν23 σ/E2", "ratio", n23 * sig / e2, -r.field("uz").min, 1e-9, src_o));
+    }
+    // A plane-stress plate pulled along x: εx = σ/E1, εy = −ν12 σ/E1.
+    {
+        let (mut d, ids) = part(Analysis::Stress, 138e9, 0.3, vec![(Geom::rect(0.0, 0.0, 1.0, 1.0), false)]);
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..om(0.0) };
+        d.m.mesh.size = 0.25;
+        let id = ids[0];
+        edge_support(&mut d, id, 3, SupportKind::Symmetry);
+        edge_support(&mut d, id, 0, SupportKind::Symmetry);
+        // An edge force is per length for the whole thickness.
+        let t = d.m.thickness;
+        edge_load(&mut d, id, 1, LoadKind::Traction { fx: sig * t, fy: 0.0, total: false, fz: 0.0 });
+        let r = match crate::solve_for(&d.m, None) { Ok(crate::Results::Plane(r)) => r, other => panic!("{:?}", other.err()) };
+        let name = "Orthotropic plate pulled along x, plane stress, 6-node triangles";
+        v.push(check(52, name, "Strain along: σ/E1", "ratio", sig / e1, at(&r, "ux", [1.0, 1.0]), 1e-9, src_o));
+        v.push(check(52, name, "Contraction across: ν12 σ/E1", "ratio", n12 * sig / e1, -at(&r, "uy", [1.0, 1.0]), 1e-9, src_o));
+    }
+    // The same in plane strain (εz = 0): εx = (S11 − S13²/S33) σ, εy = (S12 − S13 S23/S33) σ.
+    {
+        let (mut d, ids) = part(Analysis::Strain, 138e9, 0.3, vec![(Geom::rect(0.0, 0.0, 1.0, 1.0), false)]);
+        d.m.materials[0] = Material { id: d.m.materials[0].id, ..om(0.0) };
+        d.m.mesh.size = 0.25;
+        let id = ids[0];
+        edge_support(&mut d, id, 3, SupportKind::Symmetry);
+        edge_support(&mut d, id, 0, SupportKind::Symmetry);
+        edge_load(&mut d, id, 1, LoadKind::Traction { fx: sig, fy: 0.0, total: false, fz: 0.0 });
+        let r = match crate::solve_for(&d.m, None) { Ok(crate::Results::Plane(r)) => r, other => panic!("{:?}", other.err()) };
+        let name = "Orthotropic plate pulled along x, plane strain, 6-node triangles";
+        let (s11, s12, s13, s23, s33) = (1.0 / e1, -n12 / e1, -n13 / e1, -n23 / e2, 1.0 / e3);
+        v.push(check(52, name, "Strain along: (S11 − S13²/S33) σ", "ratio", (s11 - s13 * s13 / s33) * sig, at(&r, "ux", [1.0, 1.0]), 1e-9, src_o));
+        v.push(check(52, name, "Strain across: (S12 − S13 S23/S33) σ", "ratio", (s12 - s13 * s23 / s33) * sig, at(&r, "uy", [1.0, 1.0]), 1e-9, src_o));
+        v.push(check(52, name, "Stress across the plane: σz = −(S13/S33) σ", "stress", -s13 / s33 * sig, at(&r, "sz", [0.5, 0.5]), 1e-9, src_o));
+    }
+    // Isotropic constants entered as orthotropic: the isotropic answers of the examples, exactly.
+    let iso = |m: &mut Model| {
+        for mt in m.materials.iter_mut() {
+            let g = mt.e / (2.0 * (1.0 + mt.nu));
+            mt.elastic = Some(Elastic::Orthotropic { e1: mt.e, e2: mt.e, e3: mt.e, nu12: mt.nu, nu13: mt.nu, nu23: mt.nu, g12: g, g13: g, g23: g });
+        }
+    };
+    let umax = |r: &crate::Results| -> f64 { match r { crate::Results::Solid(r) => r.field("umag").max, crate::Results::Plane(r) => r.field("umag").max, _ => f64::NAN } };
+    let src_i = "The isotropic solve of the same example (E1 = E2 = E3 = E, ν12 = ν13 = ν23 = ν, G = E/2(1 + ν))";
+    for (id, name) in [("elbow", "Pipe elbow example (10-node tetrahedra), isotropic constants as orthotropic"), ("elbowhex", "Pipe elbow example (bricks), isotropic constants as orthotropic"), ("bracket3d", "L-bracket in 3D example (swept solid), isotropic constants as orthotropic"), ("bracket", "L-bracket example (plane stress), isotropic constants as orthotropic")] {
+        let m0 = crate::examples::get(id).expect("example");
+        let a = umax(&crate::solve_for(&m0, None).expect("isotropic"));
+        let mut m1 = m0.clone();
+        iso(&mut m1);
+        let b = umax(&crate::solve_for(&m1, None).expect("orthotropic"));
+        v.push(check(52, name, "Largest movement over the isotropic one's", "ratio", 1.0, b / a, 1e-9, src_i));
+    }
+    {
+        let m0 = crate::examples::get("elbow").expect("example");
+        let f0 = |m: &Model| match crate::modes(m, 1) { Ok(crate::Modes::Solid(r)) => r.modes[0].f, other => panic!("{:?}", other.err()) };
+        let mut m1 = m0.clone();
+        iso(&mut m1);
+        v.push(check(52, "Pipe elbow example, natural frequency, isotropic constants as orthotropic", "First frequency over the isotropic one's", "ratio", 1.0, f0(&m1) / f0(&m0), 1e-9, src_i));
+    }
+    // Refused where not built: an orthotropic material in a large-deformation step.
+    {
+        let mut m = crate::examples::get("elbow").expect("example");
+        iso(&mut m);
+        let id = m.next;
+        m.next += 1;
+        m.steps.push(Step { id, kind: StepKind::Large, increments: 2, ..Default::default() });
+        let e = crate::solve_for(&m, None).err().unwrap_or_default();
+        v.push(check(52, "Orthotropic material in a large-deformation step", "Refused with the reason (1 = yes)", "ratio", 1.0, if e.contains("orthotropic") { 1.0 } else { 0.0 }, 0.0, "Orthotropic materials are linear only in 0.11.7"));
+    }
     v
 }
 
@@ -4688,6 +4938,8 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Newton's rate on the frames, from their residuals", why: "Their tangent is checked directly (benchmark 41); their iterations reach the rounding floor too soon for the rate to show in the residuals." },
         Gap { what: "Shear deformation under large deflection, buckling and vibration", why: "From 0.10.24 beams may take shear deformation (Timoshenko, benchmark 46) in the linear solve, P-Δ and the envelope; the corotational large-deflection beams, the geometric stiffness for buckling and the masses for vibration are still Euler–Bernoulli." },
         Gap { what: "Yielding with large movements in 3D", why: "The 3D large-deformation plastic step measures strain by Green's tensor with a small-strain J2 return, and has no treatment for the volume-keeping flow (no B-bar or F-bar): fair to moderate strains, stiff and approximate past them. The 3D tube crush (a modelled 60 mm tube crushed 15 mm) reaches its squash load within 0.1 % and follows the fold to 97 % of the crush (0.10.25), where its elements are nearly turned inside out." },
+        Gap { what: "Rubber models against test data, and Ogden's closed-form tangent", why: "Benchmark 52 checks each rubber model (neo-Hookean, Mooney–Rivlin, Yeoh, Ogden) against its own closed-form homogeneous answers, not against measured curves: fitting constants to a test is not built, and the constants are the user's. The invariant models' tangent is in closed form and checked against differences of the stress; Ogden's tangent is by central differences of its spectral stress (measured against the closed form of its Mooney–Rivlin case at equal stretches, within 10⁻⁶), not the published spectral tangent." },
+        Gap { what: "Orthotropic materials beyond the linear solve, and turned material axes", why: "Orthotropic elasticity (0.11.7, benchmark 52) is on the model's own axes (1 = x, 2 = y, 3 = z), in linear static and natural-frequency solves of 3D solids and 2D parts; frames and plates, nonlinear, dynamic and explicit steps and thermal stress refuse an orthotropic material with the reason. Axes turned per part or following a curved surface are not built; in an axisymmetric part axis 3 is the hoop direction, and no axisymmetric orthotropic case is checked." },
         Gap { what: "Reference points, springs and point masses beyond the linear solve", why: "The couplings are for small rotations (u_i = u_R + θ_R × r_i, benchmark 47); finite-rotation couplings, the two-point spring's turning axis and geometric stiffness, and the gyroscopic terms of rotating point masses are not built, and nonlinear, explicit-dynamics and contact solves refuse reference points (0.11.1)." },
         Gap { what: "Dashpots in time on meshed solids", why: "Dashpots give each natural mode its damping ratio φᵀCφ / 2ωφᵀMφ (exact for one mass), and the Newmark integrator carries them (both checked on one mass, benchmark 47); meshed solids have no implicit time history yet, so a solid's damped response in time is not computed. For several modes the ratio leaves out the coupling of modes by the dampers." },
         Gap { what: "Sets through every kind of edit", why: "Sets follow the geometry engine's lasting face names: a new mesh, a taller extrusion and a split top keep their faces and their total load (benchmark 47 on named meshes; datum-cad's tests through Gmsh when it is installed). A face merged from two, or renamed by an edit whose history the engine does not follow, is reported as missing, not matched by its shape: there is no geometric fallback matching yet." },
@@ -4917,6 +5169,14 @@ mod tests {
     #[test]
     fn spec_rows_on_their_own() {
         for r in super::spec_rows() {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn materials_more_on_its_own() {
+        for r in super::materials_more() {
+            eprintln!("{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
     }

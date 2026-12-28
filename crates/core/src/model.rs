@@ -199,6 +199,10 @@ pub struct Material {
     /// stresses); unset: yield strength and the straight hardening line, as before.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub metal: Option<crate::solids::j2::Metal>,
+    /// The elastic model (0.11.7): orthotropic, or a rubber model for large deformation; unset
+    /// for isotropic Hooke's law with E and ν (`solids::elastic`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elastic: Option<crate::solids::elastic::Elastic>,
 }
 
 fn is_zero(v: &f64) -> bool {
@@ -217,7 +221,7 @@ impl Default for Material {
 
 impl Material {
     pub fn steel(id: u32) -> Material {
-        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield)".into(), hardening: 0.0, metal: None }
+        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield)".into(), hardening: 0.0, metal: None, elastic: None }
     }
 }
 
@@ -1535,6 +1539,12 @@ impl Model {
             fin(mt.alpha, "Thermal expansion")?;
             if let Some(me) = &mt.metal {
                 me.check().map_err(|e| format!("{}: {e}", mt.name))?;
+            }
+            if let Some(x) = &mt.elastic {
+                x.check().map_err(|e| format!("{}: {e}.", mt.name))?;
+                if mt.metal.is_some() {
+                    return Err(format!("{}: the metal plasticity models (Yielding tab) work with isotropic elasticity only; set Elastic › Model to Isotropic or clear the metal model.", mt.name));
+                }
             }
         }
         for s in &self.sections {

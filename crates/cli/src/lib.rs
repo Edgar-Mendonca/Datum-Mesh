@@ -329,6 +329,28 @@ mod tests {
     }
 
     #[test]
+    fn an_elastic_model_is_set_by_apply() {
+        // 0.11.7: a material's elastic model through `apply`, as the window sets it: an
+        // orthotropic material solves the elbow; a Mooney–Rivlin one has E kept at 2μ0(1 + ν).
+        let mut s = Session::default();
+        s.run("new", &json!({ "example": "elbow" })).unwrap();
+        let mut mt = serde_json::to_value(&s.doc.m.materials[0]).unwrap();
+        mt["elastic"] = json!({ "model": "orthotropic", "e1": 200e9, "e2": 100e9, "e3": 100e9, "nu12": 0.3, "nu13": 0.3, "nu23": 0.3, "g12": 50e9, "g13": 50e9, "g23": 40e9 });
+        s.run("apply", &json!({ "ops": [{ "Set": { "item": { "Material": mt.clone() } } }] })).unwrap();
+        assert!(s.doc.m.materials[0].ortho().is_some());
+        let r = s.run("solve", &json!({})).unwrap();
+        assert!(r["imbalance"].as_f64().unwrap() < 1e-6, "{r}");
+        mt["nu"] = json!(0.49);
+        mt["elastic"] = json!({ "model": "mooney-rivlin", "c10": 0.3e6, "c01": 0.05e6 });
+        s.run("apply", &json!({ "ops": [{ "Set": { "item": { "Material": mt.clone() } } }] })).unwrap();
+        assert!((s.doc.m.materials[0].e - 2.0 * 0.7e6 * 1.49).abs() < 1e-6);
+        // Unstable constants are refused, and the model stays as it was.
+        mt["elastic"] = json!({ "model": "orthotropic", "e1": 200e9, "e2": 1e9, "e3": 1e9, "nu12": 20.0, "nu13": 0.3, "nu23": 0.3, "g12": 50e9, "g13": 50e9, "g23": 40e9 });
+        let err = s.run("apply", &json!({ "ops": [{ "Set": { "item": { "Material": mt } } }] })).unwrap_err();
+        assert!(err.contains("positive definite"), "{err}");
+    }
+
+    #[test]
     fn the_mcp_server_lists_and_calls_every_tool() {
         let mut s = Session::default();
         let init = mcp_reply(&mut s, &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } })).unwrap();

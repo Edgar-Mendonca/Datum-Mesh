@@ -22,7 +22,7 @@
 use crate::engine::path::{follow, Control, Problem};
 use crate::model::{Analysis, LoadKind, Model, SupportKind, Target};
 use crate::solids::crush::{grid, quads, shape, Quads, G};
-use crate::solids::hyper::{NeoHooke, M3};
+use crate::solids::hyper::{Hyper, M3};
 use crate::solids::mesh;
 use crate::solids::plane::{field, PartPath, PlaneResults, Reaction};
 use crate::sparse::System;
@@ -39,7 +39,7 @@ struct Gp {
 struct Elem {
     q: [usize; 4],
     gp: [Gp; 4],
-    mat: NeoHooke,
+    mat: Hyper,
 }
 
 /// A follower pressure on one piece of an edge (nodes a → b, the part on its left).
@@ -293,7 +293,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
             Ok(Gp { dn, n, r, dv: w * det * if axi { std::f64::consts::TAU * r } else { 1.0 } })
         };
         let gp = [mk(-G, -G, 1.0)?, mk(G, -G, 1.0)?, mk(G, G, 1.0)?, mk(-G, G, 1.0)?];
-        el.push(Elem { q: *q, gp, mat: NeoHooke::new(mt.e, mt.nu) });
+        el.push(Elem { q: *q, gp, mat: Hyper::of(mt)? });
     }
     // Supports.
     let mut held = vec![false; 2 * nn];
