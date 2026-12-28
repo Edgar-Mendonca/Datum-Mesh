@@ -801,12 +801,20 @@ dependencies = [
 name = "datum-core"
 version = "0.11.8"
 dependencies = [
+ "datum-geo",
  "faer",
  "i_overlay",
  "rayon",
  "serde",
  "serde_json",
  "spade",
+]
+
+[[package]]
+name = "datum-geo"
+version = "0.11.8"
+dependencies = [
+ "serde",
 ]
 
 [[package]]
