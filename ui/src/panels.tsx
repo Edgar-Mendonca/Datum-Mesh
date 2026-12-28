@@ -161,8 +161,8 @@ const Leaf = (p: { id: number; label: string; sub?: string; icon: string; menu?:
     onContextMenu={e => { setSel([p.id]); openMenu(e, [...(p.menu ?? []).map(([label, run]) => ({ label, run })), { label: "Delete", run: () => act({ Delete: { ids: [p.id] } }) }]); }}>
     <Ic n={p.icon} /><span>{p.label}</span>{p.sub && <small>{p.sub}</small>}</button>
 );
-const Row2 = (p: { icon: string; label: string; sub?: string; run?: () => void; on?: boolean }) => (
-  <button class="ti" classList={{ on: !!p.on }} onClick={() => p.run?.()}><Ic n={p.icon} /><span>{p.label}</span>{p.sub && <small>{p.sub}</small>}</button>
+const Row2 = (p: { icon: string; label: string; sub?: string; run?: () => void; on?: boolean; title?: string }) => (
+  <button class="ti" classList={{ on: !!p.on }} title={p.title} onClick={() => p.run?.()}><Ic n={p.icon} /><span>{p.label}</span>{p.sub && <small>{p.sub}</small>}</button>
 );
 const SUP_ICON: Record<string, string> = { fixed: "fixed", pinned: "pinned", rollerx: "roller", rollery: "roller", roller: "roller", symmetry: "symmetry", spring: "spring", temperature: "temp", hold: "roller" };
 const LOAD_ICON: Record<string, string> = { force: "force", moment: "moment", dist: "dist", patch: "memberpart", concentrated: "memberpoint", pressure: "pressure", traction: "edgeforce", bearing: "pin", gravity: "gravity", flux: "flux", convection: "convection", heat: "heatgen", warming: "temp", mass: "mass", settlement: "settle", remote: "force", velocity: "up" };
@@ -265,7 +265,7 @@ export const Tree = () => {
           <div class="troot" title="The model's name, analysis, units and notes" onClick={() => { setSel([]); setPopWhat("model"); setInspOpen(true); }}><img src="logo.svg" alt="" /><b>{mm().name}</b><small>{ANALYSES.find(a => a[0] === mm().analysis)?.[1]}</small></div>
           <Step n={1} t={fs()[0].t} done={fs()[0].done} why={fs()[0].why}>
           <Show when={(mm().repairs ?? []).length}><Branch t="Repaired When Opened" icon="info" n={mm().repairs!.length} help="repairs" mark={{ ok: false, why: "The file was damaged: check what was changed, then accept the repairs to solve" }}>
-            <For each={mm().repairs!}>{x => <Row2 icon="info" label={x} />}</For>
+            <For each={mm().repairs!}>{x => <Row2 icon="info" label={x} title={x} />}</For>
             <Row2 icon="check" label="Accept the Repairs" sub="after checking the model" run={() => act({ AcceptRepairs: {} })} /></Branch></Show>
           <Show when={zUp()}><OriginBranch /></Show>
           <Show when={isSolidA(mm().analysis) && (cad()?.features.length || cad()?.bodies.length)}>

@@ -398,6 +398,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await stepHead(1);
   const repTree = await p.textContent(".tree");
   check("a repaired file lists its repairs in the Model tree, says to accept them, and offers Accept the Repairs (0.11.6)", repTree.includes("Repaired When Opened") && repTree.includes("1 of the loads could not be read and were left out.") && repToast.includes("accept the repairs") && !!(await p.$('.tree .ti:has(span:text-is("Accept the Repairs"))')));
+  check("the status bar says the model needs repair, and each repair's whole text is its tooltip (0.11.6)", (await p.textContent('[data-badge="model"]')).includes("Needs repair") && !!(await p.$('.tree .ti[title="1 of the loads could not be read and were left out."]')));
   await p.click('.tree .ti:has(span:text-is("Accept the Repairs"))'); await p.waitForTimeout(200);
   check("Accept the Repairs is an edit sent to the engine (0.11.6)", JSON.stringify(await lastOp()) === JSON.stringify({ AcceptRepairs: {} }), JSON.stringify(await lastOp()));
 

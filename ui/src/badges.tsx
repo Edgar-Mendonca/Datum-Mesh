@@ -28,7 +28,8 @@ export const StatusBadges = () => {
     return r.imbalance < 1e-3 ? ["ok", "Balanced", `Reactions balance the loads to ${num(r.imbalance * 100, 2)} %`] : ["bad", "Out of balance", `Reactions miss the loads by ${num(r.imbalance * 100, 3)} %: the answer is not reliable`];
   };
   return <Show when={model()}><span class="sbadges">
-    <span class="sb" data-badge="model" classList={{ ok: !errors(), bad: errors() > 0 }} title={errors() ? "The model check found errors: Analysis › Model Check" : "Nothing the model check counts as an error"}><b>Model</b>{errors() ? `${errors()} error${errors() === 1 ? "" : "s"}` : "Ready"}</span>
+    <Show when={!(model()!.repairs ?? []).length} fallback={<span class="sb bad" data-badge="model" title="The file was repaired when it was opened: check the model, then accept the repairs in the Model tree (Repaired When Opened) to solve"><b>Model</b>Needs repair</span>}>
+    <span class="sb" data-badge="model" classList={{ ok: !errors(), bad: errors() > 0 }} title={errors() ? "The model check found errors: Analysis › Model Check" : "Nothing the model check counts as an error"}><b>Model</b>{errors() ? `${errors()} error${errors() === 1 ? "" : "s"}` : "Ready"}</span></Show>
     <span class={`sb ${solve()[0]}`} data-badge="solve" title={solve()[2]}><b>Solve</b>{solve()[1]}</span>
     <span class={`sb ${balance()[0]}`} data-badge="balance" title={balance()[2]}><b>Balance</b>{balance()[1]}</span>
   </span></Show>;
