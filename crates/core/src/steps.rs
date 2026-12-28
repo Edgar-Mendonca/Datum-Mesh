@@ -26,6 +26,7 @@ pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
     }
     crate::sets::refuse_empty(m)?;
     crate::refuse_thermal_on_solids(m)?;
+    crate::solids::elastic::refuse_orthotropic(m)?;
     // 0.11.1: a frame's sets are what they hold (each node, each member).
     let expanded = crate::sets::expand(m);
     let m = expanded.as_ref().unwrap_or(m);

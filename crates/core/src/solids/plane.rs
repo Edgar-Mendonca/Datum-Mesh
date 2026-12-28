@@ -195,6 +195,14 @@ fn dmat(a: Analysis, e: f64, nu: f64) -> [[f64; 4]; 4] {
         }
     }
 }
+/// The material's elasticity for the part (0.11.7: orthotropic on the model's axes, axis 3
+/// across the plane or round the hoop).
+fn dmat_of(a: Analysis, mt: &crate::model::Material) -> [[f64; 4]; 4] {
+    match mt.elastic.as_ref().and_then(|x| x.d_plane(a == Analysis::Stress, a == Analysis::Axi)) {
+        Some((d, _)) => d,
+        None => dmat(a, mt.e, mt.nu),
+    }
+}
 fn dot4(d: &[[f64; 4]; 4], v: [f64; 4]) -> [f64; 4] {
     [0, 1, 2, 3].map(|i| d[i][0] * v[0] + d[i][1] * v[1] + d[i][2] * v[2] + d[i][3] * v[3])
 }
@@ -353,7 +361,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     let eps0 = |mt: &crate::model::Material, dt: f64| { let e = mt.alpha * dt * if m.analysis == Analysis::Strain { 1.0 + mt.nu } else { 1.0 }; [e, e, 0.0, if axi { e } else { 0.0 }] };
     for (k, tri) in ms.tris.iter().enumerate() {
         let mt = mats.get(&ms.mat[k]).ok_or("A shape's material is missing.")?;
-        let d = dmat(m.analysis, mt.e, mt.nu);
+        let d = dmat_of(m.analysis, mt);
         let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
         let nd = 2 * xy.len();
         let mut ke = vec![0.0; nd * nd];
@@ -679,7 +687,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     let mut centres = Vec::with_capacity(ne);
     for (k, tri) in ms.tris.iter().enumerate() {
         let mt = mats[&ms.mat[k]];
-        let d = dmat(m.analysis, mt.e, mt.nu);
+        let d = dmat_of(m.analysis, mt);
         let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
         let (_, _, det0) = bmat(&xy, ord, 1.0 / 3.0, 1.0 / 3.0, axi);
         let area = det0.abs() / 2.0;
@@ -704,7 +712,11 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
             // The stress across the plane: plane strain holds the length along the body
             // (σz = ν(σx + σy) − EαΔT); a turned solid has its hoop stress σθ.
             let mut sz = match m.analysis {
-                Analysis::Strain => mt.nu * (s[0] + s[1]) - mt.e * mt.alpha * dtn,
+                Analysis::Strain => match mt.elastic.as_ref().and_then(|x| x.d_plane(false, false)) {
+                    // Orthotropic (0.11.7; no thermal strain, refused before): σz = D31 εx + D32 εy.
+                    Some((_, row)) => row[0] * eps[0] + row[1] * eps[1],
+                    None => mt.nu * (s[0] + s[1]) - mt.e * mt.alpha * dtn,
+                },
                 Analysis::Axi => s4[3],
                 _ => 0.0,
             };

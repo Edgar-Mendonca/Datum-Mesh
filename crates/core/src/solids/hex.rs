@@ -197,6 +197,15 @@ pub struct Stiff {
 /// 8-node element with the nine incompatible modes (condensed). Errors if det J is not above zero
 /// at an integration point.
 pub fn stiffness(xyz: &[[f64; 3]], lam: f64, mu: f64, modes: bool) -> Result<Stiff, String> {
+    stiffness_by(xyz, modes, |gi, gj| block(gi, gj, lam, mu))
+}
+
+/// The stiffness for an elasticity matrix D (Voigt xx, yy, zz, xy, yz, zx; 0.11.7: orthotropic).
+pub fn stiffness_d(xyz: &[[f64; 3]], d: &[[f64; 6]; 6], modes: bool) -> Result<Stiff, String> {
+    stiffness_by(xyz, modes, |gi, gj| super::elastic::block_d(gi, gj, d))
+}
+
+fn stiffness_by(xyz: &[[f64; 3]], modes: bool, block: impl Fn([f64; 3], [f64; 3]) -> [[f64; 3]; 3]) -> Result<Stiff, String> {
     let nd = xyz.len();
     let n = 3 * nd;
     let mut k = vec![0.0; n * n];
@@ -216,7 +225,7 @@ pub fn stiffness(xyz: &[[f64; 3]], lam: f64, mu: f64, modes: bool) -> Result<Sti
         let w = w * det;
         for i in 0..nd {
             for j in 0..=i {
-                let b = block(g[i], g[j], lam, mu);
+                let b = block(g[i], g[j]);
                 for a in 0..3 {
                     for c in 0..3 {
                         k[(3 * i + a) * n + 3 * j + c] += w * b[a][c];
@@ -228,7 +237,7 @@ pub fn stiffness(xyz: &[[f64; 3]], lam: f64, mu: f64, modes: bool) -> Result<Sti
             let gm = mode_grads(&inv0, det0, det, x);
             for p in 0..3 {
                 for q in 0..3 {
-                    let b = block(gm[p], gm[q], lam, mu);
+                    let b = block(gm[p], gm[q]);
                     for a in 0..3 {
                         for c in 0..3 {
                             kaa[3 * p + a][3 * q + c] += w * b[a][c];
@@ -236,7 +245,7 @@ pub fn stiffness(xyz: &[[f64; 3]], lam: f64, mu: f64, modes: bool) -> Result<Sti
                     }
                 }
                 for j in 0..nd {
-                    let b = block(gm[p], g[j], lam, mu);
+                    let b = block(gm[p], g[j]);
                     for a in 0..3 {
                         for c in 0..3 {
                             kad[(3 * p + a) * n + 3 * j + c] += w * b[a][c];
@@ -417,6 +426,12 @@ pub fn extrapolate<const K: usize>(nd: usize, at_gauss: &[[f64; K]]) -> Vec<[f64
 /// 1 % this way and 3.5 % off taking the stresses at the nodes themselves (measured, 0.11.2).
 pub fn nodal_stress(xyz: &[[f64; 3]], lam: f64, mu: f64, modes: Option<&[f64]>, d: &[f64]) -> Vec<[f64; 6]> {
     let at: Vec<[f64; 6]> = gauss(2).into_iter().map(|(x, _)| stress(lam, mu, strain(xyz, modes, d, x))).collect();
+    extrapolate(xyz.len(), &at)
+}
+
+/// Stresses at the element's nodes for an elasticity matrix D (0.11.7: orthotropic).
+pub fn nodal_stress_d(xyz: &[[f64; 3]], dm: &[[f64; 6]; 6], modes: Option<&[f64]>, d: &[f64]) -> Vec<[f64; 6]> {
+    let at: Vec<[f64; 6]> = gauss(2).into_iter().map(|(x, _)| super::elastic::stress_d(dm, strain(xyz, modes, d, x))).collect();
     extrapolate(xyz.len(), &at)
 }
 

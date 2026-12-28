@@ -545,9 +545,20 @@ fn build(m: &Model, sw: &Swept) -> Result<Built, String> {
                     return Err("The mesh has a folded element; try a different element size.".into());
                 }
                 let w = wt * wz * det;
-                // Isotropic elasticity: K_ij,ab = λ ∂aNi ∂bNj + μ (∂bNi ∂aNj + δab ∇Ni·∇Nj).
+                // Isotropic elasticity: K_ij,ab = λ ∂aNi ∂bNj + μ (∂bNi ∂aNj + δab ∇Ni·∇Nj);
+                // 0.11.7: orthotropic, Bᵢᵀ D Bⱼ.
+                let od = mt.ortho();
                 for i in 0..nd {
                     for j in 0..=i {
+                        if let Some(d) = &od {
+                            let bl = super::elastic::block_d(gd[i], gd[j], d);
+                            for a in 0..3 {
+                                for b in 0..3 {
+                                    ke[(3 * i + a) * 3 * nd + 3 * j + b] += bl[a][b] * w;
+                                }
+                            }
+                            continue;
+                        }
                         let dij = gd[i][0] * gd[j][0] + gd[i][1] * gd[j][1] + gd[i][2] * gd[j][2];
                         for a in 0..3 {
                             for b in 0..3 {
@@ -853,7 +864,10 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
                     e[5] += gi[2] * ui[0] + gi[0] * ui[2];
                 }
                 let tr = e[0] + e[1] + e[2];
-                let s = [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]];
+                let s = match mt.ortho() {
+                    Some(d) => super::elastic::stress_d(&d, e),
+                    None => [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]],
+                };
                 let n = en[q];
                 for r in 0..6 {
                     acc[n][r] += s[r] * vol;
@@ -1728,13 +1742,13 @@ fn compact(k: &mut Vec<(usize, usize, f64)>) {
 /// on the undeformed faces), Newton's method with the tangent ∂P/∂F, the load in increments,
 /// halved when an increment will not settle.
 pub(super) fn large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool], penalties: &[(u32, usize, [f64; 3])], kpen: f64, inc: usize, warnings: &mut Vec<String>) -> Result<Plastic3, String> {
-    use crate::solids::hyper::{NeoHooke, M3};
+    use crate::solids::hyper::{Hyper, M3};
     let nn = cl.nn;
     let n = sys.n;
     struct Pt {
         g: Vec<[f64; 3]>,
         w: f64,
-        mat: NeoHooke,
+        mat: Hyper,
     }
     let mut pts = vec![];
     let mut els: Vec<(Vec<usize>, f64, (usize, usize))> = cl.els.iter().map(|en| (en.clone(), 0.0, (usize::MAX, 0))).collect();
@@ -1746,7 +1760,8 @@ pub(super) fn large3(m: &Model, cl: &Cloud, sys: &System, held: &[bool], penalti
         let e = &mut els[*el];
         e.1 += w;
         e.2 = (e.2 .0.min(pts.len()), pts.len() + 1);
-        pts.push(Pt { g: g.clone(), w: *w, mat: NeoHooke::new(mt.e, mt.nu) });
+        // 0.11.7: the material's rubber model, else the neo-Hookean solid from E and ν.
+        pts.push(Pt { g: g.clone(), w: *w, mat: Hyper::of(mt)? });
     }
     let fnorm = sys.f.iter().zip(held).filter(|(_, h)| !**h).map(|(v, _)| v * v).sum::<f64>().sqrt();
     if fnorm == 0.0 {

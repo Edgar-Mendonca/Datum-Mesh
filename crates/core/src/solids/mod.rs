@@ -1,6 +1,7 @@
 //! Parts and solids: meshing, plane stress and strain and axisymmetric parts, heat conduction,
 //! extruded and revolved 3D solids, and the materials library.
 
+pub mod elastic;
 pub mod heat;
 pub mod hex;
 pub mod hexmesh;

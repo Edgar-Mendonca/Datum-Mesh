@@ -1074,6 +1074,12 @@ fn build(m: &Model) -> Result<Built, String> {
         };
         el_props.push(p);
     }
+    // 0.11.7: each element's orthotropic elasticity, where its material is orthotropic.
+    let mut ortho: HashMap<u32, Option<[[f64; 6]; 6]>> = HashMap::new();
+    for mt in &m.materials {
+        ortho.insert(mt.id, mt.ortho());
+    }
+    let el_d: Vec<Option<[[f64; 6]; 6]>> = (0..ms.tets.len()).map(|e| ortho.get(&mat_of(ms, e)).copied().flatten()).collect();
     let mut sys = System::lower(n);
     let mut warnings = vec![];
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, gz }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy, *gz]) } else { None }).fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
@@ -1109,7 +1115,10 @@ fn build(m: &Model) -> Result<Built, String> {
                 .map(|&e| {
                     let [lam, mu, _, rho] = el_props[e];
                     let xyz: Vec<[f64; 3]> = ms.tets[e].iter().map(|&q| ms.nodes[q as usize]).collect();
-                    let st = super::hex::stiffness(&xyz, lam, mu, !ms.full)?;
+                    let st = match &el_d[e] {
+                        Some(d) => super::hex::stiffness_d(&xyz, d, !ms.full)?,
+                        None => super::hex::stiffness(&xyz, lam, mu, !ms.full)?,
+                    };
                     let mut fe = vec![0.0; 3 * nd];
                     if rho > 0.0 && g != [0.0; 3] {
                         for (x, w) in super::hex::rule(nd) {
@@ -1137,7 +1146,7 @@ fn build(m: &Model) -> Result<Built, String> {
         }
     }
     let rule = rule(ms.order);
-    for (el, &[lam, mu, _, rho]) in ms.tets.iter().zip(&el_props).filter(|_| !ms.hex) {
+    for ((el, &[lam, mu, _, rho]), od) in ms.tets.iter().zip(&el_props).zip(&el_d).filter(|_| !ms.hex) {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let nd = el.len();
         let mut ke = vec![0.0; 9 * nd * nd];
@@ -1149,6 +1158,15 @@ fn build(m: &Model) -> Result<Built, String> {
             let w = w * det;
             for i in 0..nd {
                 for j in 0..=i {
+                    if let Some(d) = od {
+                        let bl = super::elastic::block_d(gd[i], gd[j], d);
+                        for a in 0..3 {
+                            for b in 0..3 {
+                                ke[(3 * i + a) * 3 * nd + 3 * j + b] += w * bl[a][b];
+                            }
+                        }
+                        continue;
+                    }
                     let dij = dot(gd[i], gd[j]);
                     for a in 0..3 {
                         for b in 0..3 {
@@ -1876,6 +1894,10 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                 let [lam, mu, _, _] = el_props[e];
                 let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
                 let d: Vec<f64> = el.iter().flat_map(|&q| [u[3 * q as usize], u[3 * q as usize + 1], u[3 * q as usize + 2]]).collect();
+                if let Some(dm) = material(m, mat_of(ms, e)).ok().and_then(|x| x.ortho()) {
+                    let modes = if ms.full { None } else { super::hex::stiffness_d(&xyz, &dm, true).ok().and_then(|s| s.modes) };
+                    return (super::hex::volume(&xyz).abs(), super::hex::nodal_stress_d(&xyz, &dm, modes.as_deref(), &d));
+                }
                 let modes = if ms.full { None } else { super::hex::stiffness(&xyz, lam, mu, true).ok().and_then(|s| s.modes) };
                 (super::hex::volume(&xyz).abs(), super::hex::nodal_stress(&xyz, lam, mu, modes.as_deref(), &d))
             })
@@ -1889,7 +1911,8 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
             }
         }
     }
-    for (el, &[lam, mu, _, _]) in ms.tets.iter().zip(&el_props).filter(|_| pl.is_none() && !ms.hex) {
+    for (k, (el, &[lam, mu, _, _])) in ms.tets.iter().zip(&el_props).enumerate().filter(|_| pl.is_none() && !ms.hex) {
+        let od = material(m, mat_of(ms, k)).ok().and_then(|x| x.ortho());
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let vol = grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0;
         for (q, &x) in refs.iter().enumerate() {
@@ -1905,7 +1928,10 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                 e[5] += gi[2] * ui[0] + gi[0] * ui[2];
             }
             let tr = e[0] + e[1] + e[2];
-            let s = [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]];
+            let s = match &od {
+                Some(d) => super::elastic::stress_d(d, e),
+                None => [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]],
+            };
             let n = el[q] as usize;
             for r in 0..6 {
                 acc[n][r] += s[r] * vol;
