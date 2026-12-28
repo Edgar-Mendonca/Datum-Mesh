@@ -87,8 +87,8 @@ jobs:
             echo "No new commits since the last nightly run: nothing to do."; echo "run=false" >> "$GITHUB_OUTPUT"
           fi
 
-  # The geometry engine (geometry/) with the analysis: it builds in release, the
-  # analysis crate's tests pass, and its own clippy is clean.
+  # The geometry engine (geometry/) with the analysis: the analysis crate's tests pass and its
+  # clippy is clean.
   app:
     needs: changed
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.changed.outputs.run == 'true'
@@ -105,12 +105,9 @@ jobs:
       - name: Analysis tests
         working-directory: geometry
         run: cargo test --release -p datum-analysis
-      - name: Clippy on the analysis and the window
+      - name: Clippy on the analysis
         working-directory: geometry
-        run: cargo clippy --release -p datum-analysis -p datum-geo-ui-egui --no-deps -- -D warnings
-      - name: The program builds
-        working-directory: geometry
-        run: cargo build --release -p datumgeo --bin datum-mesh
+        run: cargo clippy --release -p datum-analysis --no-deps -- -D warnings
 
   # The engine and the shell build and pass their tests on Windows, the system Datum ships for.
   # (No macOS job for now: a CI cost decision, not a product one; the code stays cross-platform.)

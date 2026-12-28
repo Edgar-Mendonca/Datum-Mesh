@@ -124,7 +124,7 @@ fn flip_is_refused_on_a_face() {
 /// same bodies and save and reopen unchanged.
 #[test]
 fn older_designs_open_rebuild_and_save_unchanged() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/datum-geo-cli/tests/corpus");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/corpus");
     let mut files: Vec<_> =
         std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "datumgeo")).collect();
     files.sort();

@@ -8,9 +8,11 @@ through the bridge in `../crates/cad`; the results and the analysis are Datum Me
 
 - `crates/` the engine: `brep` (the B-rep kernel) and `brep-record`, `geom`, `kernel`, `sketch`,
   `doc` (the design and its file format), `engine` (the commands), `step`, `io`, `analysis` (Gmsh).
-- `apps/`, `crates/ui-egui`, `crates/mcp` and the rest: tools kept with the engine and checked
-  with it; not part of the Datum Mesh installer.
-- `vendor/`: third-party code kept with local fixes.
+- `assets/`: the fonts, appearance and render libraries the engine embeds; `examples/`: designs its
+  tests open.
+
+The 0.7.0 egui program, its window crates and the third-party code patched for it were removed
+(0.11.9): nothing here is a program of its own.
 
 The engine is adapted from open-source code under the MIT and Apache-2.0 licences, changed and
 renamed for Datum Mesh. Its credits and licences are kept as those licences require: `NOTICE`,

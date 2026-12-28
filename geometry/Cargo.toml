@@ -1,8 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*", "xtask"]
-# Third-party code kept with local fixes (see vendor/README.md); not linted as ours.
-exclude = ["vendor"]
+members = ["crates/*"]
 
 [workspace.package]
 version = "0.7.0"
@@ -22,15 +20,10 @@ datum-geo-kernel = { path = "crates/kernel" }
 datum-geo-smlib = { path = "crates/smlib" }
 datum-geo-step = { path = "crates/step" }
 datum-geo-render = { path = "crates/render" }
-datum-geo-gpu = { path = "crates/gpu" }
 datum-geo-doc = { path = "crates/doc" }
 datum-geo-io = { path = "crates/io" }
 datum-geo-engine = { path = "crates/engine" }
-datum-geo-ui-egui = { path = "crates/ui-egui" }
-datum-geo-space-mouse = { path = "crates/space-mouse" }
-datum-geo-mcp = { path = "crates/mcp" }
 datum-geo-derive = { path = "crates/derive" }
-datum-geo-3dx-client = { path = "crates/threedx-client" }
 # The B-rep kernel (crates/brep, Apache-2.0, a Rust port of NVIDIA's SMLib) and its record of
 # geometry as data (crates/brep-record): kept in this repository; credits in their NOTICE-UPSTREAM.
 datum-brep = { path = "crates/brep" }
@@ -150,18 +143,6 @@ codegen-units = 16
 # binary). See docs/crash-reports.md.
 debug = "line-tables-only"
 
-
-# Vendored crates with Datum Geometry fixes (see vendor/README.md and ATTRIBUTION.md).
-[patch.crates-io]
-# Keep OpenGL pipelines, resolve textures and CAD callbacks at the same safe sample count.
-egui-wgpu = { path = "vendor/egui-wgpu" }
-
-# Deliver trackpad pinch and rotation gestures on Wayland (zwp_pointer_gestures_v1), which
-# winit 0.30 never binds and eframe 0.36 still requires winit 0.30.
-winit = { path = "vendor/winit" }
-
-# macOS: dropping the accessibility adapter leaves AppKit's key-value observers intact (#7535).
-accesskit_macos = { path = "vendor/accesskit_macos" }
 
 # Mutation testing (cargo-mutants, docs/mutation-testing.md): the ci profile with incremental
 # builds, since every mutant rebuilds the crates above the one it changes.
