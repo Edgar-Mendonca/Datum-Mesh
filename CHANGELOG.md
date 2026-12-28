@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.11.6 — 2026-12-28
+
+The last four findings of the outside review of 0.11.1, each with a test. Materials move to 0.11.7, the accuracy card to 0.11.8, coupled fields to 0.11.9.
+
+- **A damaged file is not solved until its repairs are accepted.** A file that opened with repairs (a list that could not be read, a setting out of range, lost geometry) could be solved at once, though it might have lost loads or supports. Each repair is now listed under Repaired When Opened in the Model tree; solve, natural frequencies and buckling refuse, naming them, until Accept the Repairs (undoable). Saved before accepting, the file keeps the list. On the command line: `apply {"AcceptRepairs": {}}`.
+- **Fewer modes than asked for are said.** More than 30 asked for gave 30 with no word, and a model with fewer ways to move than asked gave fewer; both now come with a warning, shown in Messages and the modes panel. The command line and MCP server gain `modes` (natural frequencies, or buckling load factors with `buckling: true`), which they lacked.
+- **The crush's safety factor uses each node's own material.** A 2D crush in time took the first material's yield stress at every node; each node now takes the lowest yield stress of the elements around it, as 3D solids already did.
+- **Tell Me (Ctrl+K) offers no thermal loads on a 3D solid in stress,** which the engine refuses; the ribbon already hid them.
+
+Not changed: stresses are still averaged across the boundary between two materials (planned with the accuracy card, 0.11.8). Seen while testing: buckling the portal frame for 30 shapes fails ("a matrix that should be positive is not"); one to a few shapes solve.
+
 ## 0.11.5 — 2026-12-27
 
 The third of three meshing releases: our bricks set beside Gmsh's meshes on the same solids, the element chosen for each model, and a Gmsh service that can be stopped.
