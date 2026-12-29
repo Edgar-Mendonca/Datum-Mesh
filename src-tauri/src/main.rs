@@ -1,6 +1,7 @@
 //! Datum Mesh desktop shell: owns the open model, files, options and recovery, and talks to the
 //! window. All calculation is in `datum-core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod jobs;
 mod update;
 
 use datum_core::doc::{Doc, Op};
@@ -1004,6 +1005,7 @@ fn main() {
             let m = fresh(&a, Model::new(Analysis::Frame));
             app.manage(St(Mutex::new(App { doc: Doc::new(m), ..a })));
             app.manage(CadSt(Mutex::new(datum_cad::Cad::new())));
+            jobs::manage(app.handle());
             Ok(())
         })
         .on_window_event(|w, e| {
@@ -1019,6 +1021,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             stop_solve,
             cad_run, cad_scene, cad_outline_open, cad_outline_apply, cad_frame2d_apply, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_edges, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
+            jobs::jobs_state, jobs::jobs_add, jobs::jobs_add_files, jobs::jobs_cancel, jobs::jobs_remove, jobs::jobs_move, jobs::jobs_limit, jobs::job_differs, jobs::job_load, jobs::job_results,
+            jobs::python_info, jobs::python_examples, jobs::python_run, jobs::python_stop,
             options, set_options, export_results, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update
         ])
         .run(tauri::generate_context!())

@@ -79,6 +79,12 @@ jobs:
           cargo build --release -p datum-mesh-cli
           mkdir -p src-tauri/cli
           cp target/release/datum-mesh-cli.exe src-tauri/cli/datum-mesh-cli.exe
+      - name: The Python package (datum_mesh and its examples, installed beside the program in python/)
+        shell: bash
+        run: |
+          mkdir -p src-tauri/python
+          cp -r python/datum_mesh python/examples src-tauri/python/
+          find src-tauri/python -name __pycache__ -prune -exec rm -rf {} +
       # The installer maker (NSIS) and its plugin, which Tauri downloads from GitHub's releases, kept
       # between runs (0.10.2: the download failed with 504 twice during a GitHub outage).
       - uses: actions/cache@v4
@@ -92,7 +98,7 @@ jobs:
           # once; a retry only bundles again).
           ok=""
           for i in 1 2 3 4 5 6; do
-            if npx tauri build --bundles nsis --config '{"bundle":{"resources":{"gmsh/":"gmsh/","cli/":"cli/","licences/":"licences/"}}}'; then ok=1; break; fi
+            if npx tauri build --bundles nsis --config '{"bundle":{"resources":{"gmsh/":"gmsh/","cli/":"cli/","python/":"python/","licences/":"licences/"}}}'; then ok=1; break; fi
             echo "Bundling failed (try $i of 6); waiting $((i * 90)) s"; sleep $((i * 90))
           done
           test -n "$ok" || { echo "The installer could not be made"; exit 1; }

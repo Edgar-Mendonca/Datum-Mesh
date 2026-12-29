@@ -1204,8 +1204,6 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 @media (max-width: 1200px) { .tiles.blanks { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 
 /* 0.10.0: planned tabs of the bottom panel, dimmed with their release. */
-.console header .cplanned { opacity: .5; font-style: italic; }
-.console header .cplanned i { font-style: normal; font-size: 9.5px; margin-left: 5px; padding: 0 4px; border: 1px solid var(--line3); border-radius: 3px; color: var(--muted); }
 
 /* 0.10.0: the tree's filter box. */
 .tfilter { display: flex; align-items: center; gap: 6px; margin: 6px 8px 4px; padding: 0 8px; height: 24px; border: 1px solid var(--line); background: var(--bg2); }
@@ -1735,3 +1733,19 @@ img.rbview { max-width: 100%; height: auto; border: 1px solid #d5dde3; }
 .legend.rleg .shownline > svg { width: 14px; height: 14px; flex: none; }
 .legend.rleg .shownline span { flex: 1 1 160px; }
 .legend.rleg .shownline .lnk { color: #9CD3E6; margin-left: 0; }
+/* 0.11.12: the job queue and the Python panel (bottom panel tabs). */
+.jobs, .py { display: flex; flex-direction: column; min-height: 100%; }
+.jbar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); flex-wrap: wrap; font-size: 12px; }
+.jbar select { height: 24px; }
+.jat { display: flex; align-items: center; gap: 4px; margin-left: 8px; color: var(--text2); }
+.jtbl td { vertical-align: top; }
+.jtbl td .cbar.sm { display: inline-block; margin: 0 4px 0 8px; vertical-align: middle; }
+.jact { white-space: nowrap; text-align: right; }
+.jact .btn { margin-left: 3px; }
+.pyinfo { color: var(--text2); margin-right: 6px; }
+.pyinfo[data-python="none"] { color: var(--red, #B3261E); }
+.pygrid { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: 120px; }
+.pyed { resize: none; border: 0; border-right: 1px solid var(--line); padding: 8px 10px; font-size: 12px; line-height: 1.45; background: var(--bg, transparent); color: var(--text); tab-size: 4; outline: none; }
+.pyout { margin: 0; padding: 8px 10px; overflow: auto; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
+.pyout .err { color: var(--red, #B3261E); }
+.pyout .end { color: var(--muted); border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }

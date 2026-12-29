@@ -1,0 +1,106 @@
+[
+ {
+  "command": "new",
+  "params": {
+   "analysis": "frame"
+  }
+ },
+ {
+  "command": "apply",
+  "params": {
+   "ops": [
+    {
+     "AddMember": {
+      "from": [
+       0.0,
+       0.0
+      ],
+      "to": [
+       4.0,
+       0.0
+      ],
+      "kind": "beam",
+      "section": null,
+      "material": null,
+      "z": [
+       0.0,
+       0.0
+      ]
+     }
+    }
+   ]
+  }
+ },
+ {
+  "command": "model",
+  "params": {}
+ },
+ {
+  "command": "model",
+  "params": {}
+ },
+ {
+  "command": "apply",
+  "params": {
+   "ops": [
+    {
+     "Add": {
+      "item": {
+       "Support": {
+        "at": {
+         "on": "node",
+         "id": 3
+        },
+        "kind": {
+         "kind": "fixed"
+        },
+        "id": 0
+       }
+      }
+     }
+    },
+    {
+     "Add": {
+      "item": {
+       "Load": {
+        "case": 0,
+        "at": {
+         "on": "node",
+         "id": 4
+        },
+        "kind": {
+         "kind": "force",
+         "fx": 0.0,
+         "fy": -1000.0,
+         "fz": 0.0
+        },
+        "id": 0
+       }
+      }
+     }
+    }
+   ]
+  }
+ },
+ {
+  "command": "solve",
+  "params": {}
+ },
+ {
+  "command": "model",
+  "params": {}
+ },
+ {
+  "command": "section_table",
+  "params": {
+   "shape": {
+    "b": 0.15,
+    "h": 0.3,
+    "kind": "i",
+    "r": 0.0,
+    "tf": 0.0107,
+    "tw": 0.0071
+   }
+  }
+ }
+]

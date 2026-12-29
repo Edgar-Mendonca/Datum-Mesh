@@ -3506,7 +3506,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
 pub const BENCHMARKS: u32 = 60;
-pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174 + 85;
+pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174 + 10 + 85;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3567,6 +3567,7 @@ pub fn run() -> Vec<Check> {
     v.extend(geometry_sketcher());
     v.extend(mixed_and_joints());
     v.extend(geometry_brep());
+    v.extend(jobs_and_python());
     v.extend(geometry_features());
     v
 }
@@ -5547,6 +5548,85 @@ pub fn heat_in_time() -> Vec<Check> {
     v
 }
 
+/// Benchmark 59 (0.11.12): the job queue (`jobs.rs`) and the Python path. The Python package's
+/// cantilever example (`python/examples/cantilever.py`) sends the commands kept in
+/// `python/tests/cantilever.json` (its test checks they are the ones it sends, live); replayed here
+/// they build and solve the cantilever, read against PL³/3EI and PL. That model then runs through
+/// the queue: a moved job first, a failing one that stops none after it, a cancelled one that
+/// never runs, a variant, a snapshot that later edits do not reach, two at once, and a queued
+/// job's answer equal to the same model solved directly.
+pub fn jobs_and_python() -> Vec<Check> {
+    use crate::jobs::{brief, Queue, Snapshot, Source, State};
+    let mut v = vec![];
+    let yes = |b: bool| if b { 1.0 } else { 0.0 };
+    let script: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../python/tests/cantilever.json")).expect("the Python transcript");
+    let mut d = Doc::new(Model::new(Analysis::Frame));
+    let mut solved = None;
+    for c in &script {
+        let p = &c["params"];
+        match c["command"].as_str() {
+            Some("new") => d = Doc::new(Model::new(serde_json::from_value(p["analysis"].clone()).expect("an analysis"))),
+            Some("apply") => {
+                for o in p["ops"].as_array().into_iter().flatten() {
+                    d.apply(serde_json::from_value(o.clone()).expect("an edit")).expect("the edit applies");
+                }
+            }
+            Some("solve") => solved = Some(crate::solve_for(&d.m, None).expect("the cantilever solves")),
+            _ => {} // reads: model, section_table
+        }
+    }
+    let r = solved.expect("the script solves");
+    let (pl, l, e, i): (f64, f64, f64, f64) = (1000.0, 4.0, d.m.materials[0].e, crate::sections::props(&d.m.sections[0].shape).expect("section").i);
+    let tip = |r: &crate::Results| brief(r).largest_movement.unwrap_or(f64::NAN);
+    let rv = serde_json::to_value(&r).unwrap_or_default();
+    let root = rv["members"].as_array().into_iter().flatten().flat_map(|m| m["m"].as_array().into_iter().flatten().filter_map(|x| x.as_f64())).fold(0.0, |a: f64, x| a.max(x.abs()));
+    let (np, src) = ("A cantilever 4 m long built and solved from Python (the commands its example sends), 1 kN at the tip", "Beam theory: δ = PL³/3EI, M = PL at the root");
+    v.push(check(59, np, "Tip deflection PL³/3EI", "len", pl * l.powi(3) / (3.0 * e * i), tip(&r), 1e-9, src));
+    v.push(check(59, np, "Moment at the root PL", "moment", pl * l, root, 1e-9, src));
+    // The queue: the cantilever, one with no supports, a variant (the load doubled by an edit),
+    // one cancelled, a file that would not open.
+    let base = d.m.clone();
+    let mut loose = base.clone();
+    loose.supports.clear();
+    let ld = base.loads[0].clone();
+    let doubled = Snapshot::variant(&base, None, vec![Op::Set { item: Item::Load(Load { kind: LoadKind::Force { fx: 0.0, fy: -2.0 * pl, fz: 0.0 }, ..ld.clone() }) }]);
+    let mut q = Queue::default();
+    let a = q.add("cantilever", Source::Design, Ok(Snapshot::of(&d.m, None)));
+    // Edited after it was queued: the job keeps the model as it was.
+    d.apply(Op::Set { item: Item::Load(Load { kind: LoadKind::Force { fx: 0.0, fy: -3.0 * pl, fz: 0.0 }, ..ld }) }).expect("edit");
+    let c = q.add("doubled", Source::Variant { edits: 1 }, doubled);
+    let x = q.add("cancelled", Source::Design, Ok(Snapshot::of(&base, None)));
+    let b = q.add("no supports", Source::Design, Ok(Snapshot::of(&loose, None)));
+    q.add("missing", Source::File { path: "missing.dmesh".into() }, Err("missing.dmesh: no such file".into()));
+    q.shift(b, -3).expect("moved");
+    q.shift(c, -1).expect("moved");
+    q.cancel(x).expect("cancelled");
+    let mut tips = std::collections::HashMap::new();
+    let mut t = 0.0;
+    let ran = q.run_all(|id, s| crate::jobs::solve(s).map(|r| { tips.insert(id, tip(&r)); brief(&r) }), || { t += 1.0; t });
+    let state = |id: u32| q.get(id).map(|j| j.state.clone());
+    let qs = "The queue's rules (jobs.rs): order, cancel, failure kept to its job, snapshots";
+    let nq = "Five jobs queued: the cantilever, a variant, one cancelled, one with no supports moved first, a file that would not open";
+    v.push(check(59, nq, "Jobs run in the queue's order after moves (1 = yes)", "ratio", 1.0, yes(ran == vec![b, c, a]), 0.0, qs));
+    v.push(check(59, nq, "Jobs done after the one that failed (both)", "ratio", 2.0, [a, c].iter().filter(|&&j| state(j) == Some(State::Done)).count() as f64, 0.0, qs));
+    v.push(check(59, nq, "The failure says why and stays with its job (1 = yes)", "ratio", 1.0, yes(matches!(state(b), Some(State::Failed { why }) if !why.is_empty()) && q.jobs.iter().filter(|j| matches!(j.state, State::Failed { .. })).count() == 2), 0.0, qs));
+    v.push(check(59, nq, "The cancelled job never ran (1 = yes)", "ratio", 1.0, yes(state(x) == Some(State::Cancelled) && !ran.contains(&x)), 0.0, qs));
+    let direct = tip(&crate::solve_for(&base, None).expect("direct"));
+    v.push(check(59, nq, "Queued tip deflection, against the same model solved directly", "len", direct, tips[&a], 1e-12, "Round-off: the same model and solver"));
+    v.push(check(59, nq, "…while the design, its load tripled after queueing, moves three times as far", "len", 3.0 * direct, tip(&crate::solve_for(&d.m, None).expect("edited")), 1e-9, qs));
+    v.push(check(59, nq, "The variant with the load doubled moves twice as far", "len", 2.0 * direct, tips[&c], 1e-9, "Linear: δ ∝ P"));
+    // Two at once.
+    let mut q2 = Queue::default();
+    q2.set_limit(2).expect("limit");
+    let ids: Vec<u32> = (0..3).map(|k| q2.add(&format!("{k}"), Source::Design, Ok(Snapshot::of(&base, None)))).collect();
+    let first = q2.start_next(0.0).len();
+    let most = q2.running();
+    let _ = q2.finish(ids[0], 1.0, Ok(Default::default()));
+    let then = q2.start_next(1.0).len();
+    v.push(check(59, "Three jobs, two at once", "Started at first, then one more as one ends (2 + 1)", "ratio", 3.0, if most == 2 && then == 1 { (first + then) as f64 } else { 0.0 }, 0.0, qs));
+    v
+}
+
 /// A row that passes when `result` is at most `limit` (0.11.11: a shortfall shown, such as the
 /// locking of displacement elements); its error is how far past the limit it is.
 fn at_most(bench: u32, name: &'static str, quantity: &'static str, limit: f64, result: f64, source: &'static str) -> Check {
@@ -6272,6 +6352,16 @@ mod tests {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
         assert_eq!(rows.len(), 47);
+    }
+
+    #[test]
+    fn the_queue_and_python_rows() {
+        let rows = super::jobs_and_python();
+        for r in &rows {
+            eprintln!("{} | {} | {:.6e} against {:.6e}, error {:.2e}", r.name, r.quantity, r.result, r.reference, r.error);
+            assert!(r.pass, "{}: {} gave {} against {}", r.name, r.quantity, r.result, r.reference);
+        }
+        assert_eq!(rows.len(), 10);
     }
 
     #[test]

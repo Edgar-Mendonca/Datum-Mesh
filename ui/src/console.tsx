@@ -5,7 +5,6 @@
 import { For, Show, Switch, Match, createSignal, createMemo, createEffect, createRoot, JSX, lazy, Suspense } from "solid-js";
 import { notes, setNotes, note, model, results } from "./store";
 import { isFrame } from "./api";
-import { showPlanned, openPlanned } from "./planned";
 import { invoke, listen, num } from "./api";
 
 type Ev = { e: "stage"; text: string } | { e: "increment"; lambda: number } | { e: "iteration"; it: number; residual: number }
@@ -21,19 +20,23 @@ export type Run = {
 const [run, setRun] = createSignal<Run | null>(null);
 export { run };
 const [lines, setLines] = createSignal<string[]>([]);
-const [tab, setTab] = createSignal<"messages" | "solver" | "log" | "tables" | "graphs" | "check">("messages");
+const [tab, setTab] = createSignal<"messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python">("messages");
 const [open, setOpen] = createSignal(false);
 /** The Tables (0.10.2): loaded when first opened. */
 const FrameTables = lazy(() => import("./tables").then(k => ({ default: k.FrameTables })));
 const MeshStats = lazy(() => import("./meshstats").then(k => ({ default: k.MeshStats })));
 const CheckPanel = lazy(() => import("./frameedit").then(k => ({ default: k.CheckPanel })));
 const GraphsPanel = lazy(() => import("./graphspanel").then(k => ({ default: k.GraphsPanel })));
+/** 0.11.12: the job queue and the Python panel, loaded when first opened. */
+const JobsPanel = lazy(() => import("./jobs").then(k => ({ default: k.JobsPanel })));
+const PythonPanel = lazy(() => import("./python").then(k => ({ default: k.PythonPanel })));
 /** Opens the bottom panel on its Tables (Geometry › Nodes and Members). */
 let hadHistory = false;
 createRoot(() => createEffect(() => { const h = (results() as { dynamic?: { kind: string } } | null)?.dynamic?.kind === "history"; if (h && !hadHistory) { setTab("graphs"); setOpen(true); } if (!h && tab() === "graphs") { setTab("messages"); setOpen(false); } hadHistory = h; }));
 /** Analysis › Model Check (0.10.3): the check's list in the panel under the view, so the items a row selects stay in sight. */
 export const showCheck = () => { setTab("check"); setOpen(true); if (height() < 260) setHeight(260); window.dispatchEvent(new Event("resize")); };
-export const showTables = () => { setTab("tables"); setOpen(true); window.dispatchEvent(new Event("resize")); };
+export const showTables = () => showTab("tables");
+export const showTab = (t: string) => { setTab(t as "log"); setOpen(true); if (height() < 220) setHeight(220); window.dispatchEvent(new Event("resize")); };
 const store = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* private window */ } return null; };
 const [height, setHeight] = createSignal(Math.min(480, Math.max(120, +(store("dm.console.h") ?? 200) || 200)));
 const [seen, setSeen] = createSignal(0);
@@ -143,14 +146,14 @@ const Log = () => <div class="clog"><pre>{lines().join("\n") || "The solver's lo
 
 export const Console = () => {
   const unread = createMemo(() => notes().slice(seen()).filter(n => n.level !== "info").length);
-  const show = (t: "messages" | "solver" | "log" | "tables" | "graphs" | "check") => { if (open() && tab() === t) setOpen(false); else { setTab(t); setOpen(true); } if (t === "messages") setSeen(notes().length); };
+  const show = (t: "messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python") => { if (open() && tab() === t) setOpen(false); else { setTab(t); setOpen(true); } if (t === "messages") setSeen(notes().length); };
   const grip = (e: PointerEvent) => {
     const y0 = e.clientY, h0 = height(), el = e.currentTarget as HTMLElement; el.setPointerCapture(e.pointerId);
     const mv = (m: PointerEvent) => setHeight(Math.min(window.innerHeight * 0.6, Math.max(90, h0 + y0 - m.clientY)));
     const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); store("dm.console.h", String(Math.round(height()))); window.dispatchEvent(new Event("resize")); };
     el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
   };
-  const T = (p: { t: "messages" | "solver" | "log" | "tables" | "graphs" | "check"; children: JSX.Element }) => <button classList={{ on: open() && tab() === p.t }} onClick={() => show(p.t)}>{p.children}</button>;
+  const T = (p: { t: "messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python"; children: JSX.Element }) => <button classList={{ on: open() && tab() === p.t }} onClick={() => show(p.t)}>{p.children}</button>;
   return <section class="console" classList={{ open: open() }} style={open() ? { height: `${height()}px` } : {}}>
     <Show when={open()}><div class="cgrip" onPointerDown={grip} title="Drag to make the panel taller or shorter" /></Show>
     <header>
@@ -160,8 +163,7 @@ export const Console = () => {
       <Show when={isFrame(model()?.analysis)}><T t="tables">Tables</T><T t="check">Model check</T></Show>
       <Show when={(results() as { dynamic?: { kind: string } } | null)?.dynamic?.kind === "history"}><T t="graphs">Graphs</T></Show>
       <Show when={model() && !isFrame(model()?.analysis)}><T t="tables">Mesh statistics</T></Show>
-      <Show when={showPlanned()}><For each={[["jobs", "Jobs", "0.11"], ["script", "Python", "0.11"]]}>{([id, l, v]) =>
-        <button class="cplanned" data-planned={id} title={`${l}: planned for ${v}. Click to see what it will do.`} onClick={() => openPlanned(id)}>{l}<i>{v}</i></button>}</For></Show>
+      <T t="jobs">Jobs</T><T t="python">Python</T>
       <span class="grow" />
       <Show when={run()}>{r => <span class="cnow"><span classList={{ cdot: true, live: r().status === "running", bad: r().status === "failed" }} />{STATUS[r().status]} · {elapsed(r())}<Show when={progress(r()) !== null}><span class="cbar sm"><i style={{ width: `${Math.min(100, progress(r())! * 100)}%` }} /></span></Show></span>}</Show>
       <Show when={run()?.status === "running"}><button class="btn sm" disabled={run()?.stopAsked} onClick={stopRun} title="End the solve at its next load increment or time step, keeping what it reached">Stop</button></Show>
@@ -178,6 +180,8 @@ export const Console = () => {
       <Match when={tab() === "tables"}><Suspense fallback={<p class="muted cempty">Loading…</p>}><MeshStats /></Suspense></Match>
       <Match when={tab() === "check" && isFrame(model()?.analysis)}><Suspense fallback={<p class="muted cempty">Checking…</p>}><CheckPanel /></Suspense></Match>
       <Match when={tab() === "check"}><Messages /></Match>
+      <Match when={tab() === "jobs"}><Suspense fallback={<p class="muted cempty">Loading…</p>}><JobsPanel /></Suspense></Match>
+      <Match when={tab() === "python"}><Suspense fallback={<p class="muted cempty">Loading…</p>}><PythonPanel /></Suspense></Match>
     </Switch></div></Show>
   </section>;
 };

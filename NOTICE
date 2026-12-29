@@ -32,6 +32,11 @@ source at https://gitlab.onelab.info/gmsh/gmsh) is installed beside Datum Mesh, 
 folder with its licence, and run as a separate program to mesh the solids (from 0.7.3); Datum Mesh
 only writes its input files and reads the mesh it writes.
 
+The Python package (python/datum_mesh, from 0.11.12) is Datum Mesh's own, MIT, and uses only
+Python's standard library; it is installed beside the program in its python folder. No Python is
+shipped or linked: scripts run with the person's own Python 3 (PSF licence), as a separate program,
+and talk to the command line.
+
 The family workflow, ribbon, File page, updater and printing are taken from Datum Plan, by way of
 Datum Sim (both MIT, same author). The structural steel values come from EN 1993-1-1 §3.2 and
 EN 10025-2; each material keeps its source in the model.

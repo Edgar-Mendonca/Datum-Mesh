@@ -135,9 +135,6 @@ export const FEATS: Feat[] = [
     fields: [{ k: "table", l: "Element sizes", cols: ["Size (mm)"], rows: [["8"], ["4"], ["2"], ["1"]] }, { k: "pick", l: "Result at", what: "a point" }, { k: "choice", l: "Result", o: ["Von Mises stress", "Displacement"] }] },
 
   // ---------- 5. Solve ----------
-  { id: "jobs", label: "Job Queue", icon: "list", step: 5, tab: "solve", group: "Jobs", v: "0.11", for: ALL,
-    what: "Several analyses run one after another (or saved models), while you keep working; each with its monitor and log.",
-    fields: [{ k: "table", l: "Queue", cols: ["Model", "Analysis", "Status", "Time"] }, { k: "check", l: "Tell me when each finishes", on: true }] },
   { id: "output", label: "What to Keep", icon: "report", step: 5, tab: "solve", group: "Jobs", v: "0.11", for: STRUCT,
     what: "Which results each step keeps, and how often: keeps files small and long analyses quick.",
     fields: [{ k: "table", l: "Results", cols: ["Result", "Keep", "Every"], rows: [["Displacement", "✓", "increment"], ["Stress", "✓", "increment"], ["Strain", "", ""], ["Reactions", "✓", "increment"], ["Energies", "✓", "10 steps"]] }] },
@@ -194,9 +191,6 @@ export const FEATS: Feat[] = [
   { id: "models", label: "Several Models", icon: "copy", step: 0, tab: "view", group: "Planned", v: "1.0", for: ALL,
     what: "More than one model in one file, side by side: design options, or a coarse and a fine mesh.",
     fields: [{ k: "table", l: "Models", cols: ["Name", "Analysis"], rows: [["Model-1", ""], ["Model-2", ""]] }] },
-  { id: "script", label: "Python Console", icon: "fx", step: 0, tab: "view", group: "Planned", v: "0.11", for: ALL,
-    what: "Drive the program from Python: build models, run analyses, read results, add your own materials. A console in the bottom panel, scripts to run.",
-    fields: [{ k: "text", l: ">>>", v: "model.add_support('Fixed', face='Body1/F2')" }, { k: "check", l: "Record what I do as a script", on: false }] },
   // ---------- 0.10.1: the rest of the map, from the mock-ups ----------
   // Geometry
   { id: "portalgen", label: "Portal Frame", icon: "frame", step: 1, tab: "geometry", group: "Generate", v: "0.11", for: FRAMES,
@@ -293,9 +287,6 @@ export const FEATS: Feat[] = [
   { id: "templates", label: "Model Templates", icon: "doc", step: 0, tab: "tools", group: "Planned", v: "0.11", for: ALL,
     what: "Save a model's settings (units, materials, sections, load cases, steps) as a template for new models.",
     fields: [{ k: "text", l: "Name", v: "Office steelwork" }, { k: "check", l: "Materials and sections", on: true }, { k: "check", l: "Load cases and combinations", on: true }] },
-  { id: "batch", label: "Run Many Models", icon: "list", step: 0, tab: "tools", group: "Planned", v: "0.11", for: ALL,
-    what: "Solve a folder of models one after another and collect a summary table of their results.",
-    fields: [{ k: "pick", l: "Folder", what: "a folder" }, { k: "table", l: "Collect", cols: ["Result", "Where"], rows: [["Largest displacement", "anywhere"]] }] },
   // ---------- 0.10.3 onwards: the plan from the user's specifications (docs/PLAN-SPECS.md) ----------
   { id: "areaspring", label: "Soil Under a Slab", icon: "spring", step: 3, tab: "loads", group: "Supports", v: "0.11", for: ["space", "solid"],
     what: "Springs spread over a face (a subgrade modulus), optionally pushing only: a slab on soil, lifting off where it would pull.",

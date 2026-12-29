@@ -14,7 +14,6 @@ import { toast, setBackstage, tab, setTab, model, sel, setSel, edgeSel, setEdgeS
 import { stepsDialog, METHOD } from "./steps";
 import { Q, toU, fromU, unit, fmt } from "./units";
 import { Help } from "./help";
-import { showPlanned } from "./planned";
 import { zUp, toD, fromD, AX, engineAxis, V3 } from "./axes";
 import { edgeCount, edgePts, outline, area } from "./geom";
 import { C } from "./cmds";
@@ -201,7 +200,7 @@ export const goStep = (i: number) => {
 /** The workflow bar at the far left (0.9.1, the user): the steps in order, each done, to do, or not needed. */
 /** The workflow bar (0.9.1; 0.10.3, the user): the six steps, a step done shown by a light green
  *  ground (no tick marks), the one open marked by the accent; then the tools any step may need: the
- *  standard parts, the materials library, Python (planned), and Options. */
+ *  standard parts, the materials library, Python (0.11.12), and Options. */
 export const Flow = () => <nav class="flow" aria-label="Steps of the work">
   <span class="fcap">Steps</span>
   <For each={flowSteps()}>{(f, i) =>
@@ -212,7 +211,7 @@ export const Flow = () => <nav class="flow" aria-label="Steps of the work">
   <span class="fcap">Tools</span>
   <button class="fextra" data-tool="parts" classList={{ on: partsOpen() }} title="Standard parts: bolts, nuts, washers and pins, ready to drop into a 3D model" onClick={() => setPartsOpen(!partsOpen())}><Ic n="bolt" /><span>Parts</span></button>
   <button class="fextra" data-tool="library" title="The materials library: metals and plastics, each with its source" onClick={() => import("./dialogs").then(k => k.library())}><Ic n="material" /><span>Library</span></button>
-  <Show when={showPlanned()}><button class="fextra planned" title="Python: planned for 0.15. Click to see what it will do." onClick={() => import("./planned").then(k => k.openPlanned("script"))}><Ic n="fx" /><span>Python</span></button></Show>
+  <button class="fextra" data-tool="python" title="Python: drive Datum Mesh from your own scripts (the bottom panel)" onClick={() => import("./console").then(k => k.showTab("python"))}><Ic n="fx" /><span>Python</span></button>
   <button class="fextra" title="Options" onClick={() => setBackstage("options")}><Ic n="opts" /><span>Options</span></button></nav>;
 /** The standard parts panel, open beside the tree (0.10.3, the user). */
 export const [partsOpen, setPartsOpen] = createSignal(false);

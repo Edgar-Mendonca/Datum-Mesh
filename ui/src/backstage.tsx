@@ -3,7 +3,8 @@ import { For, Show, createSignal, createResource, onMount, JSX, lazy, Suspense }
 // Printing loads on demand (0.5.5: the startup budget).
 const PrintPage = lazy(() => import("./print").then(m => ({ default: m.PrintPage })));
 const PAPER_NAMES = ["A4", "A3", "A2", "Letter", "Legal", "Tabloid"];
-import { RoadmapPage } from "./roadmap";
+// 0.11.12: the roadmap (with docs/site.json) too, freeing startup room for the job queue and Python.
+const RoadmapPage = lazy(() => import("./roadmap").then(m => ({ default: m.RoadmapPage })));
 import { Options, Out, Example, listen, invoke } from "./api";
 import { backstage, setBackstage, call, out, setOut, model, opts, setOpts, toast, setThemeRaw, applyTheme, results } from "./store";
 import { C } from "./cmds";
@@ -178,7 +179,7 @@ export const Backstage = () => (
       <Show when={backstage() === "export"}><Export /></Show>
       <Show when={backstage() === "options"}><OptionsPage /></Show>
       <Show when={backstage() === "print"}><Suspense><PrintPage /></Suspense></Show>
-      <Show when={backstage() === "roadmap"}><RoadmapPage /></Show>
+      <Show when={backstage() === "roadmap"}><Suspense><RoadmapPage /></Suspense></Show>
       <Show when={backstage() === "about"}><div class="about"><h1>Updates</h1><UpdateCard /><p><button class="btn" onClick={() => D.shortcuts()}>Keyboard shortcuts</button></p></div></Show>
     </section>
   </div>

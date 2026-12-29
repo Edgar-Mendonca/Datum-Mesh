@@ -11,6 +11,7 @@ pub mod doc;
 pub mod dxf;
 pub mod engine;
 pub mod examples;
+pub mod jobs;
 pub mod export;
 pub mod frames;
 pub mod link;
