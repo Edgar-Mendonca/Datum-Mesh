@@ -1,7 +1,7 @@
 # datum-geo
 
-Datum Mesh's own geometry engine, written by us: stages G1 (foundations) and G2 (the sketcher)
-of `docs/PLAN-GEOMETRY.md`.
+Datum Mesh's own geometry engine, written by us: stages G1 (foundations), G2 (the sketcher) and
+G3 (the boundary representation) of `docs/PLAN-GEOMETRY.md`.
 
 ## G1, foundations
 
@@ -58,7 +58,45 @@ of `docs/PLAN-GEOMETRY.md`.
   are solids (G3), as are sketches on faces and named construction planes.
 - `sketch_verification()`: its rows of the verification report (benchmark 56).
 
-It is not used by the window yet: the boundary representation (G3) comes next. Units are SI
+## G3, the boundary representation (`brep`)
+
+- **The half-edge structure** (Mäntylä 1988, ch. 10): solids of faces, loops (outer and rings),
+  half-edges, edges and vertices, each face on a G1 surface (plane, cylinder, cone, sphere,
+  torus, NURBS) with its sense, each edge on a G1 curve (line, circle, ellipse, NURBS).
+- **Euler operators** (`euler`, Mäntylä ch. 9, 11): mvfs, mev, mef, kemr, kfmrh and their
+  inverses kvfs, kev, kef, mekr, mfkrh, each keeping V − E + F − R = 2(S − H).
+- **The checker** (`check`): closed (every edge two half-edges), oriented (they run opposite
+  ways; each face's loops anticlockwise about its outward side; the volume positive), manifold
+  (each vertex one fan), loops closed, links consistent, the Euler–Poincaré formula, every
+  vertex on its edges and every edge on its faces within the tolerance; faults named, never a
+  panic.
+- **Solids built by Euler operators** (`build`): the prism of a closed profile (a lamina, holes
+  cut and made rings, the top swept: Mäntylä §12.2) and the solid of revolution of one (the
+  seam topology: a face per profile piece, a circle per vertex, a seam where a face closes;
+  profiles clear of the axis glued into a solid with a hole through it); from them the box,
+  cylinder, cone and frustum, sphere and torus; profiles from the sketcher's regions
+  (`Profile::from_region`, `extrude_region`, `revolve_region`).
+- **Lasting names**: every face and edge has (feature, role), such as ("box1", "+X"),
+  ("extrude1", "side:c4.0") (the face of sketch curve 4's first piece) or edges by their two
+  faces; the same after the dimensions change.
+- **Mass properties** (`mass`): volume, area, centroid and the inertia tensor about the centroid
+  by the divergence theorem (Mirtich 1996, §3) over the exact faces: each face's integral over
+  its trimmed region of the parameter plane turned by Green's theorem into one round its loops,
+  by Gauss–Legendre on pieces where the rule is exact to rounding.
+- **Display meshes** (`mesh`): edges sampled once to a chord and angle tolerance, faces cut by
+  ear clipping in their parameter planes (holes bridged), curved faces refined by splitting the
+  longest edge of every triangle too far from the surface (both triangles beside it, so the mesh
+  stays conforming); watertight along the solid's edges.
+- **STEP** (`step`): ISO 10303-21 text in AP214 (planes, cylinders, cones, spheres, tori,
+  B-spline surfaces; lines, circles, ellipses, B-spline curves; lasting names on faces and
+  edges), and a reader of that text that rebuilds the solid. `crates/cad/tests/brep_engines.rs`
+  meshes our STEP files and the old engine's of the same primitives with Gmsh and compares them.
+- `brep_verification()`: its rows of the verification report (benchmark 58).
+
+Not built yet: Booleans (G5), blends (G6), reading other programs' STEP files beyond our own
+entities (G7); a profile with holes cannot be revolved yet (it would leave a hollow inside).
+
+It is not used by the window yet: the first features (G4) come next. Units are SI
 (metres, radians) for the engine; the adapter works in the window's millimetres and degrees.
 Pure Rust; its dependencies are serde and serde_json.
 
@@ -70,6 +108,13 @@ works on it does not open, read or copy the code of the geometry engine in `geom
 the old engine (volumes, areas, counts) may be used for comparison.
 
 ## Sources
+
+For the boundary representation: M. Mäntylä, *An Introduction to Solid Modeling* (1988); B. G.
+Baumgart, "A polyhedron representation for computer vision" (1975), the winged edge; I. Stroud,
+*Boundary Representation Modelling Techniques* (2006); B. Mirtich, "Fast and accurate computation
+of polyhedral mass properties", *Journal of Graphics Tools* 1 (1996); G. H. Meisters, "Polygons
+have ears" (1975) and D. Eberly, "Triangulation by ear clipping" (2008); M.-C. Rivara on
+longest-edge bisection (1984); ISO 10303-21 and the AP214 schema.
 
 For the sketcher: R. Light and D. Gossard, "Modification of geometric models through
 variational geometry", *Computer-Aided Design* 14 (1982); J. C. Owen, "Algebraic solution for
@@ -91,6 +136,6 @@ For the foundations:
 - C. M. Hoffmann, *Geometric and Solid Modeling* (1989): tolerances, quadric intersections.
 - N. M. Patrikalakis and T. Maekawa, *Shape Interrogation for Computer Aided Design and
   Manufacturing* (2002): plane sections of the natural quadrics.
-- M. Mäntylä, *An Introduction to Solid Modeling* (1988): for the boundary representation to
-  come (G3).
+- M. Mäntylä, *An Introduction to Solid Modeling* (1988): the half-edge structure (ch. 10), the
+  Euler operators (ch. 9, 11), sweeps and gluing (ch. 12).
 - R. Piessens et al., *QUADPACK* (1983): the Gauss–Kronrod G7–K15 rule.
