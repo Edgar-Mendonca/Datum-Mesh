@@ -273,7 +273,7 @@ impl Timeline {
                             continue;
                         }
                         let h = need(def, "extent.distance")? * MM;
-                        if !(h > 0.0) {
+                        if h.is_nan() || h <= 0.0 {
                             return Err("the distance must be a positive length".into());
                         }
                         match dir {
@@ -314,7 +314,7 @@ impl Timeline {
             "Hole" => {
                 let at = p3(&def["position"]).ok_or("`position` must be [x, y, z]")? * MM;
                 let dia = need(def, "diameter")? * MM;
-                if !(dia > 0.0) {
+                if dia.is_nan() || dia <= 0.0 {
                     return Err("the diameter must be a positive length".into());
                 }
                 // The face it was drilled into, by its lasting name if it is still there, else

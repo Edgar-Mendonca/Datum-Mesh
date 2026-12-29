@@ -163,6 +163,9 @@ impl Session {
                 return self.dispatch("timeline.edit", &json!({"feature": fid, "set": {path: expr}}));
             }
         }
+        if id == "sketch.project" {
+            return Err("Project is not answered by this engine yet: it comes with the rest of the commands in 0.11.16.".into());
+        }
         if id.starts_with("sketch.") || id == "parameters.change" {
             return self.sketch(id, p);
         }

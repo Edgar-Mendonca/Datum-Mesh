@@ -1,7 +1,7 @@
 # datum-geo
 
-Datum Mesh's own geometry engine, written by us: stages G1 (foundations), G2 (the sketcher) and
-G3 (the boundary representation) of `docs/PLAN-GEOMETRY.md`.
+Datum Mesh's own geometry engine, written by us: stages G1 (foundations), G2 (the sketcher),
+G3 (the boundary representation) and G4 (the first features) of `docs/PLAN-GEOMETRY.md`.
 
 ## G1, foundations
 
@@ -93,19 +93,53 @@ G3 (the boundary representation) of `docs/PLAN-GEOMETRY.md`.
   meshes our STEP files and the old engine's of the same primitives with Gmsh and compares them.
 - `brep_verification()`: its rows of the verification report (benchmark 58).
 
-Not built yet: Booleans (G5), blends (G6), reading other programs' STEP files beyond our own
-entities (G7); a profile with holes cannot be revolved yet (it would leave a hollow inside).
+## G4, the first features (`feature`)
 
-It is not used by the window yet: the first features (G4) come next. Units are SI
+- **Sweeps** (`sweep`): a profile swept along a line (extrude: out of the sketch, into it, both
+  ways evenly, or two distances) or about an axis by less than a full turn, with the topology of
+  a prism (Mäntylä §12.2) and the geometry of the path: straight struts and extruded sides, or
+  arcs and surfaces of revolution. A piece on the axis sweeps nothing: its struts are taken away
+  (kev) and its face merged into the start face (kef), so the ends meet along the axis. A loop of
+  one round piece is one face with a seam, as the window names it.
+- **Cuts and holes without a general Boolean** (`cut`): a profile inside a flat face, cut square
+  into the solid to a flat floor or out through one parallel flat face, by Euler operators on the
+  solid itself (a ring cut into the face, the new face swept in, ending as the floor or put into
+  the far face as a ring: kfmrh). Simple holes through and blind, counterbored holes, pockets from
+  sketches on faces. A cut that would cross an edge, break into another face, or come out through
+  more than one face, and a profile with an island, are refused with the reason.
+- **Placing** (`place`): rigid moves, copies (patterns, Move with a copy), mirror images (every
+  loop run the other way, the analytic frames kept right-handed), and a mirror image joined to
+  its original where they meet in one flat face (the faces on the plane glued, faces on one plane
+  merged by kef or kemr, corners in one line taken away by kev).
+- **The timeline** (`timeline`): features with their parameters (mm, degrees), replayed in order
+  to the marker; rollback, suppress, edit, rename, delete; patterns of solids and of holes;
+  construction planes (offset, three points, at an angle, midway) and axes (two points, an edge, a
+  round face); faces and edges named "F<id>:<role>", so a replay with the same topology keeps
+  every name.
+- **The window's commands** (`session`): `Session::run(id, params)` answers the sketch, feature,
+  construction, timeline, undo and measure commands and refuses the rest with the stage that
+  brings them; `scene()` gives the design as the window draws it; `step()` our STEP file.
+  `crates/cad` has one engine interface (`engines.rs`) with the old engine as the default and ours
+  behind `DATUM_GEOMETRY_ENGINE=ours`; `crates/cad/tests/feature_engines.rs` builds the modelled
+  examples from the same commands in both and compares volumes, face names and places, and
+  (with Gmsh) the solved results.
+- `feature_verification()`: its rows of the verification report (benchmark 60).
+
+Not built yet: Booleans (G5), blends (G6), reading other programs' STEP files beyond our own
+entities (G7); a profile with holes cannot be revolved a full turn yet (it would leave a hollow
+inside); revolved cuts; expressions over parameters as sizes.
+
+It is not used by the window yet. Units are SI
 (metres, radians) for the engine; the adapter works in the window's millimetres and degrees.
 Pure Rust; its dependencies are serde and serde_json.
 
 ## Clean room
 
 This engine is written from the published methods below and from first principles. Whoever
-works on it does not open, read or copy the code of the geometry engine in `geometry/` (or
-`crates/cad/src/`, which drives it), nor any other geometry engine's source. Black-box results of
-the old engine (volumes, areas, counts) may be used for comparison.
+works on it does not open, read or copy the code of the geometry engine in `geometry/`, nor any
+other geometry engine's source; of `crates/cad`, which drives it, only its public types, the
+commands it takes and the modelled examples' scripts are read. Black-box results of the old
+engine (volumes, areas, counts, face names) may be used for comparison.
 
 ## Sources
 
@@ -115,6 +149,11 @@ Baumgart, "A polyhedron representation for computer vision" (1975), the winged e
 of polyhedral mass properties", *Journal of Graphics Tools* 1 (1996); G. H. Meisters, "Polygons
 have ears" (1975) and D. Eberly, "Triangulation by ear clipping" (2008); M.-C. Rivara on
 longest-edge bisection (1984); ISO 10303-21 and the AP214 schema.
+
+For the features: Mäntylä (1988) §12.2 (sweeps of a lamina, holes as rings), §12.4 (gluing);
+T. Möller and B. Trumbore, "Fast, minimum storage ray–triangle intersection", *Journal of
+Graphics Tools* 2 (1997), for the clearance of a cut; the parallel-axis theorem and Pappus's
+theorems for the closed forms of the report.
 
 For the sketcher: R. Light and D. Gossard, "Modification of geometric models through
 variational geometry", *Computer-Aided Design* 14 (1982); J. C. Owen, "Algebraic solution for

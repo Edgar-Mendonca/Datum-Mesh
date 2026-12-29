@@ -13,3 +13,4 @@ pub mod profile;
 pub mod place;
 pub mod timeline;
 pub mod session;
+pub mod verify;

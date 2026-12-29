@@ -99,13 +99,16 @@ pub(crate) fn ring_in(s: &mut Solid, x: HId, pts: &[Point3]) -> Result<(Vec<EId>
     Ok((es, disc))
 }
 
+/// What sweeping a loop made: the struts with their far vertices, the new edges, the side faces.
+pub(crate) type Swept = (Vec<(EId, VId)>, Vec<EId>, Vec<FId>);
+
 /// Sweeps the loop whose edges are `es` (each with `he[0]` in the face being swept, in order):
 /// a strut from the start of each edge to `ends[i]` (mev) and a side face between each pair of
 /// neighbouring struts (mef), so the face ends bounded by the new edges. Returns the struts with
 /// their far vertices, the new edges (each with `he[0]` in the swept face) and the side faces,
 /// side i along edge i. A loop of one closed edge has one strut, a seam: its side face has the
 /// strut on both sides.
-pub(crate) fn sweep_loop(s: &mut Solid, es: &[EId], ends: &[Point3]) -> Result<(Vec<(EId, VId)>, Vec<EId>, Vec<FId>), String> {
+pub(crate) fn sweep_loop(s: &mut Solid, es: &[EId], ends: &[Point3]) -> Result<Swept, String> {
     let hs: Vec<HId> = es.iter().map(|&e| s.e(e).he[0]).collect();
     let f = s.face_of(hs[0]);
     let (mut up, mut down, mut st) = (vec![], vec![], vec![]);

@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 58;
-pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174;
+pub const BENCHMARKS: u32 = 60;
+pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174 + 85;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3567,6 +3567,7 @@ pub fn run() -> Vec<Check> {
     v.extend(geometry_sketcher());
     v.extend(mixed_and_joints());
     v.extend(geometry_brep());
+    v.extend(geometry_features());
     v
 }
 
@@ -3868,6 +3869,18 @@ pub fn geometry_sketcher() -> Vec<Check> {
 /// when the dimensions change. The rows are the engine's own (`datum_geo::brep_verification`).
 pub fn geometry_brep() -> Vec<Check> {
     datum_geo::brep_verification().into_iter().map(|r| check(58, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
+}
+
+/// Benchmark 60 (0.11.12): our own geometry engine's first features (`crates/geo`, stage G4),
+/// made by the window's commands through the feature timeline: plates with holes drilled
+/// through and blind, a shaft revolved a full turn and half a turn, a quarter of a tube,
+/// patterned holes, an L mirrored and joined, a pocket and a counterbored hole, extrusions both
+/// ways, moves and mirror copies, against closed forms (volume, area, centroid, inertia); every
+/// result valid; edit, suppress, rollback and undo coming back to the same solid with the same
+/// names; and cuts that need a general Boolean refused. The rows are the engine's own
+/// (`datum_geo::feature_verification`).
+pub fn geometry_features() -> Vec<Check> {
+    datum_geo::feature_verification().into_iter().map(|r| check(60, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
 }
 
 /// Benchmark 52 (0.11.7): rubber models and orthotropic elasticity. Rubber: each model's
@@ -5849,6 +5862,7 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Plates and shells joined to solids, and beams beyond the linear solve (0.11.11)", why: "Built and checked: beams between reference points, joined to a meshed solid through rigid or distributing couplings (benchmark 57, linear static). Not built: a plate's or shell's edge tied to a solid face (shell-to-solid coupling: the plates live in the 3D frame model, not with meshed solids), member loads and shear deformation on these beams (load their free points), their geometric stiffness and large rotations; in natural frequencies their mass is lumped at their ends, not consistent, and no frequency with a beam is checked against a known answer." },
         Gap { what: "Our own geometry engine (benchmark 54) in use", why: "Stage G1 only: its curves, surfaces, projections and closed-form intersections are checked against closed forms, but nothing in the window or the meshers uses it yet (the sketcher, the solids and the Booleans are later stages), and the geometry in use is still the adapted engine. NURBS degree elevation, intersections of trimmed faces, of cones and tori, and of NURBS surfaces are not built. Projections onto NURBS and ellipses start from the nearest of a few samples in each knot span and then follow Newton's method, so they find a nearest point near the best sample: on a strongly curved piece that can be a local, not the global, nearest point; this is checked only on the rows' cases." },
         Gap { what: "Our own boundary representation (benchmark 58) in use", why: "Stage G3: solids made by Euler operators (prisms and solids of revolution of sketch regions, and the box, cylinder, cone, sphere and torus), checked, measured, meshed for display and written as STEP, each against closed forms, but not used by the window or the meshers yet (G4 wires it in). Not built: Booleans, blends, revolving a region with holes, reading STEP files of other programs (the reader takes the entities we write). Display meshes of doubly curved faces (spheres, tori, curves turned about an axis) are watertight and within the chord tolerance but have more, and thinner, triangles than they need. Faces on NURBS surfaces are integrated by Gauss rules that are not exact for a rational integrand (about 4e-10 on the revolved ellipse). Our STEP files and the old engine's, meshed by Gmsh side by side, are a test that needs Gmsh (crates/cad/tests/brep_engines.rs), not a row of this report." },
+        Gap { what: "Our own features and timeline (benchmark 60) in use", why: "Stage G4: extrude (one way, the other, both ways evenly, two distances), revolve (a full turn and less), holes (through, blind, counterbored) and cuts from a sketch on a flat face, patterns, mirror (as a copy, or joined where the image meets the original in one flat face), move, construction planes and axes, and the timeline (rollback, suppress, edit, rename, delete, undo) answer the window's commands, behind a setting (DATUM_GEOMETRY_ENGINE=ours); the window still uses the old engine. Cuts and holes are made only where no general Boolean is needed (inside one flat face, square into it, to a floor or out through one parallel flat face); the rest is refused with the reason until Booleans (G5). Not built: revolved cuts, a profile with an island cut or revolved a full turn, patterns of features other than holes, expressions over parameters as sizes, meshing more than one solid of ours at a time. The modelled examples built by both engines and solved on both meshes are a test that needs Gmsh (crates/cad/tests/feature_engines.rs), not a row of this report." },
     ]
 }
 

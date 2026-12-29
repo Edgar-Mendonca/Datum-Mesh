@@ -5,9 +5,12 @@
 //! solved by least-change Newton steps, degrees of freedom and conflicts from the Jacobian's rank,
 //! the edit tools, closed regions, and the window's sketch commands; and (G3) the boundary
 //! representation, `brep`: half-edge solids made by Euler operators, checked, named, measured,
-//! meshed and written as STEP. Written from the published
+//! meshed and written as STEP; and (G4) the first features, `feature`: sweeps, cuts and holes
+//! made exactly without a general Boolean, patterns, mirror, moves, construction planes and the
+//! feature timeline with lasting names. Written from the published
 //! methods (see README.md); SI units (metres, radians). `verification()`,
-//! `sketch_verification()` and `brep_verification()` give its rows of the verification report.
+//! `sketch_verification()`, `brep_verification()` and `feature_verification()` give its rows of
+//! the verification report.
 
 pub mod basics;
 pub mod brep;
@@ -26,6 +29,7 @@ pub use nurbs::{NurbsCurve, NurbsSurface};
 pub use surface::{Cone, Curvatures, Cylinder, Plane, Sphere, SurfDerivs, Surface, Torus};
 pub use tol::Tolerance;
 pub use brep::verify::brep_verification;
+pub use feature::verify::feature_verification;
 pub use sketch::verify::sketch_verification;
 pub use verify::{verification, Row};
 pub mod sketch;

@@ -174,3 +174,17 @@ fn the_window_commands_build_the_examples() {
     let bb = &s.measure()["bodies"][0]["bbox"];
     assert!((bb["max"][2].as_f64().unwrap() - 120.0).abs() < 1e-9, "{bb}");
 }
+
+#[test]
+fn every_row_of_the_report_passes() {
+    let rows = super::verify::feature_verification();
+    let mut bad = vec![];
+    for r in &rows {
+        eprintln!("{:<70} | {:<55} | {:>14.6e} {:>14.6e} err {:.1e} {}", r.name, r.quantity, r.expected, r.got, r.error(), if r.pass() { "" } else { "FAIL" });
+        if !r.pass() {
+            bad.push(format!("{}: {} gave {} against {}", r.name, r.quantity, r.got, r.expected));
+        }
+    }
+    eprintln!("{} rows", rows.len());
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
