@@ -215,7 +215,8 @@ pub fn glue(a: &Solid, b: &Solid, o: Point3, n: Vec3) -> Result<Solid, String> {
             continue;
         }
         if f1 != f2 {
-            c.kef(e, f1)?;
+            // The original's face stays, with its name.
+            c.kef(e, if f1 < df { f1 } else { f2 })?;
         } else {
             // One face already: the edge splits its loop in two, the inner part a ring.
             let lp = c.loop_hes(c.h(x).lp);

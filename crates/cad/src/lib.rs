@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::Value;
 use datum_geo_engine::Session;
 
+pub mod engines;
 pub mod examples;
 pub mod hexmesh;
 mod compare;

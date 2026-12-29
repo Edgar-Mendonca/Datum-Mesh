@@ -2,6 +2,7 @@
 //! commands (as the window sends them), then the analysis: the material, the steps, and supports
 //! and loads put on the mesh's faces found by where they are, once Gmsh has meshed the solids.
 
+use crate::engines::GeometryEngine;
 use crate::Cad;
 use datum_core::model::{Analysis, Load, LoadKind, Model, Step, StepKind, Support, SupportKind, Target};
 use datum_core::solids::tet::TetMesh;
@@ -52,7 +53,7 @@ pub fn list() -> Vec<Modelled> {
     ]
 }
 
-fn run(c: &mut Cad, id: &str, p: Value) -> Result<(), String> {
+fn run(c: &mut dyn GeometryEngine, id: &str, p: Value) -> Result<(), String> {
     c.run(id, &p).map(|_| ()).map_err(|e| format!("{id}: {e}"))
 }
 
@@ -66,17 +67,24 @@ fn material(m: &mut Model, id: &str, hardening: f64) -> Result<(), String> {
 /// The design and the analysis of an example.
 pub fn build(id: &str) -> Result<(Cad, Setup), String> {
     let mut c = Cad::new();
+    let s = setup(id, &mut c)?;
+    Ok((c, s))
+}
+
+/// An example's commands run through a geometry engine (0.11.12: either engine, the same
+/// script), and its analysis.
+pub fn setup(id: &str, c: &mut dyn GeometryEngine) -> Result<Setup, String> {
     let mut m = Model::new(Analysis::Solid);
     m.name = list().into_iter().find(|e| e.id == id).ok_or("That example does not exist.")?.name.to_string();
     let mut places = vec![];
     let size = match id {
         "m-bracket" => {
             // 80 × 50 plate, 10 thick, a 16 mm hole near the free end.
-            run(&mut c, "sketch.create", json!({"plane": "XY"}))?;
-            run(&mut c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [80, 50]}))?;
-            run(&mut c, "sketch.circle.center", json!({"center": [60, 25], "radius": 8}))?;
-            run(&mut c, "sketch.finish", json!({}))?;
-            run(&mut c, "solid.extrude", json!({"distance": 10.0, "direction": "positive"}))?;
+            run(c, "sketch.create", json!({"plane": "XY"}))?;
+            run(c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [80, 50]}))?;
+            run(c, "sketch.circle.center", json!({"center": [60, 25], "radius": 8}))?;
+            run(c, "sketch.finish", json!({}))?;
+            run(c, "solid.extrude", json!({"distance": 10.0, "direction": "positive"}))?;
             material(&mut m, "steel-1020", 0.0)?;
             // Held at x = 0; 2 kN down (the model's −y) spread over the end face at x = 80 mm.
             places.push((Pick::Plane(0, 0.0), Put::Support(SupportKind::Fixed)));
@@ -85,10 +93,10 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
         }
         "m-shaft" => {
             // Half-section in the XZ plane, revolved about Z: Ø40 for 60 mm, then Ø25 for 60 mm.
-            run(&mut c, "sketch.create", json!({"plane": "XZ"}))?;
-            run(&mut c, "sketch.line", json!({"points": [[0, 0], [20, 0], [20, -60], [12.5, -60], [12.5, -120], [0, -120], [0, 0]]}))?;
-            run(&mut c, "sketch.finish", json!({}))?;
-            run(&mut c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
+            run(c, "sketch.create", json!({"plane": "XZ"}))?;
+            run(c, "sketch.line", json!({"points": [[0, 0], [20, 0], [20, -60], [12.5, -60], [12.5, -120], [0, -120], [0, 0]]}))?;
+            run(c, "sketch.finish", json!({}))?;
+            run(c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
             material(&mut m, "steel-1020", 0.0)?;
             // The design's Z is the model's y: held at the wide end (y = 0), bent at the narrow end.
             places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Fixed)));
@@ -97,11 +105,11 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
         }
         "m-tubecrush" => {
             // Radius 20 mm, wall 2 mm, 60 mm tall.
-            run(&mut c, "sketch.create", json!({"plane": "XY"}))?;
-            run(&mut c, "sketch.circle.center", json!({"center": [0, 0], "radius": 20}))?;
-            run(&mut c, "sketch.circle.center", json!({"center": [0, 0], "radius": 18}))?;
-            run(&mut c, "sketch.finish", json!({}))?;
-            run(&mut c, "solid.extrude", json!({"distance": 60.0, "direction": "positive"}))?;
+            run(c, "sketch.create", json!({"plane": "XY"}))?;
+            run(c, "sketch.circle.center", json!({"center": [0, 0], "radius": 20}))?;
+            run(c, "sketch.circle.center", json!({"center": [0, 0], "radius": 18}))?;
+            run(c, "sketch.finish", json!({}))?;
+            run(c, "solid.extrude", json!({"distance": 60.0, "direction": "positive"}))?;
             material(&mut m, "al-6061-t6", 0.5e9)?;
             places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Fixed)));
             places.push((Pick::Plane(1, 0.06), Put::Support(SupportKind::hold(true, false, true))));
@@ -120,11 +128,11 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
                 pts.extend([[x + 4.0, 6.0], [x + 4.0, 36.0], [x, 36.0], [x, 6.0]]);
             }
             pts.extend([[0.0, 6.0], [0.0, 0.0]]);
-            run(&mut c, "sketch.create", json!({"plane": "XZ"}))?;
+            run(c, "sketch.create", json!({"plane": "XZ"}))?;
             let flipped: Vec<[f64; 2]> = pts.iter().map(|p| [p[0], -p[1]]).collect();
-            run(&mut c, "sketch.line", json!({"points": flipped}))?;
-            run(&mut c, "sketch.finish", json!({}))?;
-            run(&mut c, "solid.extrude", json!({"distance": 40.0, "direction": "positive"}))?;
+            run(c, "sketch.line", json!({"points": flipped}))?;
+            run(c, "sketch.finish", json!({}))?;
+            run(c, "solid.extrude", json!({"distance": 40.0, "direction": "positive"}))?;
             m.analysis = Analysis::SolidHeat;
             material(&mut m, "al-6061-t6", 0.0)?;
             places.push((Pick::Plane(1, 0.0), Put::Support(SupportKind::Temperature { t: 353.15 })));
@@ -133,10 +141,10 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
         }
         "m-tubehex" => {
             // Radii 20 and 30 mm, 200 mm tall, turned a full circle about the design's Z (the model's y).
-            run(&mut c, "sketch.create", json!({"plane": "XZ"}))?;
-            run(&mut c, "sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [30, -200]}))?;
-            run(&mut c, "sketch.finish", json!({}))?;
-            run(&mut c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
+            run(c, "sketch.create", json!({"plane": "XZ"}))?;
+            run(c, "sketch.rectangle.two_point", json!({"p0": [20, 0], "p1": [30, -200]}))?;
+            run(c, "sketch.finish", json!({}))?;
+            run(c, "solid.revolve", json!({"axis": "y", "angle": 360}))?;
             material(&mut m, "steel-1020", 0.0)?;
             // 0.11.4: hexahedra, by Datum Mesh's own mesher, at the size it opens with (so Mesh
             // and Seeds mesh it again the same). 0.11.5: Element Type Automatic (as every new
@@ -149,17 +157,17 @@ pub fn build(id: &str) -> Result<(Cad, Setup), String> {
         }
         "m-tuning" => {
             // A steel strip 150 × 20 × 5 mm, held at x = 0.
-            run(&mut c, "sketch.create", json!({"plane": "XY"}))?;
-            run(&mut c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [150, 20]}))?;
-            run(&mut c, "sketch.finish", json!({}))?;
-            run(&mut c, "solid.extrude", json!({"distance": 5.0, "direction": "positive"}))?;
+            run(c, "sketch.create", json!({"plane": "XY"}))?;
+            run(c, "sketch.rectangle.two_point", json!({"p0": [0, 0], "p1": [150, 20]}))?;
+            run(c, "sketch.finish", json!({}))?;
+            run(c, "solid.extrude", json!({"distance": 5.0, "direction": "positive"}))?;
             material(&mut m, "steel-1020", 0.0)?;
             places.push((Pick::Plane(0, 0.0), Put::Support(SupportKind::Fixed)));
             3.0
         }
         _ => return Err("That example does not exist.".into()),
     };
-    Ok((c, Setup { model: m, places, size }))
+    Ok(Setup { model: m, places, size })
 }
 
 /// The mesh faces a pick finds.

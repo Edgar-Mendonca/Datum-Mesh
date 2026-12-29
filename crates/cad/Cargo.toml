@@ -15,9 +15,8 @@ datum-analysis = { path = "../../geometry/crates/analysis" }
 datum-geo-kernel = { path = "../../geometry/crates/kernel" }
 datum-brep-record = { path = "../../geometry/crates/brep-record" }
 datum-core = { path = "../core" }
+# Datum Mesh's own geometry engine, side by side with the one above (engines.rs).
+datum-geo = { path = "../geo" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-[dev-dependencies]
-# The difference tests (tests/sketch_engines.rs): the same sketch commands through both engines.
-datum-geo = { path = "../geo" }
