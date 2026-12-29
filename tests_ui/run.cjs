@@ -118,6 +118,17 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           if (c === "import_dxf") { window.__cur = f.dxf_import; return window.__cur; }
           if (c === "export_dxf") return "0\nSECTION\n2\nENTITIES\n0\nENDSEC\n0\nEOF\n";
           if (c === "sections_library") return f.sections;
+          // 0.11.12: the job queue (the shell runs it; the window shows its state) and Python.
+          if (c === "jobs_state") return window.__q ?? { jobs: [], limit: 1 };
+          if (c === "jobs_add") { const q = window.__q ?? { jobs: [], limit: 1 }; const id = q.jobs.length + 1; window.__q = { ...q, jobs: [...q.jobs, { id, name: window.__cur?.m?.name || "Design", source: { from: "design" }, which: a.which ?? null, state: "queued", seconds: null, brief: null }] }; return window.__q; }
+          if (c === "jobs_add_files") throw "No file was picked.";
+          if (c === "jobs_limit") { window.__q = { ...(window.__q ?? { jobs: [] }), limit: a.n }; return window.__q; }
+          if (["jobs_move", "jobs_cancel", "jobs_remove"].includes(c)) return window.__q ?? { jobs: [], limit: 1 };
+          if (c === "job_differs") return false;
+          if (c === "job_results") return f.portal_results;
+          if (c === "python_info") return window.__py ?? { python: "python3", version: "Python 3.12.1", package: "/opt/datum-mesh/python", cli: "/opt/datum-mesh/cli/datum-mesh-cli" };
+          if (c === "python_examples") return [["cantilever.py", "import datum_mesh as dm\nprint('cantilever')\n"]];
+          if (c === "python_run") { window.__emit("python", { text: "Tip deflection 1.270002 mm; PL³/3EI = 1.270002 mm", err: false }); return { code: 0, seconds: 0.4, stopped: false }; }
           if (c in m) return m[c];
           return null;
         },
@@ -747,7 +758,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   // 0.10.5: Help › Command Line shows how to run datum-mesh-cli and connect an AI agent.
   await p.click('.tabs > button:text-is("Help")'); await p.waitForTimeout(150);
   await p.click('.ribbon button:has-text("Command Line")'); await p.waitForTimeout(400);
-  check("Help › Command Line lists the commands to run and how to connect an AI agent (0.10.5)", (await p.$$('.dlg .clitab tr')).length === 6 && (await p.textContent(".dlg .clitab")).includes(" mcp"));
+  check("Help › Command Line lists the commands to run and how to connect an AI agent (0.10.5)", (await p.$$('.dlg .clitab tr')).length === 7 && (await p.textContent(".dlg .clitab")).includes(" mcp") && (await p.textContent(".dlg .clitab")).includes(" batch "));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
   // 0.10.4: Results › Mechanics Checks: statuses from the engine, a trace per check, what is not checked.
   await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(200);
@@ -1025,7 +1036,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
   // 0.10.21 (the user): every new module is in 0.11.x; 1.0 after it.
-  check("File › Roadmap lists the whole map: 90 or more planned features (fewer as they are built), by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 90 && JSON.stringify(rmv) === JSON.stringify(["0.11", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  check("File › Roadmap lists the whole map: 85 or more planned features (fewer as they are built: 0.11.12 built three), by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 85 && JSON.stringify(rmv) === JSON.stringify(["0.11", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -2429,9 +2440,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("a planned feature opens its dialog, every field there and disabled, with its release (0.10.0, the user)", /Available in 0\.11/.test(dlg) && (await p.$$eval(".dlg fieldset.pform", f => f.length === 1 && f[0].disabled)) && (await p.$$(".dlg .pform select, .dlg .pform input")).length >= 3);
     check("a planned dialog has no OK: nothing in it can run", (await p.$$(".dlg footer .btn.pri")).length === 0);
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
-    await p.click('.console header .cplanned[data-planned="script"]'); await p.waitForTimeout(150);
-    check("the bottom panel's planned Python tab opens its greyed dialog (0.10.0, the user's mock-up)", (await p.textContent(".dlg header")).includes("Python") && (await p.$$(".dlg footer .btn.pri")).length === 0);
-    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    check("the bottom panel's Jobs and Python are working tabs, no longer planned (0.11.12)", (await p.$$(".console header .cplanned")).length === 0 && (await p.$$('.console header button:text-is("Jobs")')).length === 1 && (await p.$$('.console header button:text-is("Python")')).length === 1);
     const shownRows = () => p.$$eval(".tree .tbody .tlist > .ti", els => els.filter(e => e.offsetParent !== null).map(e => e.textContent));
     const allRows = (await shownRows()).length;
     await p.fill(".tree .tfilter input", "Node 3"); await p.waitForTimeout(120);
@@ -2443,6 +2452,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.click('.tabs > button:text-is("View")'); await p.waitForTimeout(100);
     await p.click('.ribbon label.chk:has-text("Show planned features") input'); await p.waitForTimeout(150);
     check("View › Show planned features off hides every planned item (0.10.0, the user)", (await p.$$(".grp.planned, .tplan, .ti.planned, .cplanned")).length === 0);
+    check("…and the workflow bar's Python stays: it works (0.11.12; it said \"planned for 0.15\")", (await p.$$('.flow button[data-tool="python"]:not(.planned)')).length === 1);
     await p.click('.ribbon label.chk:has-text("Show planned features") input'); await p.waitForTimeout(150);
     check("…and on brings them back", (await p.$$(".tplan")).length >= 2);
     await go(p, "Model");
@@ -2674,6 +2684,62 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     // The planned list no longer has Heat in Time; two-way coupling stays planned.
     const ftxt = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^features-.*\.js$/.test(f))), "utf8");
     check("the planned features no longer list Heat in Time or Heat and Stress Together; Heat and Stress, Two-Way stays planned (0.11.10)", !ftxt.includes('"Heat in Time"') && !ftxt.includes('"Heat and Stress Together"') && ftxt.includes("Heat and Stress, Two-Way"));
+  }
+  {
+    // 0.11.12: the job queue and the Python panel, in the bottom panel, each loaded on first use.
+    await open("portal"); await p.waitForTimeout(200);
+    check("the job queue's and the Python panel's code is not loaded until used (0.11.12, the startup budget)", !(await p.evaluate(() => performance.getEntriesByType("resource").some(e => /\/(jobs|python)-/.test(e.name)))));
+    await p.click('.tabs > button:text-is("Analysis")'); await p.waitForTimeout(120);
+    await p.click('.ribbon button.rb:has-text("Job Queue")'); await p.waitForTimeout(400);
+    check("Analysis › Job Queue opens the Jobs tab of the bottom panel, empty at first (0.11.12)", (await p.textContent(".console header button.on").catch(() => "")) === "Jobs" && (await p.textContent(".jobs").catch(() => "")).includes("No jobs yet"));
+    await p.click('.jobs button[data-job="design"]'); await p.waitForTimeout(200);
+    const add = await p.evaluate(() => window.__calls.filter(c => c[0] === "jobs_add").pop());
+    check("Queue This Design sends a snapshot request, and the job shows as waiting (0.11.12)", !!add && (await p.$$('.jtbl tr[data-state="queued"]')).length === 1, JSON.stringify(add));
+    await p.click('.jobs button[data-job="design"]'); await p.waitForTimeout(200);
+    await p.click('.jtbl tr[data-id="2"] button[title="Sooner"]'); await p.waitForTimeout(150);
+    const mv = await p.evaluate(() => window.__calls.filter(c => c[0] === "jobs_move").pop());
+    check("…a waiting job moves sooner with ↑ (0.11.12)", mv?.[1]?.id === 2 && mv?.[1]?.by === -1, JSON.stringify(mv));
+    await p.selectOption(".jobs .jat select", "2"); await p.waitForTimeout(150);
+    check("…At once sets how many run side by side (0.11.12)", (await p.evaluate(() => window.__calls.filter(c => c[0] === "jobs_limit").pop()?.[1]?.n)) === 2);
+    await p.evaluate(() => { const q = window.__q; window.__q = { ...q, jobs: [{ ...q.jobs[0], state: "running", progress: 0.5, seconds: 1.5 }, q.jobs[1]] }; window.__emit("jobs", window.__q); }); await p.waitForTimeout(150);
+    check("…a running job shows its progress and time (0.11.12)", (await p.$$('.jtbl tr[data-state="running"] .cbar.sm i')).length === 1 && (await p.textContent('.jtbl tr[data-state="running"]')).includes("50"), await p.textContent(".jtbl"));
+    await p.click('.jtbl tr[data-state="running"] button[data-cancel]'); await p.waitForTimeout(150);
+    check("…Cancel asks the shell to stop it (0.11.12)", (await p.evaluate(() => window.__calls.filter(c => c[0] === "jobs_cancel").pop()?.[1]?.id)) === 1);
+    await p.evaluate(() => { const q = window.__q; window.__q = { ...q, jobs: [{ ...q.jobs[0], state: "done", progress: undefined, seconds: 2.5, brief: { largest_movement: 0.0123, imbalance: 1e-15, equations: 12, warnings: 0 } }, { ...q.jobs[1], state: "failed", why: "The model can move without resistance: add supports.", seconds: 0.01 }] }; window.__emit("jobs", window.__q); window.__emit("job-done", window.__q.jobs[1]); }); await p.waitForTimeout(150);
+    const jt = await p.textContent(".jtbl");
+    check("…finished jobs: done with its result, failed with the reason, each with its time (0.11.12)", jt.includes("Done") && jt.includes("Failed") && jt.includes("12.3 mm") && jt.includes("add supports") && jt.includes("2.5 s"), jt);
+    await p.click('.console header button:has-text("Messages")'); await p.waitForTimeout(150);
+    check("…a job's end is said in Messages, with the reason (0.11.12)", (await p.textContent(".cmsgs").catch(() => "")).includes("failed. The model can move"), await p.textContent(".cmsgs").catch(() => "none"));
+    await p.click('.console header button:text-is("Jobs")'); await p.waitForTimeout(200);
+    await p.click('.jtbl tr[data-state="done"] button[data-open]'); await p.waitForTimeout(400);
+    check("…Open Results shows the job's results in the window (0.11.12)", (await p.evaluate(() => window.__calls.some(c => c[0] === "job_results"))) && (await p.$$(".legend, .rtree, .tree .rtree")).length >= 1);
+    // Found in the real app: a job solved under a combination left the Case picker on the case it had.
+    await open("braced"); await p.waitForTimeout(200);
+    await p.evaluate(() => { window.__q = { limit: 1, jobs: [{ id: 7, name: "Braced frame · Combination 2", source: { from: "variant" }, which: { on: "combo", id: 44 }, state: "done", seconds: 0.003, brief: { largest_movement: 0.0027, imbalance: 0, equations: 21, warnings: 0 } }] }; window.__emit("jobs", window.__q); }); await p.waitForTimeout(150);
+    await p.click('.console header button:text-is("Jobs")').catch(() => {}); await p.waitForTimeout(200);
+    if (!(await p.$('.jtbl tr[data-id="7"] button[data-open]'))) { await p.click('.console header button:text-is("Jobs")').catch(() => {}); await p.waitForTimeout(200); }
+    await p.click('.jtbl tr[data-id="7"] button[data-open]'); await p.waitForTimeout(400);
+    const picked = await p.$eval("select.casepick", s => s.selectedOptions[0]?.textContent).catch(() => "none");
+    check("…a job's results under a combination pick that combination in the Case picker (0.11.12, found in the real app)", picked === "Combination 2", picked);
+    check("…and its result says it is the largest movement of a node (0.11.12, found in the real app: it read as the largest deflection)", (await p.textContent(".jtbl")).includes("largest node movement"));
+    // Python
+    await p.click('.flow button[data-tool="python"]'); await p.waitForTimeout(400);
+    check("the workflow bar's Python opens the Python tab, saying which Python it found (0.11.12)", (await p.textContent(".console header button.on").catch(() => "")) === "Python" && (await p.textContent(".py .pyinfo")).includes("Python 3.12"), await p.textContent(".py").catch(() => "none"));
+    await p.selectOption(".py .jbar select", "cantilever.py"); await p.waitForTimeout(100);
+    check("…Examples loads a shipped script into the editor (0.11.12)", (await p.inputValue(".py textarea")).includes("cantilever"));
+    await p.click(".py textarea"); await p.keyboard.press("Control+Enter"); await p.waitForTimeout(300);
+    const run = await p.evaluate(() => window.__calls.filter(c => c[0] === "python_run").pop());
+    const po = await p.textContent(".pyout");
+    check("…Ctrl+Enter runs it with your Python; what it prints shows, then how it ended (0.11.12)", run?.[1]?.code?.includes("cantilever") && po.includes("PL³/3EI") && po.includes("Finished"), po);
+    await p.click('.console header button:text-is("Messages")'); await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__py = { python: null, version: null, package: "/opt/datum-mesh/python", cli: null }; });
+    await p.click('.console header button:text-is("Python")'); await p.waitForTimeout(300);
+    check("…with no Python 3 on the computer it says so plainly, and Run is off (0.11.12)", (await p.$$(".py [data-nopython]")).length === 1 && (await p.textContent(".py [data-nopython]")).includes("ships none") && (await p.$eval(".py button[data-run]", b => b.disabled)));
+    await p.evaluate(() => { window.__py = null; });
+    const ftxt = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^features-.*\.js$/.test(f))), "utf8");
+    check("the planned features no longer list the job queue, Python or running many models (0.11.12)", !ftxt.includes('"Job Queue"') && !ftxt.includes('"Python Console"') && !ftxt.includes('"Run Many Models"'));
+    const ht = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^helptext-.*\.js$/.test(f))), "utf8");
+    check("help explains the job queue and Python (0.11.12)", ht.includes("Job queue") && ht.includes("ships no Python"));
   }
   check("every view opens without errors", errors.length === 0, errors.join(" | "));
   // Every word the window can show is in its bundle (help, dialogs, menus, messages).

@@ -534,6 +534,7 @@ export const Ribbon = () => {
         <G l="Solve" h="solve"><B big i="solve" l="Solve" run={C.solve} off={solving()} title="Solve the model (F5)" />
           <S><B i="table" l="Results Tables" run={() => C.view("results")} off={!results()} /><B i="verify" l="Verification" run={() => D.verification()} /></S></G>
         <G l="Studies" h="solve"><S><B i="modes" l="Natural Frequencies" run={() => C.modes()} off={solving() || heat()} title="The lowest natural frequencies and their mode shapes" /><B i="buckle" l="Buckling" run={() => C.buckling()} off={solving() || !frame()} title="The lowest buckling load factors of a frame and their shapes" /><Planned i="mesh" l="Mesh Convergence" v="a later release" /></S></G>
+        <G l="Jobs" h="jobs"><B big i="list" l="Job Queue" run={() => import("./console").then(k => k.showTab("jobs"))} title="Queue analyses to run in the background while you keep working" /></G>
         <Show when={frame()}><G l="Check" h="solve"><B big i="modelcheck" l="Model Check" run={() => import("./console").then(k => k.showCheck())} title="Look for what would spoil the solve: loose and nearly-meeting nodes, overlapping members, pieces nothing holds" /></G></Show>
         <G l="Steps" h="steps"><B big i="list" l="Steps" on={isNonlinear()} run={stepsDialog} title="Analysis steps: linear, or large deflection (P-delta, large rotations, snap-through)" /></G>
       </Show>

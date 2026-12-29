@@ -38,6 +38,7 @@ pub fn catalogue() -> Vec<Command> {
         Command { name: "seed", what: "Seeds on edges of the modelled solids, for the hex mesher (0.11.4): each {\"edge\": name, \"count\": n} (kept as it is) or {\"edge\": name, \"size\": metres} (a target); {\"edge\": name} alone takes that edge's seed off. Edges by their lasting names (Body1/F2:top|F2:side:l1). Kept in the mesh settings and the .dmesh file.", params: || json!({ "type": "object", "properties": { "seeds": { "type": "array", "items": { "type": "object", "properties": { "edge": { "type": "string" }, "count": { "type": "integer" }, "size": { "type": "number" } }, "required": ["edge"] } } }, "required": ["seeds"] }) },
         Command { name: "element_type", what: "Element Type for the modelled solids (0.11.5), kept in the mesh settings and the .dmesh file: \"automatic\" (the default for new models: bricks where Datum Mesh's own mesher maps or sweeps the solid, otherwise tetrahedra, the choice and its reason kept with the mesh), \"tetrahedra\" or \"hexahedra\"; order 2 (10-node tetrahedra, 20-node bricks) or 1 (4-node, 8-node); gmsh_limit: seconds Gmsh may take on one meshing job (0: ten minutes). The window meshes the solids; with no type given, returns the settings as they are.", params: || json!({ "type": "object", "properties": { "type": { "type": "string", "enum": ["automatic", "tetrahedra", "hexahedra"] }, "order": { "type": "integer", "enum": [1, 2] }, "gmsh_limit": { "type": "number" } } }) },
         Command { name: "mesh_quality", what: "The quality report of the open model's 3D mesh (0.11.4): scaled Jacobian, aspect ratio and Knupp's shape and skew (each smallest, mean, largest, histogram, definition), elements inside out, repeated, faces on three elements, unused nodes, an outer surface not closed, and the mesh's volume against the geometry's.", params: none },
+        Command { name: "batch", what: "Run several .dmesh files as a job queue (0.11.12): each opened and solved in turn (or `parallel` at once), under all its loads, a load case or a combination. One failing job never stops the rest. Returns each job's name, state (done, failed with the reason), seconds and solve summary, in the order given.", params: || json!({ "type": "object", "properties": { "paths": { "type": "array", "items": { "type": "string" } }, "parallel": { "type": "integer", "description": "jobs at once, 1 (default) to 16" }, "case": { "type": "integer" }, "combo": { "type": "integer" } }, "required": ["paths"] }) },
         Command { name: "verify", what: "Run the verification benchmarks (every element and solver path against a known answer); returns the counts and any row that failed.", params: || json!({ "type": "object", "properties": { "all": { "type": "boolean", "description": "every row, not only the failures" } } }) },
     ]
 }
@@ -246,6 +247,11 @@ impl Session {
                 q["choice"] = json!(ms.choice);
                 Ok(q)
             }
+            "batch" => {
+                let paths: Vec<String> = p.get("paths").and_then(Value::as_array).ok_or("Give the files: \"paths\": [\"a.dmesh\", …].")?.iter().map(|x| x.as_str().map(str::to_string).ok_or("Each path is a string.".to_string())).collect::<Result<_, _>>()?;
+                let parallel = p.get("parallel").and_then(Value::as_u64).unwrap_or(1) as usize;
+                batch(&paths, parallel, which(p))
+            }
             "verify" => {
                 let rows = datum_core::bench::run();
                 let failed: Vec<_> = rows.iter().filter(|r| !r.pass).collect();
@@ -258,6 +264,67 @@ impl Session {
             _ => Err(format!("There is no command \"{name}\": `commands` lists them.")),
         }
     }
+}
+
+/// A model read from a .dmesh file, its geometry engine's design left out (the analysis model
+/// is what solves).
+pub fn read_model(path: &str) -> Result<Model, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let text = match serde_json::from_str::<Value>(&text) {
+        Ok(Value::Object(mut o)) if o.contains_key("geometry") => {
+            o.remove("geometry");
+            Value::Object(o).to_string()
+        }
+        _ => text,
+    };
+    model::from_json(&text).map(|(m, _)| m).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The batch (0.11.12): the files as a job queue (`datum_core::jobs`), `parallel` at once, each
+/// solved on its own thread; a failure is that job's alone.
+pub fn batch(paths: &[String], parallel: usize, which: Option<datum_core::cases::Which>) -> Result<Value, String> {
+    use datum_core::jobs::{Queue, Snapshot, Source};
+    use std::collections::HashMap;
+    if paths.is_empty() {
+        return Err("Give at least one .dmesh file.".into());
+    }
+    let mut q = Queue::default();
+    q.set_limit(parallel)?;
+    for path in paths {
+        let name = std::path::Path::new(path).file_stem().map_or(path.clone(), |s| s.to_string_lossy().into_owned());
+        q.add(&name, Source::File { path: path.clone() }, read_model(path).map(|m| Snapshot::of(&m, which)));
+    }
+    let t0 = std::time::Instant::now();
+    let now = || t0.elapsed().as_secs_f64();
+    let (tx, rx) = std::sync::mpsc::channel::<(u32, Result<(datum_core::jobs::Brief, Value), String>)>();
+    let mut sums: HashMap<u32, Value> = HashMap::new();
+    std::thread::scope(|sc| loop {
+        for (id, s) in q.start_next(now()) {
+            let tx = tx.clone();
+            sc.spawn(move || {
+                let r = datum_core::jobs::solve(&s).and_then(|r| Ok((datum_core::jobs::brief(&r), summary(&to(&r)?))));
+                let _ = tx.send((id, r));
+            });
+        }
+        if q.running() == 0 {
+            break;
+        }
+        let Ok((id, r)) = rx.recv() else { break };
+        let r = r.map(|(b, v)| {
+            sums.insert(id, v);
+            b
+        });
+        let _ = q.finish(id, now(), r);
+    });
+    let jobs: Vec<Value> = q.jobs.iter().map(|j| {
+        let mut v = to(j).unwrap_or_default();
+        if let Some(s) = sums.remove(&j.id) {
+            v["summary"] = s;
+        }
+        v
+    }).collect();
+    let failed = q.jobs.iter().filter(|j| !matches!(j.state, datum_core::jobs::State::Done)).count();
+    Ok(json!({ "jobs": jobs, "done": q.jobs.len() - failed, "failed": failed, "seconds": now() }))
 }
 
 /// The MCP server (0.10.5): JSON-RPC 2.0 over standard input and output, one message a line.
@@ -537,6 +604,41 @@ mod tests {
         old.mesh.auto = false;
         let back = datum_core::model::from_json(&datum_core::model::to_json(&old)).unwrap().0;
         assert!(!back.mesh.auto && back.mesh.hex);
+    }
+
+    #[test]
+    fn a_batch_runs_every_file_and_a_failure_stops_none() {
+        // 0.11.12: two examples saved, a file that is not there and a model that cannot solve, two
+        // at once: the good ones are done with the answer a direct solve gives, the others failed
+        // with their reasons, in the order given.
+        let dir = std::env::temp_dir().join(format!("dm-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut s = Session::default();
+        let mut paths = vec![];
+        for ex in ["portal", "bracket"] {
+            s.run("new", &json!({ "example": ex })).unwrap();
+            let f = dir.join(format!("{ex}.dmesh")).display().to_string();
+            s.run("save", &json!({ "path": f })).unwrap();
+            paths.push(f);
+        }
+        s.run("new", &json!({ "analysis": "frame" })).unwrap();
+        s.run("apply", &json!({ "ops": [{ "AddMember": { "from": [0.0, 0.0], "to": [4.0, 0.0], "kind": "beam", "section": null, "material": null, "z": [0.0, 0.0] } }] })).unwrap();
+        let loose = dir.join("loose.dmesh").display().to_string();
+        s.run("save", &json!({ "path": loose })).unwrap();
+        paths.insert(1, dir.join("missing.dmesh").display().to_string());
+        paths.push(loose);
+        let r = s.run("batch", &json!({ "paths": paths, "parallel": 2 })).unwrap();
+        let jobs = r["jobs"].as_array().unwrap();
+        let states: Vec<&str> = jobs.iter().map(|j| j["state"].as_str().unwrap()).collect();
+        assert_eq!(states, ["done", "failed", "done", "failed"], "{r}");
+        assert_eq!((r["done"].as_u64(), r["failed"].as_u64()), (Some(2), Some(2)));
+        assert!(jobs[1]["why"].as_str().unwrap().contains("missing.dmesh"), "{r}");
+        s.run("open", &json!({ "path": paths[0] })).unwrap();
+        let direct = s.run("solve", &json!({})).unwrap();
+        assert_eq!(jobs[0]["summary"]["largest_movement_m"], direct["largest_movement_m"], "{r}");
+        assert_eq!(jobs[0]["name"], "portal");
+        assert!(s.run("batch", &json!({ "paths": [] })).is_err() && s.run("batch", &json!({ "paths": [paths[0]], "parallel": 0 })).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

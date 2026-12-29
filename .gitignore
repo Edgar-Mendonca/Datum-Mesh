@@ -7,3 +7,5 @@
 src-tauri/gmsh/
 src-tauri/cli/
 src-tauri/licences/
+src-tauri/python/
+__pycache__/

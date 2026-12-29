@@ -4,6 +4,8 @@
 //!   datum-mesh-cli call NAME [JSON] [--file F]  one command (on the model in F), its answer as JSON
 //!   datum-mesh-cli run SCRIPT.json              a list of {"command": …, "params": {…}} in turn
 //!   datum-mesh-cli solve F.dmesh                the solve's summary
+//!   datum-mesh-cli batch F.dmesh … [--parallel N] [--case K | --combo K]
+//!                                               the files as a job queue, each job's state and summary
 //!   datum-mesh-cli verify                       the verification benchmarks
 //!   datum-mesh-cli mcp                          the MCP server on standard input and output
 
@@ -61,6 +63,30 @@ fn main() {
             s.run("open", &json!({ "path": path })).unwrap_or_else(|e| fail(&e));
             print(&s.run("solve", &json!({})).unwrap_or_else(|e| fail(&e)));
         }
+        Some("batch") => {
+            // 0.11.12: files as a job queue; options take their value from the next word.
+            let mut paths = vec![];
+            let mut p = json!({});
+            let mut it = args.iter().skip(1);
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--parallel" | "--case" | "--combo" => {
+                        let n: u64 = it.next().and_then(|v| v.parse().ok()).unwrap_or_else(|| fail(&format!("{a} needs a whole number")));
+                        p[a.trim_start_matches("--")] = json!(n);
+                    }
+                    _ => paths.push(json!(a)),
+                }
+            }
+            if paths.is_empty() {
+                fail("batch F.dmesh … [--parallel N] [--case K | --combo K]");
+            }
+            p["paths"] = Value::Array(paths);
+            let v = s.run("batch", &p).unwrap_or_else(|e| fail(&e));
+            print(&v);
+            if v["failed"].as_u64().is_some_and(|f| f > 0) {
+                std::process::exit(2);
+            }
+        }
         Some("verify") => {
             let v = s.run("verify", &json!({})).unwrap_or_else(|e| fail(&e));
             print(&v);
@@ -92,6 +118,8 @@ fn main() {
             println!("  datum-mesh-cli call NAME [JSON] [--file F]  one command (on the model in F), its answer as JSON");
             println!("  datum-mesh-cli run SCRIPT.json              a list of {{\"command\": …, \"params\": {{…}}}} in turn");
             println!("  datum-mesh-cli solve F.dmesh                the solve's summary");
+            println!("  datum-mesh-cli batch F.dmesh … [--parallel N] [--case K | --combo K]");
+            println!("                                              the files as a job queue: each job's state, time and summary");
             println!("  datum-mesh-cli verify                       the verification benchmarks");
             println!("  datum-mesh-cli mcp                          the MCP server for AI agents (standard input and output)");
         }

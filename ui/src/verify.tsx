@@ -18,6 +18,7 @@ export const cliHelp = () => openDialog(() => {
     ["Solve a model, the summary as JSON", `${q(exe())} solve model.dmesh`],
     ["One command on a model", `${q(exe())} call mech_checks --file model.dmesh`],
     ["A script of commands", `${q(exe())} run script.json`],
+    ["Several models as a job queue, two at once", `${q(exe())} batch a.dmesh b.dmesh --parallel 2`],
     ["Run the verification benchmarks", `${q(exe())} verify`],
     ["The MCP server, for an AI agent (add it as a server with this command)", `${q(exe())} mcp`],
   ];
