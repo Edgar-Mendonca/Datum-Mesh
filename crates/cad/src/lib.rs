@@ -850,7 +850,7 @@ fn mark(sk: &datum_geo_sketch::Sketch, rep: &datum_geo_sketch::SolveReport, c: &
     }
     let n = at.len() as f64;
     let mid = [at.iter().map(|p| p[0]).sum::<f64>() / n, at.iter().map(|p| p[1]).sum::<f64>() / n];
-    let value = o.get("value").and_then(Value::as_f64).map(|x| if name.contains("Angle") || name.contains("Sweep") { x.to_degrees() } else { x });
+    let value = o.get("value").and_then(Value::as_f64).map(|x| if name.starts_with("Angular") || name.contains("Angle") || name.contains("Sweep") { x.to_degrees() } else { x });
     use datum_geo_sketch::DimFrame as F;
     macro_rules! v2 {
         ($p:expr) => {{
@@ -1778,6 +1778,22 @@ mod tests {
         run(&mut r, "sketch.create", json!({"plane": name}));
         let o = r.scene().unwrap().sketches.last().unwrap().origin;
         assert!((o[2] - 30.0).abs() < 1e-6, "the sketch lies on the offset plane: {o:?}");
+    }
+
+    /// An angle dimension is listed in degrees, as the window writes it (0.11.10: it came back
+    /// in radians, so 60° showed as "1.047°").
+    #[test]
+    fn angle_dimensions_are_in_degrees() {
+        let mut c = Cad::new();
+        run(&mut c, "sketch.create", json!({"plane": "XY"}));
+        run(&mut c, "sketch.line", json!({"points": [[0, 0], [40, 0]]}));
+        run(&mut c, "sketch.line", json!({"points": [[0, 10], [40, 30]]}));
+        let s = c.scene().unwrap().sketches.into_iter().next().unwrap();
+        let ids: Vec<String> = s.curves.iter().filter(|k| k.kind == "line").map(|k| k.id.clone()).collect();
+        run(&mut c, "sketch.dimension", json!({"entities": [ids[0], ids[1]], "type": "angle", "value": 60.0}));
+        let s = c.scene().unwrap().sketches.into_iter().next().unwrap();
+        let m = s.marks.iter().find(|m| m.name.starts_with("Angular")).expect("the angle dimension is listed");
+        assert!(m.value.is_some_and(|v| (v - 60.0).abs() < 1e-6), "60° is listed as 60: {:?}", m.value);
     }
 
     /// Every editing tool, with the inputs the window sends, is accepted and changes the sketch.

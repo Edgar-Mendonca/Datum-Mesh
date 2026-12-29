@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.11.10 — 2026-12-29
+
+Heat in time, and heat and stress solved together; thermal stress in meshed 3D solids; and the second stage of our own geometry engine, its sketcher. Two new benchmarks (55 and 56, 120 checks).
+
+- **Heat in Time (a new step).** Conduction stepped through time by the generalized trapezoidal rule: backward Euler or Crank–Nicolson (Bathe §9.6), with a consistent capacity matrix factorised once. The step sets its length, time step, starting temperature, the times kept and a curve that the heat loads and fixed temperatures follow. For 2D heat models, axisymmetric parts, and meshed solids and assemblies (tetrahedra and bricks). Results at every time kept, with the heat stored since the start; the flows are reported over the last time step with the heat going into storage, so the heat balance stays an exact check.
+- **Heat and Stress Together (a new step).** At each time kept, a static solve with that time's temperatures (sequential, one way), in plane stress, plane strain, axisymmetric parts and meshed solids. The Times list, the player and At a Point browse movement, von Mises stress and temperature through time.
+- **Thermal stress in meshed 3D solids.** Refused since 0.11.3, now solved on 4- and 10-node tetrahedra and 8- and 20-node bricks, with the temperatures from a heat solve on the same mesh or from the step in time. New: Face Temperature and the Thermal group on meshed solids.
+- **Specific heat** in the Materials dialog and the library (from Datum Atlas, with each value's source).
+- **Our own geometry engine, stage G2: the sketcher** (`crates/geo`, written from the methods). Points, lines, circles, arcs, ellipses and splines; every constraint and dimension the window offers, solved together by a least-change Newton method; how many degrees of freedom are left, and which constraints are redundant or conflict, each conflict named with the constraints it combines with; trim, extend, offset, fillet, chamfer, mirror and patterns; and the closed regions a sketch makes, with holes. The window does not use it yet: replaying the window's sketch commands on both engines, 104 of 109 steps give the same sketch (the 5 that differ are explained in the comparison test).
+- **Benchmark 55 (47 checks):** a slab given a sudden surface temperature against the series solution, in triangles and bricks; a plate cooling; the order of the error in time (1 for backward Euler, 2 for Crank–Nicolson); energy stored in an insulated bar; the steady limit; bars warmed free and held, and bent by a temperature through their depth, in every 3D element; and a thick cylinder with a radial temperature (Timoshenko and Goodier §150), in 2D and 3D, alone and through time.
+- **Benchmark 56 (73 checks):** triangles from three lengths, squares by constraints alone, the circle inside a 3-4-5 triangle, tangent lines and arcs, degree-of-freedom counts, redundant and conflicting constraints, every edit tool's result and the areas of regions, against exact answers.
+- **Command line and MCP:** the `solve` summary has an `in_time` entry.
+
+Fixed while testing: angle dimensions on a sketch were listed in radians, so 60° showed as "1.047°".
+
+Not built or not verified: heat in time and thermal stress on swept solids (refused); yielding or Johnson–Cook softening with the solved temperature; heat from plastic work or friction (two-way coupling); mechanical loads following a curve in time; thermal stress with contact, nonlinear or explicit steps, or orthotropic materials (refused); temperature-dependent properties and radiation; Crank–Nicolson can wobble next to a sudden change of a fixed temperature; the sketcher's trim, offset and tangency for ellipses and splines, fillet and chamfer except between two lines, and sketches saved by our own engine.
+
 ## 0.11.9 — 2026-12-28
 
 Proof on every result, and the first stage of our own geometry engine. Two new benchmarks (53 and 54, 126 checks).

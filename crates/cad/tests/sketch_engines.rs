@@ -310,9 +310,9 @@ fn sketch_commands_give_the_same_sketches() {
     // an offset copy is "fixed" for the other engine though it moves with its original (ours:
     // fixed means nothing of it can move); an angle dimension on free lines settles at a
     // different shape that meets it too (ours moves the points less in all: 38.98 against
-    // 40.13 mm², summed squares), and the steps after it follow from that. The other engine also
-    // reports angles in radians where the window expects degrees (ours: degrees). Anything else
-    // that differs is a regression.
+    // 40.13 mm², summed squares), and the steps after it follow from that. Angles are listed in
+    // degrees by both (the wrapper's radians were fixed in 0.11.10). Anything else that differs
+    // is a regression.
     let known: &[(&str, &[usize])] = &[("trim, extend, offset", &[6]), ("a value changed, angle dimension, construction", &[3, 4, 5, 6])];
     let mut same = 0;
     let mut total = 0;
