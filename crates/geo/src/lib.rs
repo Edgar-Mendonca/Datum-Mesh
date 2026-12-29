@@ -18,5 +18,6 @@ pub use curve::{Circle, Curve, Ellipse, Line};
 pub use nurbs::{NurbsCurve, NurbsSurface};
 pub use surface::{Cone, Curvatures, Cylinder, Plane, Sphere, SurfDerivs, Surface, Torus};
 pub use tol::Tolerance;
+pub use sketch::verify::sketch_verification;
 pub use verify::{verification, Row};
 pub mod sketch;

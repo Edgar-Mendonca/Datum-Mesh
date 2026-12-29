@@ -306,30 +306,36 @@ fn scripts() -> Vec<(&'static str, Vec<(&'static str, Value)>)> {
 
 #[test]
 fn sketch_commands_give_the_same_sketches() {
+    // The differences known and accepted (each said in the release notes), by script and step:
+    // an offset copy is "fixed" for the other engine though it moves with its original (ours:
+    // fixed means nothing of it can move); an angle dimension on free lines settles at a
+    // different shape that meets it too (ours moves the points less in all: 38.98 against
+    // 40.13 mm², summed squares), and the steps after it follow from that. The other engine also
+    // reports angles in radians where the window expects degrees (ours: degrees). Anything else
+    // that differs is a regression.
+    let known: &[(&str, &[usize])] = &[("trim, extend, offset", &[6]), ("a value changed, angle dimension, construction", &[3, 4, 5, 6])];
     let mut same = 0;
     let mut total = 0;
     let mut report = String::new();
+    let mut unknown = vec![];
     for (name, script) in scripts() {
         let res = compare(&script);
         report.push_str(&format!("\n{name}:\n"));
-        for (id, d) in res {
+        for (k, (id, d)) in res.into_iter().enumerate() {
             total += 1;
             if d.is_empty() {
                 same += 1;
                 report.push_str(&format!("  same      {id}\n"));
             } else {
-                report.push_str(&format!("  DIFFERENT {id}: {}\n", d.join("; ")));
+                let line = format!("  DIFFERENT {id}: {}\n", d.join("; "));
+                if !known.iter().any(|(n, steps)| *n == name && steps.contains(&k)) {
+                    unknown.push(format!("{name}, step {k}: {line}"));
+                }
+                report.push_str(&line);
             }
         }
     }
     eprintln!("{report}\n{same} of {total} steps the same");
-    // The differences known and accepted (each said in the release notes): an offset copy is
-    // "fixed" for the other engine though it moves with its original (ours: fixed means nothing
-    // of it can move); an angle dimension on free lines settles at a different shape that meets
-    // it too (ours moves the points less in all: 38.98 against 40.13 mm², summed squares), and
-    // the steps after it follow from that. Anything else that differs is a regression.
-    let known = ["DIFFERENT sketch.offset: curve 4: fixed false against true", "DIFFERENT sketch.dimension: curve 1 (\"line\"): ends [0.0, 0.0] [32.3", "DIFFERENT parameters.change", "DIFFERENT sketch.construction", "DIFFERENT sketch.dimension: curve 1 (\"line\"): ends [0.0, 0.0] [30.89"];
-    let unknown: Vec<&str> = report.lines().filter(|l| l.contains("DIFFERENT") && !known.iter().any(|k| l.trim_start().starts_with(k))).collect();
     assert!(unknown.is_empty(), "sketch steps that differ from the other engine:\n{}", unknown.join("\n"));
-    assert!(same >= 91, "{same} of {total}");
+    assert!(same >= 104, "{same} of {total}");
 }

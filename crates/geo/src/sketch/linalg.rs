@@ -96,6 +96,19 @@ impl OrderedQr {
         let wn = w.iter().map(|x| x * x).sum::<f64>().sqrt().max(1e-300);
         (0..k).filter(|&i| (c[i] * self.r[i][i]).abs() > ctol * wn).collect()
     }
+    /// The least-squares multipliers λ with Σ λᵢ Aᵢ ≈ g over the independent rows (in their
+    /// order): R₁₁λ = (Q₁ᵀg)₁…ₖ.
+    pub fn multipliers(&self, g: &[f64]) -> Vec<f64> {
+        let k = self.rank();
+        let mut c = g.to_vec();
+        self.apply_t(&mut c);
+        let mut l = vec![0.0; k];
+        for i in (0..k).rev() {
+            let s: f64 = (i + 1..k).map(|j| self.r[j][i] * l[j]).sum();
+            l[i] = (c[i] - s) / self.r[i][i];
+        }
+        l
+    }
     /// The null space of the independent rows: n − rank orthonormal vectors.
     pub fn null_space(&self) -> Vec<Vec<f64>> {
         (self.rank()..self.n)

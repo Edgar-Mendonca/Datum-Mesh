@@ -25,7 +25,7 @@ pub mod linalg;
 pub mod regions;
 pub mod solve;
 pub mod tools;
-pub(crate) mod verify;
+pub mod verify;
 
 pub use cons::{Ent, Kind};
 pub use regions::{regions, Region};

@@ -7,7 +7,7 @@
 //! t at P through E has its centre at P + n|E − P|² / 2(E − P)·n, n ⊥ t).
 
 use super::cons::Kind;
-use super::geom2::{ang, ccw_from, circle_circle, intersect, line_circle, seg_of, Seg};
+use super::geom2::{ang, ccw_from, circle_circle, intersect, line_circle, line_line, seg_of, Seg};
 use super::{Geom, Sketch};
 use crate::basics::{v2, Vec2};
 use std::f64::consts::PI;
@@ -394,7 +394,7 @@ impl Sketch {
         for la in loci(a)? {
             for lb in loci(b)? {
                 let pts = match (&la, &lb) {
-                    (Locus::L(p, q), Locus::L(s, t)) => intersect(&Seg::Line { a: *p, b: *q }, &Seg::Line { a: *s, b: *t }, f64::INFINITY).iter().map(|x| Seg::Line { a: *p, b: *q }.point(x.0)).collect(),
+                    (Locus::L(p, q), Locus::L(s, t)) => line_line(*p, *q, *s, *t).into_iter().collect(),
                     (Locus::L(p, q), Locus::C(c, rr)) | (Locus::C(c, rr), Locus::L(p, q)) => line_circle(*p, *q, *c, *rr, eps),
                     (Locus::C(c1, r1), Locus::C(c2, r2)) => circle_circle(*c1, *r1, *c2, *r2, eps),
                 };
@@ -598,10 +598,7 @@ impl Sketch {
                 }
             }
         }
-        let (sa, sb) = (Seg::Line { a: self.pt(a0), b: self.pt(a1) }, Seg::Line { a: self.pt(b0), b: self.pt(b1) });
-        let x = intersect(&sa, &sb, f64::INFINITY);
-        let (t, _) = *x.first().ok_or("The lines are parallel: they make no corner.")?;
-        let v = sa.point(t);
+        let v = line_line(self.pt(a0), self.pt(a1), self.pt(b0), self.pt(b1)).ok_or("The lines are parallel: they make no corner.")?;
         let near = |p: usize, q: usize| if (self.pt(p) - v).norm() <= (self.pt(q) - v).norm() { (p, self.pt(q)) } else { (q, self.pt(p)) };
         Ok((v, near(a0, a1), near(b0, b1)))
     }
@@ -914,10 +911,7 @@ impl Sketch {
             }
             let near = (e + s) * 0.5;
             let cand: Vec<Vec2> = match (cars[i], cars[k]) {
-                (Car::L(p, q), Car::L(r, t)) => {
-                    let (a, b) = (Seg::Line { a: p, b: q }, Seg::Line { a: r, b: t });
-                    intersect(&a, &b, f64::INFINITY).iter().map(|x| a.point(x.0)).collect()
-                }
+                (Car::L(p, q), Car::L(r, t)) => line_line(p, q, r, t).into_iter().collect(),
                 (Car::L(p, q), Car::C(c, r)) | (Car::C(c, r), Car::L(p, q)) => line_circle(p, q, c, r, eps),
                 (Car::C(c1, r1), Car::C(c2, r2)) => circle_circle(c1, r1, c2, r2, eps),
             };

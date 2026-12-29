@@ -36,7 +36,7 @@ fn triangle_by_three_lengths() {
     sk.constrain(Kind::Distance(p[0], p[1], 4.0));
     sk.constrain(Kind::Distance(p[1], p[2], 3.0));
     sk.constrain(Kind::Distance(p[2], p[3], 2.0));
-    let r = sk.solve();
+    let r = sk.solve_plain();
     assert!(r.converged && r.dof == 0 && r.failing.is_empty(), "{r:?}");
     // Law of cosines: the angle at p0 between sides 4 and 2 opposite 3.
     let cosa: f64 = (16.0 + 4.0 - 9.0) / 16.0;
@@ -75,3 +75,18 @@ fn fillet_and_regions() {
     assert!(close(outer.area, 800.0 - 25.0 + 25.0 * PI / 4.0 - 9.0 * PI, 1e-12));
     assert_eq!(rs.iter().filter(|r| !r.material).count(), 1);
 }
+
+#[test]
+fn every_benchmark_row_passes() {
+    let rows = crate::sketch_verification();
+    let mut bad = vec![];
+    for r in &rows {
+        eprintln!("{:<90} {:<70} {:>22.15} {:>22.15} {:.1e}", r.name, r.quantity, r.expected, r.got, r.error());
+        if !r.pass() {
+            bad.push(format!("{} / {}: {} against {}", r.name, r.quantity, r.got, r.expected));
+        }
+    }
+    eprintln!("{} rows", rows.len());
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+

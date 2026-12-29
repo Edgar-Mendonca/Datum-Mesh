@@ -14,7 +14,7 @@
 
 use super::cons::Kind;
 use super::dual::{Dual, Real};
-use super::linalg::{min_norm_lsq, OrderedQr};
+use super::linalg::OrderedQr;
 use super::{Geom, Sketch};
 use crate::basics::Vec2;
 
@@ -133,65 +133,150 @@ impl Sketch {
         self.solve_toward(&[])
     }
 
-    /// Solves with points pulled toward targets (a drag): the constraints hold, and each point
-    /// goes as near its target as they allow. Without a solution the sketch is left as it was.
-    pub fn solve_toward(&mut self, targets: &[(usize, Vec2)]) -> Report {
-        let sys = self.system();
+    /// Newton iterations on the constraint equations from where the sketch is: least-change
+    /// steps (when `least_change`), else plain minimum-norm ones; whether they converged.
+    fn settle(&mut self, sys: &System, scale: f64, target: f64, least_change: bool, history: &mut Vec<f64>) -> bool {
+        let base = self.vars.clone();
+        self.settle_to(sys, scale, target, least_change, &base, &[], history)
+    }
+
+    /// The same, nearest `base0` in the norm weighted by `w` (by variable; empty: all 1): the
+    /// steps are taken in variables scaled by √w, where the weighted distance is the plain one.
+    #[allow(clippy::too_many_arguments)]
+    fn settle_to(&mut self, sys: &System, scale: f64, target: f64, least_change: bool, base0: &[f64], w: &[f64], history: &mut Vec<f64>) -> bool {
         let n = sys.cols.len();
-        let scale = self.size();
-        let tol = self.tolerance().linear;
-        let target = tol * 1e-3;
         let rtol = 1e-9;
-        let x0 = self.vars.clone();
-        let mut rep = Report { unknowns: n, ..Report::default() };
+        let sw: Vec<f64> = sys.cols.iter().map(|&c| w.get(c).map_or(1.0, |x| x.sqrt())).collect();
         let indep_norm = |sk: &Sketch, qr: &OrderedQr| -> f64 {
-            let (r, _, _) = sk.linearise(&sys, scale);
+            let (r, _, _) = sk.linearise(sys, scale);
             qr.indep.iter().map(|&i| r[i].abs()).fold(0.0, f64::max)
         };
-        let mut converged = false;
-        let base0 = self.vars.clone();
-        for it in 0..120 {
-            let (r, jac, _of) = self.linearise(&sys, scale);
+        for _ in 0..120 {
+            let (r, mut jac, _) = self.linearise(sys, scale);
+            for row in jac.iter_mut() {
+                for (x, s) in row.iter_mut().zip(&sw) {
+                    *x /= s;
+                }
+            }
             let qr = OrderedQr::new(&jac, n, rtol);
             let now = qr.indep.iter().map(|&i| r[i].abs()).fold(0.0, f64::max);
-            rep.history.push(now);
+            history.push(now);
             // The least-change step (Nocedal and Wright §10.3, for min |x − x₀|² subject to the
             // equations): of the corrections that satisfy the linearised equations, the one that
             // ends nearest where the solve began. Its fixed points are the solutions nearest x₀.
-            let back: Vec<f64> = sys.cols.iter().map(|&c| base0[c] - self.vars[c]).collect();
-            let rhs: Vec<f64> = qr.indep.iter().map(|&i| -r[i] - jac[i].iter().zip(&back).map(|(a, b)| a * b).sum::<f64>()).collect();
-            let mut dx = qr.min_norm(&rhs);
-            for (d, b) in dx.iter_mut().zip(&back) {
-                *d += b;
-            }
-            if !targets.is_empty() {
-                // The targets as least squares in the null space of the constraints.
-                let ns = qr.null_space();
-                let mut a = vec![];
-                let mut b = vec![];
-                for &(p, t) in targets {
-                    let q = self.pt(p);
-                    for (axis, want) in [(0usize, t.x), (1, t.y)] {
-                        let Some(col) = sys.col_of[self.points[p] + axis] else { continue };
-                        a.push(ns.iter().map(|z| z[col]).collect::<Vec<f64>>());
-                        let cur = if axis == 0 { q.x } else { q.y };
-                        b.push(want - cur - dx[col]);
-                    }
+            let unscale = |mut d: Vec<f64>| {
+                for (x, s) in d.iter_mut().zip(&sw) {
+                    *x /= s;
                 }
-                if !ns.is_empty() && !a.is_empty() {
-                    let z = min_norm_lsq(&a, &b);
-                    for (zk, v) in z.iter().zip(&ns) {
-                        for (d, vi) in dx.iter_mut().zip(v) {
-                            *d += zk * vi;
+                d
+            };
+            let mut dx = if least_change {
+                // Sequential quadratic programming on min ½|y − y₀|² subject to the equations
+                // (Nocedal and Wright §18.1, the null-space method of §16.2): the step solves the
+                // linearised equations and minimises the quadratic model whose Hessian is
+                // I + Σλᵢ∇²cᵢ (the equations' curvature, by central differences of their exact
+                // gradients), so a large move round a curve converges quadratically too.
+                let dev: Vec<f64> = sys.cols.iter().zip(&sw).map(|(&c, s)| (self.vars[c] - base0[c]) * s).collect();
+                let lam_ind = qr.multipliers(&dev.iter().map(|d| -d).collect::<Vec<f64>>());
+                let mut lam = vec![0.0; r.len()];
+                for (k, &i) in qr.indep.iter().enumerate() {
+                    lam[i] = lam_ind[k];
+                }
+                let dy_r = qr.min_norm(&qr.indep.iter().map(|&i| -r[i]).collect::<Vec<f64>>());
+                let ns = qr.null_space();
+                let gn = || {
+                    let back: Vec<f64> = dev.iter().map(|d| -d).collect();
+                    let rhs: Vec<f64> = qr.indep.iter().map(|&i| -r[i] - jac[i].iter().zip(&back).map(|(a, b)| a * b).sum::<f64>()).collect();
+                    let mut dy = qr.min_norm(&rhs);
+                    for (d, b) in dy.iter_mut().zip(&back) {
+                        *d += b;
+                    }
+                    dy
+                };
+                let dy = if ns.is_empty() {
+                    dy_r.clone()
+                } else {
+                    let hx = 1e-6 * scale;
+                    let grad = |sk: &mut Sketch, col: usize, by: f64| -> Vec<f64> {
+                        let v = sys.cols[col];
+                        let keep = sk.vars[v];
+                        sk.vars[v] = keep + by;
+                        let (_, j2, _) = sk.linearise(sys, scale);
+                        sk.vars[v] = keep;
+                        (0..n).map(|c| j2.iter().zip(&lam).map(|(row, l)| row[c] * l).sum::<f64>() / sw[c]).collect()
+                    };
+                    let mut hm = vec![vec![0.0; n]; n];
+                    if lam.iter().any(|l| *l != 0.0) {
+                        for j in 0..n {
+                            let (gp, gm) = (grad(self, j, hx), grad(self, j, -hx));
+                            for i in 0..n {
+                                hm[i][j] = (gp[i] - gm[i]) / (2.0 * hx) / sw[j];
+                            }
                         }
                     }
-                }
-            }
+                    for i in 0..n {
+                        for j in 0..i {
+                            let a = 0.5 * (hm[i][j] + hm[j][i]);
+                            hm[i][j] = a;
+                            hm[j][i] = a;
+                        }
+                        hm[i][i] += 1.0;
+                    }
+                    let hv = |v: &[f64]| -> Vec<f64> { hm.iter().map(|row| row.iter().zip(v).map(|(a, b)| a * b).sum()).collect() };
+                    let hdr = hv(&dy_r);
+                    let g: Vec<f64> = dev.iter().zip(&hdr).map(|(a, b)| a + b).collect();
+                    let hn: Vec<Vec<f64>> = ns.iter().map(|z| hv(z)).collect();
+                    let a: Vec<Vec<f64>> = ns.iter().map(|zi| hn.iter().map(|hz| zi.iter().zip(hz).map(|(p, q)| p * q).sum()).collect()).collect();
+                    let b: Vec<f64> = ns.iter().map(|zi| -zi.iter().zip(&g).map(|(p, q)| p * q).sum::<f64>()).collect();
+                    let pd = (0..a.len()).all(|i| a[i][i] > 0.0);
+                    match super::linalg::solve_dense(a, b).filter(|_| pd) {
+                        Some(z) => {
+                            let mut dy = dy_r.clone();
+                            for (zk, v) in z.iter().zip(&ns) {
+                                for (d, vi) in dy.iter_mut().zip(v) {
+                                    *d += zk * vi;
+                                }
+                            }
+                            dy
+                        }
+                        None => gn(),
+                    }
+                };
+                unscale(dy)
+            } else {
+                unscale(qr.min_norm(&qr.indep.iter().map(|&i| -r[i]).collect::<Vec<f64>>()))
+            };
             let step = dx.iter().map(|x| x.abs()).fold(0.0, f64::max);
-            rep.iterations = it;
-            if now <= target && step <= 1e-10 * scale {
-                converged = true;
-                break;
+            if now <= target && (step <= 1e-10 * scale || !least_change) {
+                return true;
+            }
+            if least_change {
+                // A least-change step may leave the equations for a while (a large move round a
+                // curve): it is brought back onto them by plain Newton steps, and kept if the
+                // sketch then lies nearer where it began (or, not yet solved, if it solves).
+                let dist = |sk: &Sketch| sys.cols.iter().map(|&c| w.get(c).copied().unwrap_or(1.0) * (sk.vars[c] - base0[c]).powi(2)).sum::<f64>();
+                let start = self.vars.clone();
+                let (d0, solved) = (dist(self), now <= target);
+                let mut alpha = 1.0;
+                let mut kept = false;
+                for _ in 0..20 {
+                    for (k, &col) in sys.cols.iter().enumerate() {
+                        self.vars[col] = start[col] + alpha * dx[k];
+                    }
+                    let mut h = vec![];
+                    if self.settle_to(sys, scale, target, false, base0, w, &mut h) && (!solved || dist(self) < d0 * (1.0 - 1e-15)) {
+                        kept = true;
+                        break;
+                    }
+                    alpha *= 0.5;
+                }
+                if kept {
+                    continue;
+                }
+                self.vars = start;
+                if solved {
+                    return true;
+                }
             }
             // Backtracking: halve the step until the independent residuals fall (or stay small);
             // a least-change step that will not do falls back to the plain minimum-norm one.
@@ -199,7 +284,7 @@ impl Sketch {
             let mut ok = false;
             for plain in [false, true] {
                 if plain {
-                    dx = qr.min_norm(&qr.indep.iter().map(|&i| -r[i]).collect::<Vec<f64>>());
+                    dx = unscale(qr.min_norm(&qr.indep.iter().map(|&i| -r[i]).collect::<Vec<f64>>()));
                 }
                 let mut alpha = 1.0;
                 for _ in 0..30 {
@@ -220,15 +305,71 @@ impl Sketch {
             }
             if !ok {
                 self.vars = start;
-                converged = now <= target;
-                break;
+                return now <= target;
             }
         }
-        if !converged {
-            let (r, jac, _) = self.linearise(&sys, scale);
-            let qr = OrderedQr::new(&jac, n, rtol);
-            converged = qr.indep.iter().map(|&i| r[i].abs()).fold(0.0, f64::max) <= target;
+        let (r, jac, _) = self.linearise(sys, scale);
+        let qr = OrderedQr::new(&jac, n, rtol);
+        qr.indep.iter().map(|&i| r[i].abs()).fold(0.0, f64::max) <= target
+    }
+
+    /// Solves with points pulled toward targets (a drag): the constraints hold, and the points go
+    /// as near their targets as the constraints allow (least squares). Each step moves along the
+    /// directions the constraints leave free (their null space) toward the targets, and is then
+    /// brought back onto the constraints by Newton's method; it is kept if the points came nearer.
+    /// Without a solution the sketch is left as it was.
+    pub fn solve_toward(&mut self, targets: &[(usize, Vec2)]) -> Report {
+        self.solve_inner(targets, true)
+    }
+
+    /// Plain Newton's method with minimum-norm steps from where the sketch is (no pull back
+    /// toward the start): the iteration whose residuals `Report::history` records, for the
+    /// convergence check.
+    pub fn solve_plain(&mut self) -> Report {
+        self.solve_inner(&[], false)
+    }
+
+    fn solve_inner(&mut self, targets: &[(usize, Vec2)], least_change: bool) -> Report {
+        let sys = self.system();
+        let n = sys.cols.len();
+        let scale = self.size();
+        let tol = self.tolerance().linear;
+        let target = tol * 1e-3;
+        let rtol = 1e-9;
+        let x0 = self.vars.clone();
+        let mut rep = Report { unknowns: n, ..Report::default() };
+        let mut history = vec![];
+        let mut converged = self.settle(&sys, scale, target, least_change, &mut history);
+        if converged && !targets.is_empty() {
+            // The dragged points weigh a million times the rest: the sketch settles nearest the
+            // state with them at their targets, so they reach the targets the constraints allow
+            // and everything else moves as little as it can. Repeated from where each pass ends,
+            // the weighting's own error (a millionth of the rest's motion) goes too.
+            let mut w = vec![1.0; self.vars.len()];
+            for &(p, _) in targets {
+                w[self.points[p]] = 1e6;
+                w[self.points[p] + 1] = 1e6;
+            }
+            for _ in 0..4 {
+                let mut base = self.vars.clone();
+                for &(p, t) in targets {
+                    base[self.points[p]] = t.x;
+                    base[self.points[p] + 1] = t.y;
+                }
+                let before = self.vars.clone();
+                if !self.settle_to(&sys, scale, target, true, &base, &w, &mut history) {
+                    self.vars = before;
+                    break;
+                }
+                let moved = self.vars.iter().zip(&before).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+                if moved <= 1e-12 * scale {
+                    break;
+                }
+            }
+            converged = self.settle(&sys, scale, target, false, &mut history);
         }
+        rep.history = history;
+        rep.iterations = rep.history.len().saturating_sub(1);
         // The state at the end: rank, freedom, redundancy, conflicts.
         let (r, jac, of) = self.linearise(&sys, scale);
         let qr = OrderedQr::new(&jac, n, rtol);

@@ -296,7 +296,7 @@ impl Kind {
                 // Joined end to end, tangency is a direction at the joint (the distance form
                 // has no gradient there: the centre's distance from the line is greatest at the
                 // foot of the perpendicular).
-                if let Some(q) = shared_end(ga, gb) {
+                if let Some(q) = shared_end(ga, gb).or_else(|| end_on(sk, *a, *b)) {
                     let pq = p(q);
                     if ga.is_line() || gb.is_line() {
                         let (ln, rc) = if ga.is_line() { (*a, *b) } else { (*b, *a) };
@@ -409,6 +409,24 @@ pub fn shared_end(a: &Geom, b: &Geom) -> Option<usize> {
     };
     let eb = ends(b);
     ends(a).into_iter().find(|p| eb.contains(p))
+}
+
+/// An end of one curve held on the other (a point-on-curve constraint), if any: tangency there is
+/// a direction too.
+pub fn end_on(sk: &Sketch, a: usize, b: usize) -> Option<usize> {
+    let ends = |g: &Geom| match *g {
+        Geom::Line { a, b } => vec![a, b],
+        Geom::Arc { s, e, .. } => vec![s, e],
+        _ => vec![],
+    };
+    for (x, y) in [(a, b), (b, a)] {
+        for p in ends(&sk.curves[x].geom) {
+            if sk.cons.iter().any(|k| k.alive && !k.driven && k.kind == Kind::OnCurve(p, y)) {
+                return Some(p);
+            }
+        }
+    }
+    None
 }
 
 type V<T> = (T, T);

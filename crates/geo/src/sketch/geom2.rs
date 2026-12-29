@@ -297,6 +297,16 @@ pub fn intersect(a: &Seg, b: &Seg, eps: f64) -> Vec<(f64, f64)> {
     out
 }
 
+/// Where the lines through p, q and through r, s cross (`None`: parallel).
+pub fn line_line(p: Vec2, q: Vec2, r: Vec2, s: Vec2) -> Option<Vec2> {
+    let (d, e) = (q - p, s - r);
+    let den = d.cross(e);
+    if den.abs() <= 1e-14 * d.norm() * e.norm() {
+        return None;
+    }
+    Some(p + d * ((r - p).cross(e) / den))
+}
+
 /// The points where the line through p and q meets a circle (a tangent touch counts once).
 pub fn line_circle(p: Vec2, q: Vec2, c: Vec2, r: f64, eps: f64) -> Vec<Vec2> {
     let Some(d) = (q - p).unit() else { return vec![] };
