@@ -16,6 +16,9 @@ pub struct LibMaterial {
     pub fy: f64,
     pub k: f64,
     pub alpha: f64,
+    /// Specific heat (J/kg·K, 0.11.10, from Atlas).
+    #[serde(default)]
+    pub cp: f64,
     pub source: String,
     /// 0.11.7: Johnson–Cook constants (and back stresses) where a published source gives them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -25,7 +28,7 @@ pub struct LibMaterial {
 impl LibMaterial {
     /// The library entry as a model material with the given id.
     pub fn to_material(&self, id: u32) -> Material {
-        Material { id, name: self.name.clone(), e: self.e, nu: self.nu, rho: self.rho, fy: self.fy, k: self.k, alpha: self.alpha, source: self.source.clone(), hardening: 0.0, metal: self.metal.clone(), elastic: None }
+        Material { id, name: self.name.clone(), e: self.e, nu: self.nu, rho: self.rho, fy: self.fy, k: self.k, alpha: self.alpha, cp: self.cp, source: self.source.clone(), hardening: 0.0, metal: self.metal.clone(), elastic: None }
     }
 }
 
@@ -82,12 +85,14 @@ mod tests {
             let mut m = Model::new(Analysis::Stress);
             m.materials = vec![l.to_material(1)];
             m.check().unwrap_or_else(|e| panic!("{}: {e}", l.name));
-            assert!(l.e > 1e8 && l.k > 0.0 && l.rho > 100.0 && l.source.starts_with("Datum Atlas"), "{}", l.name);
+            assert!(l.e > 1e8 && l.k > 0.0 && l.rho > 100.0 && l.cp > 100.0 && l.cp < 2500.0 && l.source.starts_with("Datum Atlas"), "{}", l.name);
             assert!(lib[i + 1..].iter().all(|x| x.id != l.id), "{} twice", l.id);
         }
         // Spot values against Atlas: 6061-T6 E 69 GPa, ν 0.33, yield 240 MPa (low end).
         let al = super::get("al-6061-t6").unwrap();
         assert_eq!((al.e, al.nu, al.fy), (69e9, 0.33, 240e6));
+        // 0.11.10: specific heat, the middle of Atlas's range (6061-T6 890–900, copper 380–390 J/kg·K).
+        assert_eq!((al.cp, super::get("cu-c11000").unwrap().cp), (895.0, 385.0));
         // 0.11.7: the Johnson–Cook entries, each with its table named, carried into the model.
         let jc: Vec<_> = lib.iter().filter(|l| l.metal.is_some()).collect();
         assert_eq!(jc.len(), 4);

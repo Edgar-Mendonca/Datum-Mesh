@@ -119,6 +119,9 @@ pub struct SolidResults {
     /// estimated error, the verdict and where the error is largest.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accuracy: Option<Box<super::accuracy::Accuracy>>,
+    /// 0.11.10, heat and stress together: how the heat was stepped in time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<Box<crate::solids::transient::TimeInfo>>,
 }
 
 /// Explicit dynamics (0.9.0): through time, the largest movement and the energies. The results
@@ -952,6 +955,7 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
         history: None,
         points: vec![],
         accuracy: None,
+        time: None,
     })
 }
 
@@ -1144,6 +1148,11 @@ pub struct SolidHeatResults {
     pub size: f64,
     pub quality: Quality,
     pub volume: Volume,
+    /// 0.11.10, heat in time: the temperatures at each time kept, and how it was stepped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<crate::engine::frames::Frames>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<crate::solids::transient::TimeInfo>,
 }
 
 impl SolidHeatResults {
@@ -1332,7 +1341,7 @@ pub fn heat(m: &Model) -> Result<SolidHeatResults, String> {
     let (surface, ids) = surface(&sw);
     let fields = ["t", "qx", "qy", "qz", "qmag"].iter().zip(&all).map(|(k, v)| field3(k, v, &ids, &sw)).collect();
     let volume = Volume { nodes: sw.pos.clone(), disp: vec![[0.0; 3]; nn], tets: tets(&sw), v: all };
-    Ok(SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: sw.ms.tris.len() * layers, nodes: nn, layers, order: o as u8, size: sw.ms.size, quality: sw.ms.quality.clone(), volume })
+    Ok(SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: sw.ms.tris.len() * layers, nodes: nn, layers, order: o as u8, size: sw.ms.size, quality: sw.ms.quality.clone(), volume, frames: None, time: None })
 }
 
 /// The integration points of a 3D mesh for the nonlinear solvers (0.5.7: shared by swept wedges

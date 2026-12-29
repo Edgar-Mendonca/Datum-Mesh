@@ -121,6 +121,7 @@ export const ResultsInsp = (p: { m: Model }) => {
     <Br t="Checks" icon="check">
       <Show when={!unchecked()} fallback={<Row icon="info" label="Equilibrium · not checked" title={unchecked()} />}>
       <Row icon={bad() ? "info" : "check"} cls={bad() ? "badline" : "okline"} label={heat() ? (bad() ? "Heat does not balance" : "Heat balance") : bad() ? "Equilibrium · out of balance" : "Equilibrium · balanced"} value={imb() < 5e-4 ? "0.0 %" : `${num(imb() * 100, 2)} %`} title="The reactions against the loads (heat in against heat out): see Tables and equilibrium" run={() => setView("results")} /></Show>
+      <Show when={(r() as { time?: { energy: number; steps: number; dt: number } }).time}>{t => <Row icon="heat" label="Heat stored since the start" value={`${num(t().energy / 1e3, 4)} kJ`} title={`Heat in time: ${t().steps} time steps of ${fmt("time", t().dt)}; the flows in Tables are over the last one, with the heat going into storage`} />}</Show>
       <Show when={sf() !== null}><Row icon="verify" cls={sf()! < 1 ? "badline" : ""} label={`Safety factor against yield${sf()! < 1 ? " · it yields" : ""}`} value={num(sf()!, 3)} /></Show>
     </Br>
     <Br t="Graphs and tables" icon="curve">

@@ -428,6 +428,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
         at: pick.iter().map(|&k| path.points[k].lambda).collect(),
         disp: pick.iter().map(|&k| (0..nn).map(|i| [path.points[k].u[2 * i] as f32, path.points[k].u[2 * i + 1] as f32, 0.0]).collect()).collect(),
         v: pick.iter().map(|&k| { let s = pb.stresses(&path.points[k].u); let (mut a, mut w) = (vec![0.0f32; nn], vec![0.0f32; nn]); for (e, el) in pb.el.iter().enumerate() { let x = (s[e].iter().map(vm).sum::<f64>() / 4.0) as f32; for &q in &el.q { a[q] += x; w[q] += 1.0; } } a.iter().zip(&w).map(|(x, y)| if *y > 0.0 { x / y } else { 0.0 }).collect() }).collect(),
+        more: vec![],
     };
     let ppath = PartPath { load: path.points.iter().map(|p| p.lambda).collect(), umax, peeq: vec![0.0; path.points.len()], first_yield: None, reached: path.reached, iterations: path.iterations, force: vec![] };
     let mat2: Vec<u32> = qd.mat.iter().flat_map(|&m| [m as u32, m as u32]).collect();
@@ -450,6 +451,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
         frames: Some(frames),
         large: true,
         accuracy: None,
+        time: None,
     })
 }
 

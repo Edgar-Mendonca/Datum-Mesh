@@ -788,6 +788,7 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
         at: snaps.iter().map(|s| s.0).collect(),
         disp: snaps.iter().map(|s| s.1.iter().map(|d| [d[0] as f32, d[1] as f32, 0.0]).collect()).collect(),
         v: snaps.iter().map(|s| s.2.iter().map(|x| *x as f32).collect()).collect(),
+        more: vec![],
     };
     let path = PartPath { load: times.iter().map(|t| t / cr.duration).collect(), umax: crush, peeq: peq_rec, first_yield: None, reached: true, iterations: 0, force };
     let reactions = m.supports.iter().map(|s| Reaction { support: s.id, fx: 0.0, fy: 0.0 }).collect();
@@ -809,6 +810,7 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
         frames: Some(fr),
         large: true,
         accuracy: None,
+        time: None,
     })
 }
 

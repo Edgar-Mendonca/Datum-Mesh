@@ -1,6 +1,6 @@
 // Commands: what the ribbon, menus, keys and Tell Me run.
 import { batch } from "solid-js";
-import { Out, Analysis, Mesh, invoke, fromWire, unwire, modesFromWire, num, isFrame, isBuckle, isSolidA } from "./api";
+import { Out, Analysis, Mesh, invoke, fromWire, unwire, modesFromWire, num, isFrame, isBuckle, isSolidA, isSwept } from "./api";
 import { setOut, act, call, note, sel, setSel, edgeSel, setBackstage, loadOut, toast, setView, view, setTool, tool, model, setEdgeSel, results, setResults, setStale, solving, setSolving, setTab, show, setShow, Show, meshed, setMeshed, setMeshStale, setModes, setModesStale, setModeSel, setModeOn , active, whichName, setSolvedFor } from "./store";
 import { fieldAfterSolve } from "./parts";
 import { fit, zoomBy, cancelDraft } from "./canvas";
@@ -154,10 +154,12 @@ export const C = {
 /** The equilibrium check from the engine: the largest force or moment imbalance, relative to the size of the loads. */
 export const imbalanceOf = (r: { imbalance: number }) => r.imbalance;
 
-/** 0.11.6: Tell Me offered thermal loads on a 3D solid in stress, which the engine refuses
- * (thermal stress in 3D comes later); it offers only what the open model can use, as the ribbon does. */
+/** 0.11.6: Tell Me offered thermal loads on a 3D solid in stress, which the engine refused; it
+ * offers only what the open model can use, as the ribbon does (0.11.10: a swept solid still refuses
+ * them; the steps in time only for the models that take them). */
 const THERMAL = new Set(["Fixed temperature", "Heat flux", "Convection", "Heat generation", "Temperature change (thermal stress)"]);
-export const offered = (name: string) => !(model()?.analysis === "solid" && THERMAL.has(name));
+const TIMED: Record<string, string> = { "Heat in time (a step)": "heat solidheat", "Heat and stress together (a step)": "stress strain axi solid" };
+export const offered = (name: string) => !(isSwept(model()) && THERMAL.has(name)) && (!TIMED[name] || TIMED[name].split(" ").includes(model()?.analysis ?? ""));
 
 export const ALL_CMDS: [string, () => void, string?][] = [
   ["Solve", () => C.solve(), "F5"], ["Natural frequencies and mode shapes", () => C.modes()], ["Buckling load factors and shapes", () => C.buckling()], ["Mesh the part", () => C.mesh()], ["Refine the mesh near an edge or point", () => C.tool("refine")], ["Quadratic elements (6-node)", () => C.meshSettings({ order: 2 })], ["Linear elements (3-node)", () => C.meshSettings({ order: 1 })], ["Automatic element size", () => C.meshSettings({ size: 0 })], ["Refine to a target error", () => import("./accuracy").then(k => k.refineMenu({ x: innerWidth / 3, y: 150 }))], ["Estimated error", () => C.show({ field: "err", elem: true })],
@@ -173,7 +175,7 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["Import a DXF drawing (section)", () => K.importDxf()], ["Export the section as DXF", () => K.exportDxf()], ["Sections", () => D.sections()], ["Steel section tables (IPE, HEA, HEB)", () => import("./cases").then(c => c.sectionTables())], ["Load cases and combinations", () => import("./cases").then(c => c.casesDialog())], ["Envelope over all combinations", () => import("./cases").then(c => c.envelope())], ["Materials", () => D.materials()],
   ["Fixed support", () => C.tool("sup:fixed")], ["Pinned support", () => C.tool("sup:pinned")], ["Roller support", () => C.tool(isFrame(model()?.analysis) ? "sup:rollerx" : "sup:roller")], ["Spring support", () => C.tool("sup:spring")], ["Symmetry", () => C.tool("sup:symmetry")], ["Hold chosen directions of a face (3D solids)", () => C.tool("sup:hold")],
   ["Force", () => C.tool("load:force")], ["Moment", () => C.tool("load:moment")], ["Distributed load", () => C.tool("load:dist")], ["Pressure", () => C.tool("load:pressure")], ["Edge force", () => C.tool("load:traction")], ["Pin load (bearing in a hole)", () => C.tool("load:bearing")], ["Gravity (self-weight)", () => C.body("gravity")],
-  ["Fixed temperature", () => C.tool("sup:temperature")], ["Heat flux", () => C.tool("load:flux")], ["Convection", () => C.tool("load:convection")], ["Heat generation", () => C.body("heat")], ["Temperature change (thermal stress)", () => C.body("warming")],
+  ["Fixed temperature", () => C.tool("sup:temperature")], ["Heat flux", () => C.tool("load:flux")], ["Convection", () => C.tool("load:convection")], ["Heat generation", () => C.body("heat")], ["Temperature change (thermal stress)", () => C.body("warming")], ["Heat in time (a step)", () => import("./steps").then(k => k.setAnalysis("heattime"))], ["Heat and stress together (a step)", () => import("./steps").then(k => k.setAnalysis("coupled"))],
   ["Frame or truss model", () => C.analysis("frame")], ["3D frame model", () => C.analysis("space")], ["Repeat members along the depth (3D frames)", () => D.repeat()], ["3D view", () => import("./plane3").then(p => p.setPlane("3d"))], ["New sketch (pick a plane)", () => import("./sketchmode").then(k => k.newSketch())], ["Sketch on the Front plane (X-Z)", () => import("./sketchmode").then(k => k.beginSketch("xy"))], ["Sketch on the Side plane (Y-Z)", () => import("./sketchmode").then(k => k.beginSketch("zy"))], ["Sketch on the Top plane (X-Y)", () => import("./sketchmode").then(k => k.beginSketch("xz"))], ["Plane stress model", () => C.analysis("stress")], ["Plane strain model", () => C.analysis("strain")], ["Heat conduction model", () => C.analysis("heat")], ["Axisymmetric model (turned about the y axis)", () => C.analysis("axi")],
   ["SI units", () => C.units("SI")], ["US units", () => C.units("US")],
   ["Zoom in", C.zoomIn], ["Zoom out", C.zoomOut], ["Fit to window", fit, "F"], ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],

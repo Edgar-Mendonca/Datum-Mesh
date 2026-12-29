@@ -3506,7 +3506,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
 pub const BENCHMARKS: u32 = 56;
-pub const ROWS_AT_LEAST: usize = 766 + 73;
+pub const ROWS_AT_LEAST: usize = 766 + 47 + 73;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3563,6 +3563,7 @@ pub fn run() -> Vec<Check> {
     v.extend(materials_more());
     v.extend(accuracy());
     v.extend(geometry_foundations());
+    v.extend(heat_in_time());
     v.extend(geometry_sketcher());
     v
 }
@@ -5218,6 +5219,303 @@ fn metals() -> Vec<Check> {
 }
 
 /// The solver paths and claims with no check against a known answer yet, and what was measured.
+/// Benchmark 55 (0.11.10): heat in time, thermal stress in 3D solids, and heat and stress
+/// together. Each against a closed form: the slab with a sudden surface temperature (Carslaw and
+/// Jaeger), a body cooling with a uniform temperature (exp(−t/τ)), the orders of the two time
+/// rules, the steady limit, the energy stored, bars warmed free and held, a linear temperature
+/// through a free bar, and the thick cylinder with a radial temperature (Timoshenko and Goodier).
+pub fn heat_in_time() -> Vec<Check> {
+    use crate::model::{Step, StepKind};
+    use crate::solids::tet::{grid, hex_grid, TetMesh};
+    use crate::solids::transient::Settings;
+    let mut v = vec![];
+    let steel = |d: &mut Doc| {
+        let mt = &mut d.m.materials[0];
+        (mt.k, mt.rho, mt.cp, mt.alpha) = (50.0, 7850.0, 440.0, 12e-6);
+    };
+    let kappa = 50.0 / (7850.0 * 440.0);
+    let set = |start: f64, duration: f64, dt: f64, theta: f64, keep: usize| Settings { start, duration, dt, theta, curve: vec![], keep };
+    // ---- 1. The slab with a sudden surface temperature: half of a slab 2l thick (the middle
+    // insulated by symmetry), its face raised from T₀ to T₁ at t = 0. Carslaw and Jaeger,
+    // Conduction of Heat in Solids, §3.3 (2): (T − T₁)/(T₀ − T₁) = (4/π) Σ (−1)ⁿ/(2n+1)
+    // exp(−κ(2n+1)²π²t/4l²) cos((2n+1)πx/2l), taken to 200 terms.
+    let series = |fo: f64, x: f64| -> f64 { (0..200).map(|n| { let k = (2 * n + 1) as f64; let s = if n % 2 == 0 { 1.0 } else { -1.0 }; 4.0 / std::f64::consts::PI * s / k * (-k * k * std::f64::consts::PI.powi(2) * fo / 4.0).exp() * (k * std::f64::consts::PI * x / 2.0).cos() }).sum() };
+    let src_cj = "Carslaw and Jaeger, Conduction of Heat in Solids (1959), §3.3: slab with a sudden surface temperature, series solution";
+    let (l, t0, t1) = (0.1f64, 293.15f64, 373.15f64);
+    let tend = 0.5 * l * l / kappa;
+    let slab2d = |order: u8| {
+        let (mut d, ids) = part(Analysis::Heat, 210e9, 0.3, vec![(Geom::rect(0.0, 0.0, l, 0.01), false)]);
+        steel(&mut d);
+        edge_support(&mut d, ids[0], 1, SupportKind::Temperature { t: t1 });
+        d.m.mesh.size = l / 40.0;
+        d.m.mesh.order = order;
+        d
+    };
+    let at_x0 = |nodes: &[[f64; 2]], t: &[f64]| { let (s, n) = nodes.iter().zip(t).filter(|(p, _)| p[0].abs() < 1e-9).fold((0.0, 0.0), |a, (_, v)| (a.0 + v, a.1 + 1.0)); s / n };
+    {
+        let d = slab2d(2);
+        let ms = crate::mesh::mesh(&d.m).expect("slab mesh");
+        let (r, kept) = heat::solve_time(&d.m, ms.clone(), &set(t0, tend, tend / 1000.0, 0.5, 10)).expect("slab in time");
+        for (k, fo) in [(1usize, 0.05), (4, 0.2), (10, 0.5)] {
+            let theta = (at_x0(&ms.nodes, &kept.temps[k]) - t1) / (t0 - t1);
+            let want = series(kappa * kept.at[k] / (l * l), 0.0);
+            let _ = fo;
+            v.push(check(55, "Slab with a sudden surface temperature, 6-node triangles, Crank–Nicolson", match k { 1 => "Middle (T − T₁)/(T₀ − T₁) at κt/l² = 0.05", 4 => "Middle (T − T₁)/(T₀ − T₁) at κt/l² = 0.2", _ => "Middle (T − T₁)/(T₀ − T₁) at κt/l² = 0.5" }, "ratio", want, theta, 1e-4, src_cj));
+        }
+        v.push(check(55, "Slab with a sudden surface temperature, 6-node triangles, Crank–Nicolson", "Heat balance over the last time step (1 + imbalance)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Conservation of energy: heat in = heat stored"));
+        // The same slab in 3D (20-node bricks): the same temperatures.
+        let ms3 = hex_grid([20, 1, 1], 2, |q| [l * q[0], 0.01 * q[1], 0.01 * q[2]]).expect("bar");
+        let mut d3 = Doc::new(Model::new(Analysis::SolidHeat));
+        steel(&mut d3);
+        d3.m.volume = Some(Box::new(ms3));
+        let face = Target::Face { face: d3.m.volume.as_ref().unwrap().face_where(|p| (p[0] - l).abs() < 1e-9).expect("end") };
+        add_id(&mut d3, Item::Support(Support { id: 0, at: face, kind: SupportKind::Temperature { t: t1 } }));
+        let (_, k3) = crate::solids::tet::heat_time(&d3.m, &set(t0, tend, tend / 1000.0, 0.5, 10)).expect("slab 3D");
+        let nodes3 = &d3.m.volume.as_ref().unwrap().nodes;
+        let mid3 = { let (s, n) = nodes3.iter().zip(&k3.temps[4]).filter(|(p, _)| p[0].abs() < 1e-9).fold((0.0, 0.0), |a, (_, v)| (a.0 + v, a.1 + 1.0)); s / n };
+        v.push(check(55, "Slab with a sudden surface temperature, 20-node bricks, Crank–Nicolson", "Middle (T − T₁)/(T₀ − T₁) at κt/l² = 0.2", "ratio", series(kappa * k3.at[4] / (l * l), 0.0), (mid3 - t1) / (t0 - t1), 1e-4, src_cj));
+        // Through the step's own route (Solve with a Heat in Time step), backward Euler.
+        let mut d = slab2d(2);
+        add_id(&mut d, Item::Step(Step { kind: StepKind::HeatTime, duration: tend * 0.4, dt: tend * 0.4 / 800.0, theta: 1.0, start: Some(t0), increments: 4, time: vec![], ..Default::default() }));
+        let Ok(crate::Results::Heat(r)) = crate::solve_for(&d.m, None) else { panic!("slab step") };
+        let mid = at_heat(&r, [0.0, 0.005]);
+        v.push(check(55, "Slab with a sudden surface temperature, 6-node triangles, backward Euler (a Heat in Time step)", "Middle (T − T₁)/(T₀ − T₁) at κt/l² = 0.2", "ratio", series(0.2, 0.0), (mid - t1) / (t0 - t1), 5e-4, src_cj));
+    }
+    // ---- 2. A body cooling with a uniform temperature (lumped): a square plate with a very high
+    // conductivity (Biot number hL/k = 10⁻⁵), convection on every edge: T − T∞ = (T₀ − T∞)
+    // exp(−t/τ), τ = ρcV/hA.
+    let lumped = |k: f64| {
+        let (mut d, ids) = part(Analysis::Heat, 210e9, 0.3, vec![(Geom::rect(0.0, 0.0, 0.1, 0.1), false)]);
+        steel(&mut d);
+        d.m.materials[0].k = k;
+        for e in 0..4 {
+            edge_load(&mut d, ids[0], e, LoadKind::Convection { h: 20.0, t_inf: 293.15 });
+        }
+        d.m.mesh.size = 0.025;
+        d.m.mesh.order = 2;
+        d
+    };
+    let tau = 7850.0 * 440.0 * 0.1 * 0.1 / (20.0 * 0.4);
+    let src_lump = "Lumped capacity (Incropera and DeWitt, Fundamentals of Heat and Mass Transfer, §5.1): T − T∞ = (T₀ − T∞) e^(−t/τ), τ = ρcV/hA";
+    {
+        let d = lumped(1e5);
+        let ms = crate::mesh::mesh(&d.m).expect("plate");
+        let (r, kept) = heat::solve_time(&d.m, ms, &set(373.15, tau, tau / 400.0, 0.5, 1)).expect("cooling");
+        let mean = kept.temps[1].iter().sum::<f64>() / kept.temps[1].len() as f64;
+        v.push(check(55, "Plate cooling by convection, uniform temperature, Crank–Nicolson", "(T − T∞)/(T₀ − T∞) at t = τ", "ratio", (-1.0f64).exp(), (mean - 293.15) / 80.0, 1e-4, src_lump));
+        let stored = r.time.as_ref().expect("time").energy;
+        v.push(check(55, "Plate cooling by convection, uniform temperature, Crank–Nicolson", "Heat given up over ρcV(T₀ − T)", "ratio", 1.0, stored / (-7850.0 * 440.0 * 0.01 * d.m.thickness * 80.0 * (1.0 - (-1.0f64).exp())), 1e-4, src_lump));
+        // The orders of the two rules in time: the error at t = τ against the exponential, for
+        // Δt = τ/5, τ/10, τ/20 (the space error, about Bi = 10⁻⁵, far below).
+        for (th, want, name) in [(1.0, 1.0, "Backward Euler: order of the error in time"), (0.5, 2.0, "Crank–Nicolson: order of the error in time")] {
+            let ms = crate::mesh::mesh(&d.m).expect("plate");
+            let errs: Vec<f64> = [5.0, 10.0, 20.0].iter().map(|n| { let (_, k) = heat::solve_time(&d.m, ms.clone(), &set(373.15, tau, tau / n, th, 1)).expect("rate"); let mean = k.temps[1].iter().sum::<f64>() / k.temps[1].len() as f64; ((mean - 293.15) / 80.0 - (-1.0f64).exp()).abs() }).collect();
+            let order = (errs[1] / errs[2]).log2();
+            v.push(check(55, "Plate cooling by convection, Δt = τ/10 and τ/20", name, "ratio", want, order, 0.05, "Bathe, Finite Element Procedures (1996), §9.6: the trapezoidal rule (θ = ½) is second order, backward Euler (θ = 1) first"));
+        }
+    }
+    // ---- 3. The energy stored: an insulated bar heated through one end by a steady flux q for a
+    // time t holds qAt more (any θ: the time rules keep the integral of a steady load exactly).
+    {
+        let (mut d, ids) = part(Analysis::Heat, 210e9, 0.3, vec![(Geom::rect(0.0, 0.0, 0.1, 0.02), false)]);
+        steel(&mut d);
+        edge_load(&mut d, ids[0], 3, LoadKind::Flux { q: 5e4 });
+        d.m.mesh.size = 0.005;
+        let ms = crate::mesh::mesh(&d.m).expect("bar");
+        let (r, _) = heat::solve_time(&d.m, ms, &set(293.15, 60.0, 0.5, 0.5, 2)).expect("insulated bar");
+        let want = 5e4 * 0.02 * d.m.thickness * 60.0;
+        v.push(check(55, "Insulated bar heated by a flux at one end, 3-node triangles", "Heat stored ∫ρc(T − T₀)dV over q A t", "ratio", 1.0, r.time.as_ref().expect("time").energy / want, 1e-9, "Conservation of energy"));
+        let mut d3 = Doc::new(Model::new(Analysis::SolidHeat));
+        steel(&mut d3);
+        d3.m.volume = Some(Box::new(grid([10, 2, 2], 2, |q| [0.1 * q[0], 0.02 * q[1], 0.02 * q[2]]).expect("bar")));
+        let face = Target::Face { face: d3.m.volume.as_ref().unwrap().face_where(|p| p[0].abs() < 1e-9).expect("end") };
+        add_id(&mut d3, Item::Load(Load { case: 0, id: 0, at: face, kind: LoadKind::Flux { q: 5e4 } }));
+        let (r3, _) = crate::solids::tet::heat_time(&d3.m, &set(293.15, 60.0, 0.5, 1.0, 2)).expect("insulated bar 3D");
+        v.push(check(55, "Insulated bar heated by a flux at one end, 10-node tetrahedra", "Heat stored ∫ρc(T − T₀)dV over q A t", "ratio", 1.0, r3.time.as_ref().expect("time").energy / (5e4 * 0.02 * 0.02 * 60.0), 1e-9, "Conservation of energy"));
+        v.push(check(55, "Insulated bar heated by a flux at one end, 10-node tetrahedra", "Heat balance over the last time step (1 + imbalance)", "ratio", 1.0, 1.0 + r3.imbalance, 1e-9, "Conservation of energy: heat in = heat stored"));
+    }
+    // ---- 4. The steady limit: the heat sink (example) stepped in time for 40 of its slowest time
+    // constants reaches the steady solve.
+    {
+        let mut m = crate::examples::get("fin").expect("fin");
+        let steady = match crate::solve(&m) { Ok(crate::Results::Heat(r)) => r, _ => panic!("fin") };
+        let id = m.next;
+        m.next += 1;
+        m.steps.push(Step { id, name: "In time".into(), kind: StepKind::HeatTime, duration: 20000.0, dt: 100.0, theta: 1.0, start: Some(298.15), increments: 5, time: vec![], ..Default::default() });
+        let Ok(crate::Results::Heat(r)) = crate::solve_for(&m, None) else { panic!("fin in time") };
+        let worst = r.field("t").v.iter().zip(&steady.field("t").v).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+        v.push(check(55, "Heat sink stepped in time to 20 000 s, backward Euler", "Largest difference from the steady temperatures, over T∞ (1 + it)", "ratio", 1.0, 1.0 + worst / 298.15, 1e-6, "The steady state is the limit of the solution in time"));
+    }
+    // ---- 5. Thermal stress in 3D solids: a bar 0.4 × 0.05 × 0.05 m warmed 100 K. Free (held by
+    // symmetry on three faces): no stress, the end moves αΔT L. Held at both ends along its length,
+    // free across: σx = −EαΔT.
+    let (e, nu, al, dtw) = (210e9, 0.3, 12e-6, 100.0);
+    let bar = |ms: TetMesh, ends: bool| {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        let mt = &mut d.m.materials[0];
+        (mt.e, mt.nu, mt.alpha, mt.rho) = (e, nu, al, 0.0);
+        d.m.volume = Some(Box::new(ms));
+        let on = |d: &Doc, c: usize, x: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|p| (p[c] - x).abs() < 1e-9).expect("face") };
+        for c in 0..3 {
+            let f = on(&d, c, 0.0);
+            add_id(&mut d, Item::Support(Support { id: 0, at: f, kind: SupportKind::Symmetry }));
+        }
+        if ends {
+            let f = on(&d, 0, 0.4);
+            add_id(&mut d, Item::Support(Support { id: 0, at: f, kind: SupportKind::Symmetry }));
+        }
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Warming { dt: dtw } }));
+        match crate::solve_for(&d.m, None) { Ok(crate::Results::Solid(r)) => r, Ok(_) => panic!("not a solid"), Err(x) => panic!("warmed bar: {x}") }
+    };
+    let map = |q: [f64; 3]| [0.4 * q[0], 0.05 * q[1], 0.05 * q[2]];
+    let src_th = "Thermoelasticity: free thermal strain αΔT; held, σ = −EαΔT (Timoshenko and Goodier, Theory of Elasticity, §150)";
+    let names: [(&str, &str, &str); 4] = [
+        ("Bar warmed 100 K, free, 4-node tetrahedra", "Bar warmed 100 K, held at both ends, 4-node tetrahedra", "4"),
+        ("Bar warmed 100 K, free, 10-node tetrahedra", "Bar warmed 100 K, held at both ends, 10-node tetrahedra", "10"),
+        ("Bar warmed 100 K, free, 8-node bricks", "Bar warmed 100 K, held at both ends, 8-node bricks", "8"),
+        ("Bar warmed 100 K, free, 20-node bricks", "Bar warmed 100 K, held at both ends, 20-node bricks", "20"),
+    ];
+    for (free, held, kind) in names {
+        let ms = match kind { "4" => grid([8, 2, 2], 1, map), "10" => grid([8, 2, 2], 2, map), "8" => hex_grid([8, 2, 2], 1, map), _ => hex_grid([8, 2, 2], 2, map) }.expect("bar mesh");
+        let r = bar(ms.clone(), false);
+        v.push(check(55, free, "End movement αΔT L", "len", al * dtw * 0.4, r.field("ux").max, 1e-9, src_th));
+        v.push(check(55, free, "No stress: 1 + largest σvm/EαΔT", "ratio", 1.0, 1.0 + r.field("vm").max / (e * al * dtw), 1e-9, src_th));
+        let r = bar(ms, true);
+        v.push(check(55, held, "σx = −EαΔT", "stress", -e * al * dtw, r.field("sx").min, 1e-9, src_th));
+        v.push(check(55, held, "Equilibrium (1 + imbalance)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Equilibrium"));
+    }
+    // ---- 6. A free bar with a temperature linear through its depth (from a heat solve on the
+    // same mesh, 100 K across): no stress, and it bends to a curvature αΔT/h, the end rising
+    // αΔT L²/2h. Exact in quadratic elements and in bricks with incompatible modes.
+    let src_bend = "Thermoelasticity: a linear temperature leaves a free body unstressed, bent to curvature αΔT/h (Timoshenko and Goodier, Theory of Elasticity, §150)";
+    let (lb, hb) = (0.4f64, 0.05f64);
+    let mapb = |q: [f64; 3]| [lb * q[0], hb * q[1], 0.05 * q[2]];
+    for (name, ms) in [("Free bar, temperature linear through its depth, 10-node tetrahedra", grid([8, 2, 2], 2, mapb)), ("Free bar, temperature linear through its depth, 8-node bricks", hex_grid([8, 2, 2], 1, mapb)), ("Free bar, temperature linear through its depth, 20-node bricks", hex_grid([8, 2, 2], 2, mapb))] {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        let mt = &mut d.m.materials[0];
+        (mt.e, mt.nu, mt.alpha, mt.rho) = (e, nu, al, 0.0);
+        let ms = ms.expect("bar");
+        let origin = ms.nodes.iter().position(|p| p.iter().all(|c| c.abs() < 1e-12)).expect("origin");
+        let tip = ms.nodes.iter().position(|p| (p[0] - lb).abs() < 1e-12 && p[1].abs() < 1e-12 && p[2].abs() < 1e-12).expect("tip");
+        d.m.volume = Some(Box::new(ms));
+        let on = |d: &Doc, c: usize, x: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|p| (p[c] - x).abs() < 1e-9).expect("face") };
+        for (c, x, kind) in [(0, 0.0, SupportKind::Symmetry), (2, 0.0, SupportKind::Symmetry), (1, 0.0, SupportKind::Temperature { t: 393.15 }), (1, hb, SupportKind::Temperature { t: 293.15 })] {
+            let f = on(&d, c, x);
+            add_id(&mut d, Item::Support(Support { id: 0, at: f, kind }));
+        }
+        let r = crate::solids::tet::solve_pinned(&d.m, &[(999, vec![(origin, [None, Some(0.0), None])])]).expect("bent bar");
+        let rise = r.volume.disp[tip][1] - r.volume.disp[origin][1];
+        v.push(check(55, name, "No stress: 1 + largest σvm/Eα(100 K)", "ratio", 1.0, 1.0 + r.field("vm").max / (e * al * 100.0), 1e-8, src_bend));
+        v.push(check(55, name, "The end rises αΔT L²/2h", "len", al * 100.0 * lb * lb / (2.0 * hb), rise, 1e-8, src_bend));
+    }
+    // ---- 7. The thick cylinder with a radial temperature (a = 0.1, b = 0.2 m; 100 K hotter at the
+    // bore than outside, steady: logarithmic), held along its axis (plane strain). Timoshenko and
+    // Goodier, Theory of Elasticity, §150: σθ = αE/(1 − ν) r⁻² [(r² + a²)/(b² − a²) I(b) + I(r) − ΔT r²],
+    // I(r) = ∫ₐʳ ΔT r dr; σz = ν(σr + σθ) − EαΔT.
+    let (a, b, dta) = (0.1f64, 0.2f64, 100.0f64);
+    let lnba = (b / a).ln();
+    let ii = |r: f64| dta * ((r * r - a * a) / 2.0 - (r * r / 2.0 * (r / a).ln() - r * r / 4.0 + a * a / 4.0) / lnba);
+    let c0 = al * e / (1.0 - nu);
+    let hoop = |r: f64| { let dt = dta * (1.0 - (r / a).ln() / lnba); c0 / (r * r) * ((r * r + a * a) / (b * b - a * a) * ii(b) + ii(r) - dt * r * r) };
+    let radial = |r: f64| c0 / (r * r) * ((r * r - a * a) / (b * b - a * a) * ii(b) - ii(r));
+    let axial_a = nu * (radial(a) + hoop(a)) - e * al * dta;
+    let src_tg = "Timoshenko and Goodier, Theory of Elasticity (1970), §150: long thick cylinder, steady radial temperature, plane strain";
+    let ring3 = |n: [usize; 3]| hex_grid(n, 2, |q| { let (r, t) = (a + (b - a) * q[0], q[1] * std::f64::consts::FRAC_PI_2); [r * t.cos(), r * t.sin(), 0.02 * q[2]] }).expect("ring");
+    let cyl3 = |d: &mut Doc| {
+        let fin = |d: &Doc, r: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|p| ((p[0] * p[0] + p[1] * p[1]).sqrt() - r).abs() < 1e-9).expect("face") };
+        let on = |d: &Doc, c: usize, x: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|p| (p[c] - x).abs() < 1e-9).expect("face") };
+        let (fi, fo) = (fin(d, a), fin(d, b));
+        add_id(d, Item::Support(Support { id: 0, at: fi, kind: SupportKind::Temperature { t: 293.15 + dta } }));
+        add_id(d, Item::Support(Support { id: 0, at: fo, kind: SupportKind::Temperature { t: 293.15 } }));
+        for (c, x) in [(0, 0.0), (1, 0.0), (2, 0.0), (2, 0.02)] {
+            let f = on(d, c, x);
+            add_id(d, Item::Support(Support { id: 0, at: f, kind: SupportKind::Symmetry }));
+        }
+    };
+    let solid_doc = |ms: TetMesh| {
+        let mut d = Doc::new(Model::new(Analysis::Solid));
+        steel(&mut d);
+        (d.m.materials[0].e, d.m.materials[0].nu) = (e, nu);
+        d.m.volume = Some(Box::new(ms));
+        d
+    };
+    {
+        let mut d = solid_doc(ring3([12, 12, 1]));
+        cyl3(&mut d);
+        let Ok(crate::Results::Solid(r)) = crate::solve_for(&d.m, None) else { panic!("thick cylinder 3D") };
+        let name = "Thick cylinder, radial temperature, steady, 20-node bricks (thermal stress in 3D)";
+        v.push(check(55, name, "Hoop stress at the bore σθ(a)", "stress", hoop(a), at_solid(&r, "sy", [a, 0.0, 0.0]), 5e-3, src_tg));
+        v.push(check(55, name, "Hoop stress outside σθ(b)", "stress", hoop(b), at_solid(&r, "sy", [b, 0.0, 0.0]), 5e-3, src_tg));
+        v.push(check(55, name, "Axial stress at the bore σz(a) = ν(σr + σθ) − EαΔT", "stress", axial_a, at_solid(&r, "sz", [a, 0.0, 0.0]), 5e-3, src_tg));
+        v.push(check(55, name, "Equilibrium (1 + imbalance)", "ratio", 1.0, 1.0 + r.imbalance, 1e-9, "Equilibrium"));
+    }
+    // ---- 8. Heat and stress together: the bore of the same cylinder raised 100 K at t = 0 (from
+    // 293.15 K everywhere), the stress solved at each time kept. 2D plane strain, axisymmetric and
+    // 3D: at the steady limit each equals Timoshenko and Goodier; on the way the 3D solve and the 2D
+    // one give the same stress.
+    let q8 = (std::f64::consts::FRAC_PI_8).tan();
+    let coupled_step = |d: &mut Doc, duration: f64, dt: f64, keep: u32| { add_id(d, Item::Step(Step { kind: StepKind::Coupled, duration, dt, theta: 1.0, start: Some(293.15), increments: keep, time: vec![], ..Default::default() })); };
+    let plane_strain = || {
+        let ring = Geom::Poly { pts: vec![[a, 0.0], [b, 0.0], [0.0, b], [0.0, a]], bulge: vec![0.0, q8, 0.0, -q8] };
+        let (mut d, ids) = part(Analysis::Strain, e, nu, vec![(ring, false)]);
+        steel(&mut d);
+        (d.m.materials[0].e, d.m.materials[0].nu) = (e, nu);
+        edge_support(&mut d, ids[0], 0, SupportKind::Symmetry);
+        edge_support(&mut d, ids[0], 2, SupportKind::Symmetry);
+        edge_support(&mut d, ids[0], 3, SupportKind::Temperature { t: 293.15 + dta });
+        edge_support(&mut d, ids[0], 1, SupportKind::Temperature { t: 293.15 });
+        d.m.mesh.size = 0.006;
+        d.m.mesh.order = 2;
+        d
+    };
+    let src_seq = "Sequential heat and stress: the steady limit of the solution in time; Timoshenko and Goodier §150";
+    let (early, late) = (200.0, 6000.0);
+    let mid2d;
+    {
+        let mut d = plane_strain();
+        coupled_step(&mut d, early, 5.0, 4);
+        let Ok(crate::Results::Plane(r)) = crate::solve_for(&d.m, None) else { panic!("coupled 2D") };
+        mid2d = at(&r, "sy", [a, 0.0]);
+        let f = r.frames.as_ref().expect("frames");
+        v.push(check(55, "Heat and stress together, thick cylinder, plane strain: the times kept", "Frames kept (start and 4 times)", "ratio", 5.0, f.at.len() as f64, 0.0, "The step's settings"));
+        let mut d = plane_strain();
+        coupled_step(&mut d, late, 50.0, 2);
+        let Ok(crate::Results::Plane(r)) = crate::solve_for(&d.m, None) else { panic!("coupled 2D late") };
+        let name = "Heat and stress together, thick cylinder, plane strain 6-node triangles, steady limit";
+        v.push(check(55, name, "Hoop stress at the bore σθ(a)", "stress", hoop(a), at(&r, "sy", [a, 0.0]), 5e-3, src_seq));
+        v.push(check(55, name, "Hoop stress outside σθ(b)", "stress", hoop(b), at(&r, "sy", [b, 0.0]), 5e-3, src_seq));
+    }
+    {
+        let (mut d, ids) = part(Analysis::Axi, e, nu, vec![(Geom::rect(a, 0.0, b, 0.02), false)]);
+        steel(&mut d);
+        (d.m.materials[0].e, d.m.materials[0].nu) = (e, nu);
+        edge_support(&mut d, ids[0], 0, SupportKind::Symmetry);
+        edge_support(&mut d, ids[0], 2, SupportKind::Symmetry);
+        edge_support(&mut d, ids[0], 3, SupportKind::Temperature { t: 293.15 + dta });
+        edge_support(&mut d, ids[0], 1, SupportKind::Temperature { t: 293.15 });
+        d.m.mesh.size = 0.006;
+        d.m.mesh.order = 2;
+        coupled_step(&mut d, late, 50.0, 2);
+        let Ok(crate::Results::Plane(r)) = crate::solve_for(&d.m, None) else { panic!("coupled axi") };
+        let name = "Heat and stress together, thick cylinder, axisymmetric 6-node triangles, steady limit";
+        v.push(check(55, name, "Hoop stress at the bore σθ(a)", "stress", hoop(a), at(&r, "sz", [a, 0.01]), 5e-3, src_seq));
+        v.push(check(55, name, "Axial stress at the bore σz(a)", "stress", axial_a, at(&r, "sy", [a, 0.01]), 5e-3, src_seq));
+    }
+    {
+        let mut d = solid_doc(ring3([12, 12, 1]));
+        cyl3(&mut d);
+        coupled_step(&mut d, early, 5.0, 4);
+        let Ok(crate::Results::Solid(r)) = crate::solve_for(&d.m, None) else { panic!("coupled 3D") };
+        v.push(check(55, "Heat and stress together, thick cylinder at t = 200 s, 20-node bricks against plane strain", "Hoop stress at the bore σθ(a), the 2D solve as the reference", "stress", mid2d, at_solid(&r, "sy", [a, 0.0, 0.0]), 5e-3, "A prismatic solid held along its length is in plane strain: 2D and 3D solve the same problem"));
+        let mut d = solid_doc(ring3([12, 12, 1]));
+        cyl3(&mut d);
+        coupled_step(&mut d, late, 50.0, 2);
+        let Ok(crate::Results::Solid(r)) = crate::solve_for(&d.m, None) else { panic!("coupled 3D late") };
+        v.push(check(55, "Heat and stress together, thick cylinder, 20-node bricks, steady limit", "Hoop stress at the bore σθ(a)", "stress", hoop(a), at_solid(&r, "sy", [a, 0.0, 0.0]), 5e-3, src_seq));
+    }
+    v
+}
+
 pub fn not_verified() -> Vec<Gap> {
     vec![
         Gap { what: "The textbook convergence rate of 4-node tetrahedra", why: "On the same cylinder (2 to 16 elements through the wall) the largest error falls at 1.44, 1.65, 1.67 towards the textbook 2, the same as CalculiX's to the digits shown (0.10.26). Stiff in bending: use 10-node tetrahedra, the default." },
@@ -5234,10 +5532,12 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Solids drawn with the modelling tools and meshed by Gmsh", why: "Their 10-node tetrahedra are checked on generated meshes (benchmarks 28–30, 37); the meshing itself is done by Gmsh, a separate program, and is not checked here." },
         Gap { what: "Hexahedra beyond linear statics, frequencies and heat", why: "The 8- and 20-node bricks are checked in linear static solves, natural frequencies and steady heat conduction (benchmark 48, and against CalculiX). Yielding, large deformation, contact, explicit dynamics and assemblies refuse hexahedral meshes (0.11.2): the incompatible modes as built are for small strains only." },
         Gap { what: "Reduced integration of hexahedra", why: "Not built: the 20-node brick under 2 × 2 × 2 points has spurious zero-energy modes that need checks (and hourglass control for the 8-node one) first. Files asking for C3D8R or C3D20R are refused (0.11.2)." },
-        Gap { what: "Metal plasticity beyond its closed forms (0.11.7)", why: "Johnson–Cook and the back stresses (Prager, Armstrong–Frederick, Chaboche) are checked at a material point under cyclic uniaxial strain and stress and, monotonic, through the plane, 3D and large-movement solvers (benchmark 51). Not yet: cyclic loading through a solver (a part's or solid's steps do not follow one another), the temperature term with a solved temperature field (taken at the room temperature: T* = 0), back stresses in crushing in time (refused) and under large rotations (the small-strain return on Green's strain, as for the straight line). The rate factor in crushing in time is checked at one point, not on a whole crush." },
+        Gap { what: "Metal plasticity beyond its closed forms (0.11.7)", why: "Johnson–Cook and the back stresses (Prager, Armstrong–Frederick, Chaboche) are checked at a material point under cyclic uniaxial strain and stress and, monotonic, through the plane, 3D and large-movement solvers (benchmark 51). Not yet: cyclic loading through a solver (a part's or solid's steps do not follow one another), the temperature term with a solved temperature field (taken at the room temperature: T* = 0; heat and stress together, 0.11.10, is elastic), back stresses in crushing in time (refused) and under large rotations (the small-strain return on Green's strain, as for the straight line). The rate factor in crushing in time is checked at one point, not on a whole crush." },
         Gap { what: "Meshes of tetrahedra and hexahedra together", why: "Not read: a mesh with both, or with prisms or pyramids (a hex-dominant mesh), is refused with a message (0.11.2); transition elements are not built." },
         Gap { what: "20-node bricks with curved faces from Gmsh", why: "The bricks with mid-edge nodes on curved edges are checked on generated meshes (the thick cylinder and NAFEMS LE10, benchmark 48); the curved hexahedra Gmsh maps from modelled solids are checked only for positive Jacobians when read, not against a known answer." },
-        Gap { what: "Thermal stress in 3D solids", why: "Not solved: a temperature change, a held temperature, convection or heat on a 3D solid in stress is refused with a message (0.11.3); 2D parts solve their thermal stress (benchmarks), 3D solids their temperatures only." },
+        Gap { what: "Thermal stress in swept 3D solids, with contact, and beyond the linear solve", why: "From 0.11.10 meshed solids (4- and 10-node tetrahedra, 8- and 20-node bricks, assemblies) solve thermal stress in linear static steps (benchmark 55). A swept solid (a section extruded or revolved, wedge elements) still refuses it with a message (0.11.3), and so do contact, elastic-plastic, large-deformation and explicit steps with a temperature; orthotropic materials refuse thermal stress (isotropic expansion only). The accuracy card is not given with thermal strain: the recovery is built for mechanical loads." },
+        Gap { what: "Heat in time beyond constant properties and the consistent capacity (0.11.10)", why: "Benchmark 55 checks the generalized trapezoidal rule (backward Euler, Crank–Nicolson) on 2D, axisymmetric and 3D meshes against closed forms. Not built: properties that change with temperature, radiation, a lumped (diagonal) capacity, time steps that change during the run, and heat in time in swept solids (refused). Crank–Nicolson with a sudden change of a fixed temperature can show small decaying oscillations next to it when the time step is long against the elements (h²/κ); backward Euler does not." },
+        Gap { what: "Heat and stress together, two-way and beyond elasticity (0.11.10)", why: "Built: sequential, one way: the temperature at each time kept drives a linear static stress solve (benchmark 55, 2D, axisymmetric and 3D). Not built: the elastic-plastic or Johnson–Cook stress with the solved temperature (the elastic-plastic solve is for one load from the unloaded state, so a temperature history cannot be followed through yielding soundly yet; the step says so on the result), heat made by plastic work or friction, the movements changing the heat (two-way coupling), and mechanical loads that follow a curve in time (they are on, held, at every time). Each time kept is a full stress solve (the stiffness factorised again)." },
         Gap { what: "Several nonlinear steps on parts and solids", why: "Not solved: a part or solid is solved for one nonlinear step from the unloaded state, and a second step is refused with a message (0.11.3); loading then unloading, with the state carried over, is for frames only." },
         Gap { what: "Our hex mesher on swept solids that twist or change size along the sweep", why: "The layer fit is exact for translations and rotations (benchmark 49) and every element's Jacobian is checked; solids whose sections change shape or turn along a general path (a frustum, a twisted sweep) are not in the corpus, so the quality of their inner layers is not measured (0.11.4)." },
         Gap { what: "Our hex mesher on solids from the geometry engine, beyond the corpus", why: "The corpus (benchmark 49) is built in the engine with the same faces, loops and edges the geometry engine gives its extrusions and revolves; datum-cad's tests mesh the engine's own solids (block, L, cylinder, tube, elbow, plate, steps; the cone refused). Solids with free-form faces, several solids at once, and faces the mesher cannot cut into mapped patches are refused with the reason, never meshed otherwise." },
@@ -5639,6 +5939,17 @@ mod tests {
             let per = |x: (usize, usize, bool)| x.0 as f64 / x.1.max(1) as f64;
             assert!(got.2 && per(got) <= 1.5 * per(base) + 1.0, "{what}: {got:?} against {base:?}");
         }
+    }
+
+    /// Benchmark 55 alone (0.11.10), every row printed (`--nocapture`).
+    #[test]
+    fn heat_in_time_on_its_own() {
+        let rows = super::heat_in_time();
+        for r in &rows {
+            eprintln!("{} | {} | {:.6e} against {:.6e}, error {:.2e} (tolerance {:.0e})", r.name, r.quantity, r.result, r.reference, r.error, r.tolerance);
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+        assert_eq!(rows.len(), 47);
     }
 
     #[test]

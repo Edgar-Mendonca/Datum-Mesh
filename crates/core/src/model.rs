@@ -189,6 +189,10 @@ pub struct Material {
     pub k: f64,
     /// Thermal expansion (1/K).
     pub alpha: f64,
+    /// Specific heat (J/kg·K, 0.11.10): with the density, the heat a body stores as it warms (heat
+    /// in time); 0 = not known (heat in time refuses the material).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub cp: f64,
     /// Where the values come from.
     pub source: String,
     /// Plasticity (0.5.0): the slope of stress against plastic strain past yield (Pa); 0 for
@@ -221,7 +225,7 @@ impl Default for Material {
 
 impl Material {
     pub fn steel(id: u32) -> Material {
-        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield)".into(), hardening: 0.0, metal: None, elastic: None }
+        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, cp: 440.0, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield); EN 1993-1-2 §3.4.1.2 (specific heat at 20 °C, 439.8 J/kg·K)".into(), hardening: 0.0, metal: None, elastic: None }
     }
 }
 
@@ -861,6 +865,23 @@ pub enum StepKind {
     /// in time by central differences with lumped masses; the load follows `time` (its factor
     /// against time; none: on at once), solids may start moving (Velocity loads).
     Explicit,
+    /// Heat in time (0.11.10): transient conduction from a starting temperature, stepped by the
+    /// generalized trapezoidal rule (`theta`: 1 backward Euler, ½ Crank–Nicolson; Bathe §9.6) over
+    /// `duration` in steps of `dt`; heat loads and fixed temperatures follow `time` (their factor
+    /// against time, 1 held), `increments` the times kept. 2D heat, axisymmetric parts, meshed solids.
+    #[serde(rename = "heattime")]
+    HeatTime,
+    /// Heat and stress together (0.11.10): heat in time as above, and at each time kept the
+    /// temperatures drive a linear static stress solve (sequential, one way: the movements do not
+    /// change the heat). Plane, axisymmetric parts and meshed solids.
+    Coupled,
+}
+
+impl StepKind {
+    /// Steps solved in time from a starting temperature (0.11.10).
+    pub fn in_heat_time(self) -> bool {
+        matches!(self, StepKind::HeatTime | StepKind::Coupled)
+    }
 }
 
 /// An analysis step (0.4.0): a load, its factor, and how it is solved. Nonlinear steps carry on
@@ -901,6 +922,13 @@ pub struct Step {
     /// How the nonlinear solver works (0.10.3); None: its usual settings.
     #[serde(default)]
     pub solver: Option<SolverSettings>,
+    /// Heat in time (0.11.10): the weight of the end of each time step, from ½ (Crank–Nicolson,
+    /// second order) to 1 (backward Euler, first order, no oscillation).
+    pub theta: f64,
+    /// Heat in time (0.11.10): the starting temperature everywhere (K); None: the stress-free
+    /// temperature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<f64>,
 }
 
 impl Default for Step {
@@ -924,6 +952,8 @@ impl Default for Step {
             dt: 0.01,
             duration: 2.0,
             solver: None,
+            theta: 1.0,
+            start: None,
         }
     }
 }
@@ -1463,6 +1493,12 @@ impl Model {
             if !(st.dt.is_finite() && st.dt > 0.0 && st.duration.is_finite() && st.duration > 0.0) || st.duration / st.dt > 200_000.0 {
                 return Err("A time history needs a time step and a length above zero, and at most 200 000 steps.".into());
             }
+            if !(st.theta.is_finite() && (0.5..=1.0).contains(&st.theta)) {
+                return Err("Heat in time weighs the end of each time step from 0.5 (Crank–Nicolson) to 1 (backward Euler).".into());
+            }
+            if st.start.is_some_and(|t| !(t.is_finite() && t > 0.0)) {
+                return Err("The starting temperature is above absolute zero.".into());
+            }
         }
         for r in &self.mesh.refine {
             pos(r.size, "A local element size")?;
@@ -1560,7 +1596,7 @@ impl Model {
             if !(mt.nu > -1.0 && mt.nu < 0.5) {
                 return Err(format!("{}: Poisson's ratio must be between −1 and 0.5.", mt.name));
             }
-            for (v, w) in [(mt.rho, "density"), (mt.fy, "yield strength"), (mt.k, "conductivity"), (mt.hardening, "hardening")] {
+            for (v, w) in [(mt.rho, "density"), (mt.fy, "yield strength"), (mt.k, "conductivity"), (mt.cp, "specific heat"), (mt.hardening, "hardening")] {
                 if !(v.is_finite() && v >= 0.0) {
                     return Err(format!("{}: the {w} must be zero or more.", mt.name));
                 }
@@ -2088,6 +2124,12 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
         if !(st.dt.is_finite() && st.dt > 0.0 && st.duration.is_finite() && st.duration > 0.0) || st.duration / st.dt > 200_000.0 {
             st.dt = dd.dt;
             st.duration = dd.duration;
+        }
+        if !(st.theta.is_finite() && (0.5..=1.0).contains(&st.theta)) {
+            st.theta = dd.theta;
+        }
+        if st.start.is_some_and(|t| !(t.is_finite() && t > 0.0)) {
+            st.start = None;
         }
         if st.monitor.is_some_and(|id| !nodes.contains(&id)) {
             st.monitor = None;

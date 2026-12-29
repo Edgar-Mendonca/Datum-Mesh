@@ -1,7 +1,7 @@
 // Dialogs: materials, sections, a node at typed coordinates, and the help pages (shortcuts, getting
 // started, glossary), recovery and closing.
 import { For, Show, createSignal, createResource, lazy, Suspense } from "solid-js";
-import { Out, Material, Section, SectionShape, Props, LibMaterial, num } from "./api";
+import { Out, Material, Section, SectionShape, Props, num } from "./api";
 /** A section's properties in one table (0.10.4, frames/sections.rs `Table`). */
 type SecTable = { a: number; i: number; iy: number; z: number; zy: number; s: number | null; sy: number | null; r: number; ry: number; j: number; c: number; cy: number; notes: string[] };
 import { openDialog, closeDialog, act, call, out, setOut, model, sel, setSel, toast } from "./store";
@@ -69,6 +69,7 @@ export const materials = (focus?: number, tab?: "general" | "elastic" | "yield" 
             <Show when={mtab() === "heat"}>
               <F l="Conductivity" q="cond" v={mm().k} set={k => put({ k })} />
               <F l="Thermal expansion" q="expansion" v={mm().alpha} set={alpha => put({ alpha })} />
+              <F l="Specific heat" q="cp" v={mm().cp ?? 0} set={cp => put({ cp })} />
             </Show>
           </div>
           <Show when={!hasMetal(mm()) && !mm().elastic} fallback={<p class="muted small sscurve">{mm().elastic ? `${ELASTIC_WORD[mm().elastic!.model]}: the curve is the solver's own (Help › Verification, benchmark 52).` : "Johnson–Cook or back stresses: the curve is the solver's own (Help › Verification, benchmark 51)."}</p>}><SsCurve e={mm().e} fy={mm().fy} h={mm().hardening ?? 0} /></Show></div>
@@ -100,51 +101,8 @@ const SsCurve = (p: { e: number; fy: number; h: number }) => {
 };
 const fmtS = (v: number) => `${num(toU("stress", v), 3)} ${unit("stress")}`;
 
-/** Home › Materials › Library: metals and plastics from Datum Atlas, with sources. Adds the chosen
- * one to the model (and calls `added` with its id). */
-export const library = (added?: (id: number) => void) => openDialog(() => {
-  const [lib] = createResource(() => call<LibMaterial[]>("materials_library"));
-  const [q, setQ] = createSignal(""), [cur, setCur] = createSignal<string>("al-6061-t6");
-  const shown = () => (lib() ?? []).filter(x => `${x.name} ${x.family}`.toLowerCase().includes(q().toLowerCase()));
-  const families = () => [...new Set(shown().map(x => x.family))];
-  const m = () => (lib() ?? []).find(x => x.id === cur());
-  const use = async (forShapes: boolean) => {
-    const x = m(), mm = model(); if (!x || !mm) return;
-    const have = mm.materials.find(y => y.name === x.name);
-    let id = have?.id;
-    if (!have) {
-      const o = await act({ Add: { item: { Material: { id: 0, name: x.name, e: x.e, nu: x.nu, rho: x.rho, fy: x.fy, k: x.k, alpha: x.alpha, source: x.source } } } });
-      id = o?.created[0];
-    }
-    if (id === undefined) return;
-    if (forShapes) {
-      const m2 = model()!, ops = m2.shapes.filter(s => !s.hole).map(s => ({ Set: { item: { Shape: { ...s, material: id } } } })).concat(m2.members.map(b => ({ Set: { item: { Member: { ...b, material: id } } } })) as any);
-      if (ops.length) await act({ Batch: ops });
-    }
-    closeDialog();
-    added?.(id);
-  };
-  return (
-    <Dialog title="Materials library" wide help="materials">
-      <div class="mgr lib">
-        <div class="mlist"><input placeholder="Search: steel, 6061, nylon…" value={q()} onInput={e => setQ(e.currentTarget.value)} />
-          <Show when={lib()} fallback={<p class="muted">Loading…</p>}>
-            <For each={families()}>{f => <><small class="fam">{f}</small><For each={shown().filter(x => x.family === f)}>{x => <button classList={{ on: x.id === cur() }} onClick={() => setCur(x.id)} onDblClick={() => use(false)}>{x.name}</button>}</For></>}</For>
-          </Show></div>
-        <Show when={m()}>{x => <div class="form">
-          <h3>{x().name}</h3><p class="muted small">{x().family}</p>
-          <table class="vmini"><tbody>
-            <tr><td>Young's modulus E</td><td class="r">{fmt("modulus", x().e)}</td></tr><tr><td>Poisson's ratio ν</td><td class="r">{num(x().nu)}</td></tr>
-            <tr><td>Density</td><td class="r">{fmt("density", x().rho)}</td></tr><tr><td>Yield strength</td><td class="r">{x().fy ? fmt("stress", x().fy) : "— (brittle or not given)"}</td></tr>
-            <tr><td>Conductivity</td><td class="r">{fmt("cond", x().k)}</td></tr><tr><td>Thermal expansion</td><td class="r">{fmt("expansion", x().alpha)}</td></tr></tbody></table>
-          <p class="small"><b>Source:</b> {x().source}</p>
-          <p class="muted small">Typical values for the grade: E, density, conductivity and expansion are the middle of the usual range; the yield strength is its low end. Check them against your supplier's data before relying on a result.</p>
-          <p class="ibtns"><button class="btn pri" onClick={() => use(false)}>Add to the model</button><button class="btn" onClick={() => use(true)}>Add and use everywhere</button></p>
-        </div>}</Show>
-      </div>
-    </Dialog>
-  );
-});
+/** Home › Materials › Library (0.11.10: its own chunk, loaded when opened, to keep startup under budget). */
+export const library = (added?: (id: number) => void) => import("./library").then(k => k.library(added));
 
 const SHAPES: [SectionShape["kind"], string, [string, string][]][] = [
   ["rect", "Rectangle", [["b", "Width b"], ["h", "Depth h"]]], ["circle", "Round bar", [["d", "Diameter d"]]], ["tube", "Tube", [["d", "Outside diameter d"], ["t", "Wall t"]]],

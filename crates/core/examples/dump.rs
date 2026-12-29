@@ -14,6 +14,19 @@ fn main() {
         let m = examples::get(id).expect("example");
         json!({ "m": datum_core::solids::tet::for_window(&m), "path": null, "dirty": false, "undo": false, "redo": false, "created": [], "warnings": [] })
     };
+    // 0.11.10: heat in time (the heat sink, 2D; the pipe elbow's heat, 3D) and heat and stress
+    // together (the heated plate), each with its step.
+    let timed = |id: &str, kind: datum_core::model::StepKind, duration: f64, dt: f64| {
+        let mut m = examples::get(id).expect("example");
+        let sid = m.next;
+        m.next += 1;
+        m.steps.push(datum_core::model::Step { id: sid, name: "In time".into(), kind, duration, dt, increments: 6, start: Some(298.15), time: vec![], ..Default::default() });
+        m
+    };
+    let fintime = timed("fin", datum_core::model::StepKind::HeatTime, 600.0, 10.0);
+    let hotcoupled = timed("hotplate", datum_core::model::StepKind::Coupled, 300.0, 10.0);
+    let elbowtime = timed("elbowheat", datum_core::model::StepKind::HeatTime, 120.0, 10.0);
+    let outm = |m: &datum_core::model::Model| json!({ "m": datum_core::solids::tet::for_window(m), "path": null, "dirty": false, "undo": false, "redo": false, "created": [], "warnings": [] });
     // A fixed beam with no loads (0.1.1 drew a garbage deflected shape × 2e+299).
     let mut d = datum_core::doc::Doc::new(datum_core::model::Model::new(datum_core::model::Analysis::Frame));
     d.apply(datum_core::doc::Op::AddMember { from: [0.0, 0.0], to: [6.0, 0.0], kind: datum_core::model::MemberKind::Beam, section: None, material: None, z: [0.0; 2] }).unwrap();
@@ -122,6 +135,11 @@ fn main() {
         "lug": out("lug"),
         "fin": out("fin"),
         "hotplate": out("hotplate"),
+        "fintime": outm(&fintime),
+        "fintime_results": sent(&datum_core::solve_for(&fintime, None).unwrap()),
+        "hotcoupled": outm(&hotcoupled),
+        "hotcoupled_results": sent(&datum_core::solve_for(&hotcoupled, None).unwrap()),
+        "elbowtime_results": sent(&datum_core::solve_for(&elbowtime, None).unwrap()),
         "vessel": out("vessel"),
         "platform": out("platform"),
         "bracket3d": out("bracket3d"),

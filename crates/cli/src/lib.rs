@@ -91,6 +91,20 @@ pub fn summary(r: &Value) -> Value {
     if a.is_object() {
         out["accuracy"] = json!({ "estimated_error": a["eta"], "verdict": a["verdict"], "words": a["words"], "largest_at_m": a["at"], "balanced": a["balanced"], "target": a["target"], "passes": a["passes"], "reached": a["reached"], "note": a["note"] });
     }
+    // 0.11.10: heat in time, and heat and stress together: how it was stepped, the heat stored,
+    // and at each time kept the largest temperature (K) and, with the stress, the largest von Mises
+    // stress (Pa), from the frames the window plays.
+    let t = &r["time"];
+    if t.is_object() {
+        let f = &r["frames"];
+        let most = |v: &Value| -> Vec<f64> { v.as_array().map(|a| a.iter().map(|x| x.as_array().map_or(f64::NAN, |q| q.iter().filter_map(Value::as_f64).fold(f64::MIN, f64::max))).collect()).unwrap_or_default() };
+        let temps = if f["field"] == "t" { most(&f["v"]) } else { f["more"].as_array().and_then(|m| m.iter().find(|x| x["key"] == "t")).map_or(vec![], |x| most(&x["v"])) };
+        let mut o = json!({ "steps": t["steps"], "time_step_s": t["dt"], "theta": t["theta"], "start_K": t["start"], "length_s": t["duration"], "heat_stored_J": t["energy"], "times_s": f["at"], "largest_temperature_K": temps });
+        if f["field"] == "vm" {
+            o["largest_von_mises_Pa"] = json!(most(&f["v"]));
+        }
+        out["in_time"] = o;
+    }
     out
 }
 
@@ -332,6 +346,35 @@ mod tests {
         let err = s.run("apply", &json!({ "ops": bad }));
         assert!(err.is_err());
         assert_eq!(s.doc.m, before);
+    }
+
+    #[test]
+    fn a_solve_in_time_is_summed_up_at_every_time_kept() {
+        // 0.11.10: heat in time and heat and stress together, by command: the times kept and,
+        // at each, the largest temperature (and stress).
+        let mut s = Session::default();
+        s.run("new", &json!({ "example": "fin" })).unwrap();
+        let id = s.doc.m.next;
+        s.doc.m.next += 1;
+        s.doc.m.steps.push(datum_core::model::Step { id, name: "In time".into(), kind: datum_core::model::StepKind::HeatTime, duration: 600.0, dt: 10.0, increments: 6, start: Some(298.15), time: vec![], ..Default::default() });
+        let r = s.run("solve", &json!({})).unwrap();
+        let t = &r["in_time"];
+        assert_eq!(t["steps"], 60, "{r}");
+        assert_eq!(t["times_s"].as_array().map(Vec::len), Some(7), "{t}");
+        let temps: Vec<f64> = t["largest_temperature_K"].as_array().unwrap().iter().map(|x| x.as_f64().unwrap()).collect();
+        assert!(temps.len() == 7 && temps.iter().all(|x| *x <= 353.15 + 1e-3) && t["heat_stored_J"].as_f64().unwrap() > 0.0, "{t}");
+        assert!(t.get("largest_von_mises_Pa").is_none());
+        // Heat and stress together on the heated plate: the stress at each time too.
+        s.run("new", &json!({ "example": "hotplate" })).unwrap();
+        let id = s.doc.m.next;
+        s.doc.m.next += 1;
+        s.doc.m.steps.push(datum_core::model::Step { id, name: "In time".into(), kind: datum_core::model::StepKind::Coupled, duration: 300.0, dt: 10.0, increments: 3, time: vec![], ..Default::default() });
+        let r = s.run("solve", &json!({})).unwrap();
+        let vm = r["in_time"]["largest_von_mises_Pa"].as_array().unwrap();
+        assert_eq!(vm.len(), 4, "{r}");
+        // The hot edge is raised at once: a thermal shock at the start (σ near −EαΔT/(1 − ν) at
+        // that edge), easing as the heat spreads in.
+        assert!(vm.iter().all(|x| x.as_f64().unwrap() > 1e6) && vm[0].as_f64().unwrap() > vm[3].as_f64().unwrap(), "{r}");
     }
 
     #[test]

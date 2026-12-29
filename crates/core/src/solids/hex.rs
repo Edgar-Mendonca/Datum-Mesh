@@ -355,6 +355,98 @@ fn solve9(l: &[[f64; 9]; 9], b: [f64; 9]) -> [f64; 9] {
 /// Engineering strains (xx, yy, zz, γxy, γyz, γzx) at point `x` of the element, from its node
 /// movements `d` (3 per node) and, for incompatible modes, X (α = −X d).
 pub fn strain(xyz: &[[f64; 3]], modes: Option<&[f64]>, d: &[f64], x: [f64; 3]) -> [f64; 6] {
+    strain_a0(xyz, modes, d, x, None)
+}
+
+/// 0.11.10: thermal strain in an isotropic brick. The load ∫ Bᵀ σ₀ dV for the free thermal
+/// strain ε₀ = α ΔT (1, 1, 1, 0, 0, 0), σ₀ = (3λ + 2μ) α ΔT on the normal components, with αΔT
+/// given at the nodes (`eps`) and interpolated; for the 8-node brick with incompatible modes
+/// the modes take their share too and are condensed with it (Wilson, Taylor, Doherty and Ghaboussi
+/// 1973; Taylor, Beresford and Wilson 1976): f = f_d − K_dα K_αα⁻¹ f_α, and the modes
+/// α = K_αα⁻¹ f_α − X d, the first part returned as `a0`.
+pub fn thermal(xyz: &[[f64; 3]], lam: f64, mu: f64, eps: &[f64], modes: bool) -> Result<(Vec<f64>, Option<[f64; 9]>), String> {
+    let nd = xyz.len();
+    let n = 3 * nd;
+    let modes = modes && nd == 8;
+    let bulk = 3.0 * lam + 2.0 * mu;
+    let (inv0, det0) = {
+        let (_, d) = shape(nd, [0.0; 3]);
+        let (_, det, inv) = jac(xyz, &d);
+        (inv, det)
+    };
+    let mut fd = vec![0.0; n];
+    let mut fa = [0.0f64; 9];
+    let mut kaa = [[0.0f64; 9]; 9];
+    let mut kad = vec![0.0f64; 9 * n];
+    for (x, w) in rule(nd) {
+        let (g, nn, det) = grads(xyz, x);
+        if !(det > 0.0) {
+            return Err(inside_out());
+        }
+        let w = w * det;
+        let s0 = bulk * nn.iter().zip(eps).map(|(a, b)| a * b).sum::<f64>() * w;
+        for i in 0..nd {
+            for c in 0..3 {
+                fd[3 * i + c] += g[i][c] * s0;
+            }
+        }
+        if modes {
+            let gm = mode_grads(&inv0, det0, det, x);
+            for p in 0..3 {
+                for c in 0..3 {
+                    fa[3 * p + c] += gm[p][c] * s0;
+                }
+                for q in 0..3 {
+                    let b = block(gm[p], gm[q], lam, mu);
+                    for a in 0..3 {
+                        for c in 0..3 {
+                            kaa[3 * p + a][3 * q + c] += w * b[a][c];
+                        }
+                    }
+                }
+                for j in 0..nd {
+                    let b = block(gm[p], g[j], lam, mu);
+                    for a in 0..3 {
+                        for c in 0..3 {
+                            kad[(3 * p + a) * n + 3 * j + c] += w * b[a][c];
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if !modes {
+        return Ok((fd, None));
+    }
+    let l = chol9(&kaa).ok_or_else(|| "An 8-node element's internal modes could not be condensed (the element is degenerate); remesh it.".to_string())?;
+    let a0 = solve9(&l, fa);
+    for c in 0..n {
+        fd[c] -= (0..9).map(|r| kad[r * n + c] * a0[r]).sum::<f64>();
+    }
+    Ok((fd, Some(a0)))
+}
+
+/// Stresses at the nodes of an isotropic brick with a free thermal strain αΔT given at its nodes
+/// (`eps`), σ = D (ε − ε₀), from the 2 × 2 × 2 Gauss points as `nodal_stress` (0.11.10).
+pub fn nodal_stress_thermal(xyz: &[[f64; 3]], lam: f64, mu: f64, modes: Option<&[f64]>, a0: Option<&[f64; 9]>, d: &[f64], eps: &[f64]) -> Vec<[f64; 6]> {
+    let bulk = 3.0 * lam + 2.0 * mu;
+    let at: Vec<[f64; 6]> = gauss(2)
+        .into_iter()
+        .map(|(x, _)| {
+            let (nn, _) = shape(xyz.len(), x);
+            let e0 = nn.iter().zip(eps).map(|(a, b)| a * b).sum::<f64>();
+            let mut s = stress(lam, mu, strain_a0(xyz, modes, d, x, a0));
+            for v in s.iter_mut().take(3) {
+                *v -= bulk * e0;
+            }
+            s
+        })
+        .collect();
+    extrapolate(xyz.len(), &at)
+}
+
+/// Strains as `strain`, the modes α = a0 − X d (0.11.10: `a0` from a thermal strain; none: 0).
+pub fn strain_a0(xyz: &[[f64; 3]], modes: Option<&[f64]>, d: &[f64], x: [f64; 3], a0: Option<&[f64; 9]>) -> [f64; 6] {
     let nd = xyz.len();
     let (g, _, det) = grads(xyz, x);
     let mut e = [0.0; 6];
@@ -371,7 +463,7 @@ pub fn strain(xyz: &[[f64; 3]], modes: Option<&[f64]>, d: &[f64], x: [f64; 3]) -
     }
     if let Some(xm) = modes {
         let n = 3 * nd;
-        let alpha: Vec<f64> = (0..9).map(|r| -(0..n).map(|c| xm[r * n + c] * d[c]).sum::<f64>()).collect();
+        let alpha: Vec<f64> = (0..9).map(|r| a0.map_or(0.0, |a| a[r]) - (0..n).map(|c| xm[r * n + c] * d[c]).sum::<f64>()).collect();
         let (_, d0) = shape(nd, [0.0; 3]);
         let (_, det0, inv0) = jac(xyz, &d0);
         let gm = mode_grads(&inv0, det0, det, x);

@@ -48,6 +48,14 @@ pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
         let ex = crate::solids::tet::Ex { duration: st.duration, dt: st.dt, curve: st.time.clone() };
         return crate::solids::tet::solve_explicit(&mm, &ex).map(Results::Solid);
     }
+    if let Some(st) = m.steps.iter().find(|s| s.kind.in_heat_time()) {
+        // Heat in time, and heat and stress together (0.11.10): a step on its own.
+        if m.steps.len() > 1 {
+            return Err("A step in time (heat in time, or heat and stress together) stands on its own: make it the only step (Solve › Steps).".into());
+        }
+        let mm = cases::scale(&cases::select(m, st.load.or(which))?, st.factor)?;
+        return if st.kind == StepKind::HeatTime { crate::solids::transient::heat_in_time(&mm, st) } else { crate::solids::transient::coupled(&mm, st) };
+    }
     if let Some(st) = m.steps.iter().find(|s| matches!(s.kind, StepKind::Spectrum | StepKind::History)) {
         if m.steps.len() > 1 {
             return Err("A dynamic step (response spectrum or time history) stands on its own: make it the only step (Solve › Steps).".into());
@@ -232,6 +240,7 @@ fn frame(m: &Model, which: Option<Which>) -> Result<Results, String> {
         at: crate::engine::frames::pick(points.len()).iter().map(|&k| points[k].1).collect(),
         disp: crate::engine::frames::pick(points.len()).iter().map(|&k| c.results(m, &points[k].2, &base, Stats::default(), vec![]).members.iter().flat_map(|mr| mr.d.iter().map(|d| [d[0] as f32, d[1] as f32, 0.0])).collect()).collect(),
         v: vec![],
+        more: vec![],
     });
     Ok(Results::Frame(r))
 }
@@ -328,7 +337,7 @@ fn space(m: &Model, which: Option<Which>) -> Result<Results, String> {
     for &k in &keep {
         disp.push(c.results(m, &points[k].2, &base, Stats::default(), vec![])?.members.iter().flat_map(|mr| mr.d.iter().map(|d| [d[0] as f32, d[1] as f32, d[2] as f32])).collect());
     }
-    r.frames = Some(crate::engine::frames::Frames { what: "load", field: "", at: keep.iter().map(|&k| points[k].1).collect(), disp, v: vec![] });
+    r.frames = Some(crate::engine::frames::Frames { what: "load", field: "", at: keep.iter().map(|&k| points[k].1).collect(), disp, v: vec![], more: vec![] });
     Ok(Results::Space(r))
 }
 
@@ -349,7 +358,7 @@ fn dynamic(m: &Model, which: Option<Which>, st: &Step) -> Result<Results, String
                 let zero = vec![0.0; s.k().n];
                 let disp = samples.iter().map(|(_, u)| s.results(u, &zero, 0.0).members.iter().flat_map(|mr| mr.d.iter().map(|d| [d[0] as f32, d[1] as f32, 0.0])).collect()).collect();
                 let mut r = r;
-                r.frames = Some(crate::engine::frames::Frames { what: "time", field: "", at: samples.iter().map(|x| x.0).collect(), disp, v: vec![] });
+                r.frames = Some(crate::engine::frames::Frames { what: "time", field: "", at: samples.iter().map(|x| x.0).collect(), disp, v: vec![], more: vec![] });
                 (r, info)
             };
             r.warnings.extend(info.warnings.iter().cloned());
@@ -364,7 +373,7 @@ fn dynamic(m: &Model, which: Option<Which>, st: &Step) -> Result<Results, String
                 let zero = vec![0.0; s.k().n];
                 let disp = samples.iter().map(|(_, u)| s.results(u, &zero, 0.0).members.iter().flat_map(|mr| mr.d.iter().map(|d| [d[0] as f32, d[1] as f32, d[2] as f32])).collect()).collect();
                 let mut r = r;
-                r.frames = Some(crate::engine::frames::Frames { what: "time", field: "", at: samples.iter().map(|x| x.0).collect(), disp, v: vec![] });
+                r.frames = Some(crate::engine::frames::Frames { what: "time", field: "", at: samples.iter().map(|x| x.0).collect(), disp, v: vec![], more: vec![] });
                 (r, info)
             };
             r.warnings.extend(info.warnings.iter().cloned());

@@ -28,6 +28,16 @@ pub struct Frames {
     pub disp: Vec<Vec<[f32; 3]>>,
     /// For each frame, the colour value at the drawn points (empty without a field).
     pub v: Vec<Vec<f32>>,
+    /// 0.11.10: more values at each frame (heat and stress together: the temperature `t`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<FrameField>,
+}
+
+/// A value at the drawn points for each frame (0.11.10).
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct FrameField {
+    pub key: &'static str,
+    pub v: Vec<Vec<f32>>,
 }
 
 /// Which of `n` snapshots to keep: all of them up to `MAX`, else evenly spread, with the first and last.

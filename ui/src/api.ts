@@ -10,6 +10,8 @@ export const listen = (e: string, f: (p: any) => void) => window.__TAURI__?.even
 export type Pt = [number, number];
 export type Analysis = "frame" | "stress" | "strain" | "heat" | "axi" | "space" | "solid" | "solidheat";
 /** 3D solids, for stress or for heat (0.3.4). */
+/** 0.11.10: a swept 3D solid (a section extruded or revolved, not meshed): no thermal stress or heat in time. */
+export const isSwept = (m?: Model | null) => m?.analysis === "solid" && !m.volume && !m.parts?.length && !!m.shapes.length;
 export const isSolidA = (a?: string) => a === "solid" || a === "solidheat";
 /** Frames and trusses: in the plane, or in space (0.2.4). */
 export const isFrame = (a?: Analysis) => a === undefined || a === "frame" || a === "space";
@@ -20,7 +22,7 @@ export type SectionShape =
   | { kind: "i"; h: number; b: number; tw: number; tf: number; r?: number } | { kind: "channel"; h: number; b: number; tw: number; tf: number }
   | { kind: "angle"; h: number; b: number; t: number } | { kind: "custom"; a: number; i: number; c: number; iy?: number; j?: number };
 export interface Section { id: number; name: string; shape: SectionShape }
-export interface Material { id: number; name: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; source: string; hardening?: number; elastic?: Elastic }
+export interface Material { id: number; name: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; cp?: number; source: string; hardening?: number; elastic?: Elastic }
 /** A material's elastic model (0.11.7, `solids/elastic.rs`); none: isotropic with E and ν. SI. */
 export type Elastic =
   | { model: "orthotropic"; e1: number; e2: number; e3: number; nu12: number; nu13: number; nu23: number; g12: number; g13: number; g23: number }
@@ -64,10 +66,10 @@ export interface ComboRule { g_unfav: number; g_fav: number; q: number; strength
 export interface Combo { id: number; name: string; parts: { case: number; f: number }[]; auto?: boolean }
 export type Which = { on: "case"; id: number } | { on: "combo"; id: number };
 /** An analysis step (0.4.0). */
-export type StepKind = "linear" | "newton" | "arc" | "spectrum" | "history" | "large" | "largeplastic" | "explicit";
+export type StepKind = "linear" | "newton" | "arc" | "spectrum" | "history" | "large" | "largeplastic" | "explicit" | "heattime" | "coupled";
 /** A nonlinear step's solver settings (0.10.3). */
 export interface SolverSettings { tol: number; max_iter: number; max_increments: number; min_step: number; grow: boolean }
-export interface Step { solver?: SolverSettings | null; id: number; name: string; kind: StepKind; load: Which | null; factor: number; increments: number; pieces: number; monitor: number | null; along: [number, number, number]; spectrum: [number, number][]; damping: number; modes: number; cqc: boolean; time: [number, number][]; ground: boolean; dt: number; duration: number }
+export interface Step { solver?: SolverSettings | null; id: number; name: string; kind: StepKind; load: Which | null; factor: number; increments: number; pieces: number; monitor: number | null; along: [number, number, number]; spectrum: [number, number][]; damping: number; modes: number; cqc: boolean; time: [number, number][]; ground: boolean; dt: number; duration: number; theta?: number; start?: number | null }
 /** A dynamic solution (0.4.2): a spectrum's modes, or a time history's record. */
 export interface ModeRow { f: number; period: number; sa: number; gamma: number; mass: number; share: number }
 export interface DynInfo { kind: "spectrum" | "history"; modes: ModeRow[]; total_mass: number; share: number; combined: string; node: number; t: number[]; ux: number[]; uy: number[]; uz: number[]; peak_t: number; peak: number[]; steps: number; notes: string[] }
@@ -144,7 +146,9 @@ export interface PlaneResults { kind: "plane"; /** 0.10.22: why the balance was 
 /** An elastic-plastic solve's record (0.5.0). */
 export interface PartPath { load: number[]; umax: number[]; peeq: number[]; first_yield: number | null; reached: boolean; iterations: number; /** Faces moved by set amounts (0.7.4): the force they take (N). */ force?: number[] }
 export interface Flow { id: number; q: number }
-export interface HeatResults { kind: "heat"; mesh: Mesh; draw: [number, number, number][]; fields: Field[]; elem: Field[]; supports: Flow[]; loads: Flow[]; imbalance: number; stats: SolveStats; warnings: string[] }
+/** 0.11.10: how heat in time was stepped; `stored` is the heat going into storage over the last time step (W). */
+export interface TimeInfo { steps: number; dt: number; theta: number; start: number; duration: number; energy: number; stored: number }
+export interface HeatResults { kind: "heat"; mesh: Mesh; draw: [number, number, number][]; fields: Field[]; elem: Field[]; supports: Flow[]; loads: Flow[]; imbalance: number; stats: SolveStats; warnings: string[]; time?: TimeInfo }
 /** 3D frames (0.2.4): six movements per node, forces along and moments about both section axes. */
 export type P3 = [number, number, number];
 export interface SpaceMember { id: number; length: number; x: number[]; n: number[]; vy: number[]; vz: number[]; t: number[]; my: number[]; mz: number[]; d: P3[]; stress: number; util: number; axes: [P3, P3, P3] }
@@ -175,7 +179,7 @@ export interface SolidResults {
 }
 export type Results = (FrameResults & { kind: "frame" }) | PlaneResults | HeatResults | SpaceResults | SolidResults | SolidHeatResults;
 export type PartResults = PlaneResults | HeatResults;
-export interface LibMaterial { id: string; name: string; family: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; source: string }
+export interface LibMaterial { id: string; name: string; family: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; cp: number; source: string }
 
 // ---------- results on the wire ----------
 /** Long arrays arrive packed as base64 (`crates/core/src/wire.rs`): `{$f32 | $u32, w}`; this
