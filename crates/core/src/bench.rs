@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 56;
-pub const ROWS_AT_LEAST: usize = 766 + 47 + 73;
+pub const BENCHMARKS: u32 = 58;
+pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 174;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3565,6 +3565,7 @@ pub fn run() -> Vec<Check> {
     v.extend(geometry_foundations());
     v.extend(heat_in_time());
     v.extend(geometry_sketcher());
+    v.extend(geometry_brep());
     v
 }
 
@@ -3850,6 +3851,22 @@ pub fn geometry_foundations() -> Vec<Check> {
 /// constraints. The rows are the engine's own (`datum_geo::sketch_verification`).
 pub fn geometry_sketcher() -> Vec<Check> {
     datum_geo::sketch_verification().into_iter().map(|r| check(56, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
+}
+
+/// Benchmark 58 (0.11.11): our own geometry engine's boundary representation (`crates/geo`,
+/// stage G3): the Euler characteristic V − E + F − R = 2(S − H) of every primitive and of solids
+/// with a hole through them, and their elements counted by hand; the validity checker passing
+/// them all and naming the fault on solids broken on purpose (an open shell, a face inside out, a
+/// corner off its edges, a loop run backwards, two boxes sharing a corner, a broken link); each
+/// Euler operator undone by its inverse; volumes, areas, centroids and moments of inertia of the
+/// box, cylinder, cone, frustum, sphere, torus, prisms of sketch regions (a plate with a hole, a
+/// slot) and solids of revolution of sketch regions (a tube, a stepped shaft, a torus, a cone)
+/// against closed forms, by the divergence theorem over the exact faces; display meshes
+/// watertight with their volumes within the chord tolerance; STEP files written and read back
+/// with the same topology, volume and names; and the lasting names of faces and edges unchanged
+/// when the dimensions change. The rows are the engine's own (`datum_geo::brep_verification`).
+pub fn geometry_brep() -> Vec<Check> {
+    datum_geo::brep_verification().into_iter().map(|r| check(58, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
 }
 
 /// Benchmark 52 (0.11.7): rubber models and orthotropic elasticity. Rubber: each model's
@@ -5549,6 +5566,7 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "The effectivity of the estimate on singular problems", why: "Benchmark 53 measures the estimate against true errors on smooth problems (Lamé, the plate with a hole): θ within 10 to 30 %. At a sharp inside corner the true error converges slower than h^p and the patch recovery is not superconvergent there; the card says when most of the error sits in a few elements, but its effectivity there is not measured." },
         Gap { what: "The incompatible-mode brick against CalculiX's C3D8I", why: "Their movements agree to rounding on regular meshes and by 4e-4 on a distorted one (the modes can be corrected for distortion in more than one published way; Datum Mesh's passes the patch test on distorted patches, benchmark 48). Their natural frequencies differ by 0.02 to 0.3 % even on a regular mesh, which is recorded, not resolved (docs/verification/calculix.md); Datum Mesh's are checked against a bar's exact frequencies (benchmark 48)." },
         Gap { what: "Our own geometry engine (benchmark 54) in use", why: "Stage G1 only: its curves, surfaces, projections and closed-form intersections are checked against closed forms, but nothing in the window or the meshers uses it yet (the sketcher, the solids and the Booleans are later stages), and the geometry in use is still the adapted engine. NURBS degree elevation, intersections of trimmed faces, of cones and tori, and of NURBS surfaces are not built. Projections onto NURBS and ellipses start from the nearest of a few samples in each knot span and then follow Newton's method, so they find a nearest point near the best sample: on a strongly curved piece that can be a local, not the global, nearest point; this is checked only on the rows' cases." },
+        Gap { what: "Our own boundary representation (benchmark 58) in use", why: "Stage G3: solids made by Euler operators (prisms and solids of revolution of sketch regions, and the box, cylinder, cone, sphere and torus), checked, measured, meshed for display and written as STEP, each against closed forms, but not used by the window or the meshers yet (G4 wires it in). Not built: Booleans, blends, revolving a region with holes, reading STEP files of other programs (the reader takes the entities we write). Display meshes of doubly curved faces (spheres, tori, curves turned about an axis) are watertight and within the chord tolerance but have more, and thinner, triangles than they need. Faces on NURBS surfaces are integrated by Gauss rules that are not exact for a rational integrand (about 4e-10 on the revolved ellipse). Our STEP files and the old engine's, meshed by Gmsh side by side, are a test that needs Gmsh (crates/cad/tests/brep_engines.rs), not a row of this report." },
     ]
 }
 

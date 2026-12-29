@@ -28,7 +28,7 @@ pub mod tools;
 pub mod verify;
 
 pub use cons::{Ent, Kind};
-pub use regions::{regions, Region};
+pub use regions::{regions, LoopPiece, Region};
 pub use solve::Report;
 
 use crate::basics::{v2, Vec2};

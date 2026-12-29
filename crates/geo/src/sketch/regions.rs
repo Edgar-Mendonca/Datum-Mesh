@@ -23,6 +23,28 @@ pub struct Region {
     pub area: f64,
     pub material: bool,
     pub curves: Vec<usize>,
+    /// The loops exactly, outer first (anticlockwise) then the holes (clockwise), each as its
+    /// pieces in order: what a prism or a solid of revolution is built from.
+    pub loops: Vec<Vec<LoopPiece>>,
+}
+
+/// A piece of a region's loop: the part of curve `curve` (`seg`) from parameter `t0` to `t1`
+/// (t0 < t1), run forwards (t0 to t1) or backwards.
+#[derive(Clone, Debug)]
+pub struct LoopPiece {
+    pub seg: Seg,
+    pub t0: f64,
+    pub t1: f64,
+    pub forward: bool,
+    pub curve: usize,
+}
+
+impl LoopPiece {
+    /// Where the piece starts and ends as it is run.
+    pub fn ends(&self) -> (Vec2, Vec2) {
+        let (a, b) = (self.seg.point(self.t0), self.seg.point(self.t1));
+        if self.forward { (a, b) } else { (b, a) }
+    }
 }
 
 struct Piece {
@@ -289,12 +311,16 @@ pub fn regions(sk: &Sketch) -> Vec<Region> {
             let depth = faces.iter().filter(|&&g| cycles[g].group != c.group && inside(g, p)).count();
             let mut curves: Vec<usize> = c.edges.iter().map(|e| pieces[e.0].curve).collect();
             curves.dedup();
+            let exact = |cy: &Cycle| -> Vec<LoopPiece> { cy.edges.iter().map(|&(pi, forward)| { let p = &pieces[pi]; LoopPiece { seg: p.seg.clone(), t0: p.t0, t1: p.t1, forward, curve: p.curve } }).collect() };
+            let mut loops = vec![exact(c)];
+            loops.extend(holes[f].iter().map(|&h| exact(&cycles[h])));
             Region {
                 outer: c.poly.clone(),
                 holes: holes[f].iter().map(|&h| cycles[h].poly.clone()).collect(),
                 area: c.area + holes[f].iter().map(|&h| cycles[h].area).sum::<f64>(),
                 material: depth % 2 == 0,
                 curves,
+                loops,
             }
         })
         .collect()
