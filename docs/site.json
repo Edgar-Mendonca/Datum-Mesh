@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.11: mixed elements for nearly incompressible materials, beams joined to solids, and our own solid structure with STEP export (the third stage of our own geometry engine)",
     "0.11.10: heat in time and heat and stress solved together, thermal stress in meshed 3D solids, and our own sketcher (the second stage of our own geometry engine)",
     "0.11.9: an accuracy card on every static result (estimated error, verdict, where it is largest), refinement to a target error for 2D parts, stresses kept apart where materials meet, and the first stage of our own geometry engine",
     "0.11.8: the new material models on the ribbon: Materials › Elastic Model… and Metal Plasticity…",
@@ -89,11 +90,10 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.11–0.11.12",
-      "title": "Coupled fields and our own geometry engine takes shape",
+      "v": "0.11.12",
+      "title": "Features on our own geometry engine",
       "when": "Next",
       "items": [
-        "0.11.11 Mixed elements; beams and plates joined to solids; our own solid structure and STEP export (G3)",
         "0.11.12 Job queue and Python; extrude, revolve, cut, hole and patterns on our own engine (G4)"
       ]
     },

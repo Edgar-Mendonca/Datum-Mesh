@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.11.11 — 2026-12-29
+
+Nearly incompressible materials without locking, beams joined to solids, and the third stage of our own geometry engine: its solid structure. Two new benchmarks (57 and 58, 236 checks).
+
+- **Mixed elements (Mesh › Formulation).** Elements that carry a pressure as well as the movement, so materials with Poisson's ratio near ½ (rubber, soft tissue, plastic flow) no longer lock and read too stiff: 6-node triangles in plane strain and axisymmetric parts, 10-node tetrahedra, and 8- and 20-node bricks, each with its pressure condensed inside the element (Bathe §4.4.3). Automatic (the default) uses them when a material has ν ≥ 0.49; Mixed and Displacement choose. A new result, Pressure (mixed elements). Linear static and natural frequencies; other steps keep displacement elements and say so. **Existing linear models with ν ≥ 0.49 now give different, better results.**
+- **Beams joined to solids (Supports & Loads › Beam to a Point).** A beam between two reference points, each tied to a face of a meshed solid by rigid or distributing coupling, so one model can be part beam and part solid. Its end forces and stress are in its card, the tree and the results page; it is drawn in the 3D view.
+- **Our own geometry engine, stage G3: the solid structure** (`crates/geo`, written from the methods). Solids of faces, edges and points joined by half-edges and built only by Euler operators; a checker that names every fault (open edges, faces inside out, edges off their surfaces) instead of failing; faces and edges with lasting names that survive a change of size; volume, area, centre and inertia from the exact surfaces; display meshes that close; STEP files written and read back. Boxes, cylinders, cones, spheres, tori, and prisms and solids of revolution from the sketcher's regions. The window does not use it yet (that comes with extrude and revolve, G4). For the same six solids, the old engine and ours give the same faces, edges and points, and Gmsh meshes both STEP files to the same volume.
+- **Benchmark 57 (62 checks):** patch tests of every mixed element; Lamé's thick cylinder with ν = 0.4999 in plane strain, axisymmetric and 3D (bore growth, hoop stress, pressure, balance); the locking of ordinary elements shown as a ratio; a block under its own weight; Cook's membrane; a cantilever half solid and half beam against the beam formula, both couplings.
+- **Benchmark 58 (174 checks):** the Euler characteristic and validity of every solid; faults found and named on solids broken on purpose; each Euler operator undone by its inverse; volumes, areas, centres and inertias against closed forms (largest error 3e-15); watertight display meshes converging to the exact volume; STEP round trips; lasting names after a change of size.
+- **Command line and MCP:** the `solve` summary has `mixed` and `beams` entries.
+
+Fixed while testing: a false "supports barely hold" warning on nearly incompressible models; the solve summary called bricks "tetrahedra" with mixed elements; tiny round-off shown as forces in a beam's card.
+
+Not built or not verified: a plate or shell edge tied to a solid; loads along a joined beam, its shear deformation and large rotation; mixed elements in nonlinear, large-deformation and explicit steps and in swept solids; a continuous-pressure element; the 8-node brick's possible checkerboard pressure; frequencies with mixed elements; Cook's membrane reference value quoted from the literature, not re-checked here; revolving a sketch region with holes, part turns, Booleans and blends in our geometry engine.
+
 ## 0.11.10 — 2026-12-29
 
 Heat in time, and heat and stress solved together; thermal stress in meshed 3D solids; and the second stage of our own geometry engine, its sketcher. Two new benchmarks (55 and 56, 120 checks).
