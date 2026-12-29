@@ -19,3 +19,4 @@ pub use nurbs::{NurbsCurve, NurbsSurface};
 pub use surface::{Cone, Curvatures, Cylinder, Plane, Sphere, SurfDerivs, Surface, Torus};
 pub use tol::Tolerance;
 pub use verify::{verification, Row};
+pub mod sketch;

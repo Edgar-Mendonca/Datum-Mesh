@@ -788,6 +788,7 @@ dependencies = [
  "datum-analysis",
  "datum-brep-record",
  "datum-core",
+ "datum-geo",
  "datum-geo-doc",
  "datum-geo-engine",
  "datum-geo-geom",
@@ -815,6 +816,7 @@ name = "datum-geo"
 version = "0.11.9"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

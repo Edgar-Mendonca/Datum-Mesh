@@ -7,3 +7,4 @@ description = "Datum Mesh's own geometry engine: points, frames and transforms, 
 
 [dependencies]
 serde.workspace = true
+serde_json.workspace = true
