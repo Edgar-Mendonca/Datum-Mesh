@@ -11,7 +11,7 @@ import { rawResults, setPlayView, modeOn, modes, setPhase, animate, setAnimate, 
 import { fmt } from "./units";
 import { Icon } from "./ui";
 
-type Frames = { what: "load" | "time"; field: string; at: number[]; disp: [number, number, number][][]; v: number[][] };
+type Frames = { what: "load" | "time"; field: string; at: number[]; disp: [number, number, number][][]; v: number[][]; more?: { key: string; v: number[][] }[] };
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
 export const [playing, setPlaying] = createSignal(false);
@@ -21,10 +21,9 @@ export const [speed, setSpeed] = createSignal(1);
 export const [loop, setLoop] = createSignal(true);
 
 const framesOf = (r: Results | null): Frames | null => { const f = (r as Any)?.frames as Frames | undefined; return f && f.at.length > 1 ? f : null; };
-/** Can this result be played? (Heat is not played: it does not move.) */
-/** Can this result be played? Heat does not move; a response spectrum's peaks, combined from the
+/** Can this result be played? Steady heat does not move (0.11.10: heat in time plays its temperatures); a response spectrum's peaks, combined from the
  * modes, are not a motion (0.7.4: they played as if growing with a load): its modes are played. */
-export const playable = (r: Results | null) => !!r && r.kind !== "heat" && r.kind !== "solidheat" && (r as Any).dynamic?.kind !== "spectrum";
+export const playable = (r: Results | null) => !!r && (r.kind !== "heat" && r.kind !== "solidheat" || !!framesOf(r)) && (r as Any).dynamic?.kind !== "spectrum";
 
 /** A range fixed for a field's colours while playing, so the colours grow with the load. */
 const fixed = (v: number[], range: [number, number]) => { (v as Any).range = range; return v; };
@@ -53,8 +52,13 @@ const between = (r: Results, F: Frames, x: number): Results => {
   const v = F.v.length ? F.v[k].map((p, i) => p + (F.v[k + 1][i] - p) * t) : null;
   const R = r as Any;
   const moved = (f: Any, c: number) => ({ ...f, v: fixed(d.map(p => (c < 3 ? p[c] : Math.hypot(p[0], p[1], p[2]))), [f.min, f.max]) });
-  const keyed = (f: Any) => (f.key === "ux" ? moved(f, 0) : f.key === "uy" ? moved(f, 1) : f.key === "uz" ? moved(f, 2) : f.key === "umag" ? moved(f, 3) : f.key === "vm" && v ? { ...f, v: fixed(v, [0, Math.max(f.max, peak(F))]) } : f);
+  // 0.11.10: the frames' own colour field (von Mises, or the temperature in heat in time) and any
+  // more (the temperature in heat and stress together), each between its frames over a fixed range.
+  const own = (f: Any, w: number[][]) => { let lo = Infinity, hi = -Infinity; for (const a of w) for (const x of a) { if (x < lo) lo = x; if (x > hi) hi = x; } return { ...f, v: fixed(w[k].map((p, i) => p + (w[k + 1][i] - p) * t), [lo, hi]) }; };
+  const more = (f: Any) => { const m = F.more?.find(x => x.key === f.key); return m ? own(f, m.v) : f.key === F.field && F.field === "t" ? own(f, F.v) : f; };
+  const keyed = (f: Any) => (f.key === "ux" ? moved(f, 0) : f.key === "uy" ? moved(f, 1) : f.key === "uz" ? moved(f, 2) : f.key === "umag" ? moved(f, 3) : f.key === "vm" && v ? { ...f, v: fixed(v, [0, Math.max(f.max, peak(F))]) } : more(f));
   switch (r.kind) {
+    case "heat": case "solidheat": return { ...R, fields: R.fields.map(more) };
     case "solid": return { ...R, disp: d, fields: R.fields.map(keyed) };
     case "plane": return { ...R, disp: d.map(p => [p[0], p[1]]), fields: R.fields.map(keyed) };
     case "frame": case "space": {
@@ -128,7 +132,7 @@ export const Player = () => {
       <Up><div class="player" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
         <header><b>Animation</b><button class="x" title="Close the animation panel (Animate › Animation Panel opens it again)" onClick={() => { setPlaying(false); setPlayerShown(false); }}>×</button></header>
         <div class="prow">
-          <button class="pbtn" title={playing() ? "Pause" : "Play the result: from no load to the whole load, through the increments or the time history"} onClick={play}><Icon n={playing() ? "pause" : "play"} /></button>
+          <button class="pbtn" title={playing() ? "Pause" : "Play the result: from no load to the whole load, through the increments, the time history or the heat in time"} onClick={play}><Icon n={playing() ? "pause" : "play"} /></button>
           <button class="pbtn" title="Back to the start" onClick={toStart}><Icon n="first" /></button>
           <span class="plabel mono">{label()}</span>
         </div>

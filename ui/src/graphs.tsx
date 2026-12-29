@@ -118,7 +118,7 @@ export const lineDialog = () => openDialog(() => {
 });
 
 // ---------- at a point, through the increments or the time history ----------
-type Frames = { what: "load" | "time"; field: string; at: number[]; disp: number[][][]; v: number[][] };
+type Frames = { what: "load" | "time"; field: string; at: number[]; disp: number[][][]; v: number[][]; more?: { key: string; v: number[][] }[] };
 /** A result at one point through every increment or time solved (Results › At a Point). */
 export const pointDialog = () => openDialog(() => {
   const r = rawResults() as unknown as { kind: string; frames?: Frames; surface?: { nodes: P3[] }; mesh?: { nodes: number[][] } } | null, F = r?.frames;
@@ -132,9 +132,13 @@ export const pointDialog = () => openDialog(() => {
   const [at, setAt] = createSignal(shown(pts[best]));
   const node = () => { const q = at().map(x => x / toU("coord", 1)), e = three ? fromD(q as P3) : [q[0], q[1]]; let k = 0, dk = Infinity; pts.forEach((p, i) => { const dd = p.reduce((s, c, j) => s + (c - e[j]) ** 2, 0); if (dd < dk) { dk = dd; k = i; } }); return k; };
   const x = { name: F.what === "time" ? "Time" : "Load factor", q: (F.what === "time" ? "time" : "") as Q | "", v: F.at };
+  // 0.11.10: heat in time has no movement; heat and stress together keeps the temperature too.
+  const heat = r!.kind === "heat" || r!.kind === "solidheat";
+  const by = (key: string, w: number[][], k: number): Graph[] => { const q = fieldDef(key); return [{ title: `${q.name} at a point`, x, y: { name: q.short, q: q.q }, lines: [{ name: q.short, ys: F.at.map((_, j) => w[j][k]) }], dots: F.at.length <= 40 }]; };
   const gs = (): Graph[] => { const k = node(); return [
-    { title: "Movement at a point", x, y: { name: "Movement", q: "len" }, lines: [{ name: "|u|", ys: F.at.map((_, j) => mag(j, k)) }], dots: F.at.length <= 40 },
-    ...(d ? [{ title: `${d.name} at a point`, x, y: { name: d.short, q: d.q }, lines: [{ name: d.short, ys: F.at.map((_, j) => F.v[j][k]) }], dots: F.at.length <= 40 }] : []),
+    ...(heat ? [] : [{ title: "Movement at a point", x, y: { name: "Movement", q: "len" as Q }, lines: [{ name: "|u|", ys: F.at.map((_, j) => mag(j, k)) }], dots: F.at.length <= 40 }]),
+    ...(d ? by(F.field, F.v, k) : []),
+    ...(F.more ?? []).flatMap(m => by(m.key, m.v, k)),
   ]; };
   const AX = ["X", "Y", "Z"].slice(0, three ? 3 : 2);
   return <Dialog title="At a point, through the solve" wide help="results" cancel="Close">

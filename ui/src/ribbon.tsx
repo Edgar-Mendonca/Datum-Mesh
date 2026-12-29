@@ -16,7 +16,7 @@ import { stepsDialog, pathDialog, partPathDialog, isNonlinear, dynDialog, dynOf 
 import { Icon, Dialog } from "./ui";
 import { PlannedGroups, showPlanned, setShowPlanned } from "./planned";
 import { Help, helpCard, helpTopics } from "./help";
-import { invoke, Example, isFrame, isBuckle, isSolidA } from "./api";
+import { invoke, Example, isFrame, isBuckle, isSolidA, isSwept } from "./api";
 import { q3, setQ3, Q3 } from "./space3";
 import { setPlane, onPlane, plateT, setPlateT } from "./plane3";
 import { parseNum } from "./api";
@@ -317,7 +317,7 @@ export const TitleBar = (p: { update: string | null }) => (
         <button title="Print (Ctrl+P)" onClick={C.print}><Icon n="print" /></button>
       </div>
       {/* 0.10.2 (the mock-ups): the file, then what it is: its analysis, whether nonlinear, its units. */}
-      <div class="title"><Show when={out()} fallback="Datum Mesh">{o => <><b>{fileName(o())}{o().dirty ? " •" : ""}</b><span class="tsub"> · {ANALYSIS_NAMES[o().m.analysis] ?? o().m.analysis} · {(o().m as { steps?: { kind: string }[] }).steps?.some(s => s.kind !== "linear") ? "nonlinear" : "linear"} · {o().m.units === "US" ? "US" : "SI"}</span></>}</Show></div>
+      <div class="title"><Show when={out()} fallback="Datum Mesh">{o => <><b>{fileName(o())}{o().dirty ? " •" : ""}</b><span class="tsub"> · {ANALYSIS_NAMES[o().m.analysis] ?? o().m.analysis} · {(o().m as { steps?: { kind: string }[] }).steps?.some(s => /heattime|coupled/.test(s.kind)) ? "in time" : (o().m as { steps?: { kind: string }[] }).steps?.some(s => s.kind !== "linear") ? "nonlinear" : "linear"} · {o().m.units === "US" ? "US" : "SI"}</span></>}</Show></div>
       <button class="search" onClick={palette} title="Search commands, models and help (Ctrl+K)"><Icon n="search" /><span>Search commands, models, help</span><kbd>Ctrl+K</kbd></button>
       <Show when={p.update}><button class="upd" onClick={() => setBackstage("about")}>Update {p.update} available</button></Show>
       <button class="theme" title="Theme: Auto follows Windows" onClick={() => setTheme(theme() === "auto" ? "light" : theme() === "light" ? "dark" : "auto")}>Theme · {theme()}</button>
@@ -519,8 +519,8 @@ export const Ribbon = () => {
         <Show when={heat()}>
           <G l="Heat" h="heat"><T big i="temp" l="Temperature" t="sup:temperature" /><S><T i="flux" l="Heat Flux" t="load:flux" /><T i="convection" l="Convection" t="load:convection" /><B i="heatgen" l="Heat Generation" run={() => C.body("heat")} /></S></G>
         </Show>
-        <Show when={!heat() && !solid3()}><G l="Thermal" h="thermal"><B big i="tchange" l="Temperature Change" run={() => C.body("warming")} title="A uniform change of temperature: thermal stress" />
-          <Show when={!frame()}><S><T i="tedge" l="Edge Temperature" t="sup:temperature" title="Hold an edge at a temperature; the temperatures inside are solved first, then the thermal stress" /><T i="convection" l="Convection" t="load:convection" /></S></Show></G></Show>
+        <Show when={!heat() && !isSwept(m())}><G l="Thermal" h="thermal"><B big i="tchange" l="Temperature Change" run={() => C.body("warming")} title="A uniform change of temperature: thermal stress" />
+          <Show when={!frame()}><S><T i="tedge" l={solid3() ? "Face Temperature" : "Edge Temperature"} t="sup:temperature" title="Hold an edge at a temperature; the temperatures inside are solved first, then the thermal stress" /><T i="convection" l="Convection" t="load:convection" /></S></Show></G></Show>
         <G l="Load Cases" h="cases"><S><CasePicker /><B i="table" l="Cases and Combinations…" run={casesDialog} title="Name the load cases and give each combination its factors" /><B i="combogen" l="Combinations by Rule…" off={!m()?.cases?.length} run={() => import("./cases").then(k => k.combosByRule())} title="Make the combinations from the load cases: each variable case leading in turn, with your factors" /></S></G>
       </Show>
       <Show when={tab() === "properties"}>

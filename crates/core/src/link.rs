@@ -96,7 +96,7 @@ pub fn read(text: &str) -> Result<(String, Incoming), String> {
             }
             let pos = |k: &str| f(k).filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(0.0);
             let source = data.get("source").and_then(Value::as_str).unwrap_or("").chars().filter(|c| !c.is_control()).take(300).collect::<String>();
-            let m = Material { id: 0, name, e, nu, rho: pos("rho"), fy: pos("fy"), k: pos("k"), alpha: f("alpha").filter(|v| v.is_finite() && v.abs() < 1e-3).unwrap_or(0.0), source: if source.is_empty() { format!("From {who}") } else { source }, hardening: 0.0, metal: None, elastic: None };
+            let m = Material { id: 0, name, e, nu, rho: pos("rho"), fy: pos("fy"), k: pos("k"), alpha: f("alpha").filter(|v| v.is_finite() && v.abs() < 1e-3).unwrap_or(0.0), cp: pos("cp"), source: if source.is_empty() { format!("From {who}") } else { source }, hardening: 0.0, metal: None, elastic: None };
             Ok((who, Incoming::Material(m)))
         }
         Some(k) => Err(format!("Datum Mesh cannot use a “{k}” from {who} yet; it reads materials (from Datum Atlas).")),

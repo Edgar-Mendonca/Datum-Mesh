@@ -69,6 +69,9 @@ pub struct PlaneResults {
     /// verdict, where the error is largest and any passes of refinement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub accuracy: Option<Box<super::accuracy::Accuracy>>,
+    /// 0.11.10, heat and stress together: how the heat was stepped in time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<Box<crate::solids::transient::TimeInfo>>,
 }
 
 /// An elastic-plastic solve's record (0.5.0).
@@ -319,7 +322,7 @@ fn adapt(m: &Model, first: PlaneResults, a: crate::model::Adapt) -> Result<Plane
 pub fn modes(m: &Model, count: usize) -> Result<PartModes, String> {
     check_part(m)?;
     let ms = mesh::mesh(m)?;
-    match run(m, ms, Some(count), None)? {
+    match run(m, ms, Some(count), None, None)? {
         Out::Modes(r) => Ok(*r),
         Out::Static(_) => unreachable!(),
     }
@@ -351,7 +354,7 @@ enum Out {
     Modes(Box<PartModes>),
 }
 
-fn check_part(m: &Model) -> Result<(), String> {
+pub(crate) fn check_part(m: &Model) -> Result<(), String> {
     if !matches!(m.analysis, Analysis::Stress | Analysis::Strain | Analysis::Axi) {
         return Err("This solves plane stress, plane strain and axisymmetric models.".into());
     }
@@ -369,7 +372,16 @@ fn check_part(m: &Model) -> Result<(), String> {
 }
 
 pub fn solve_mesh(m: &Model, ms: Mesh) -> Result<PlaneResults, String> {
-    match run(m, ms, None, None)? {
+    match run(m, ms, None, None, None)? {
+        Out::Static(r) => Ok(*r),
+        Out::Modes(_) => unreachable!(),
+    }
+}
+
+/// 0.11.10: a linear static solve on the mesh with every node's temperature given (heat and
+/// stress together), the thermal strain from its change from the stress-free temperature.
+pub(crate) fn solve_temps(m: &Model, ms: Mesh, temps: &[f64]) -> Result<PlaneResults, String> {
+    match run(m, ms, None, None, Some(temps))? {
         Out::Static(r) => Ok(*r),
         Out::Modes(_) => unreachable!(),
     }
@@ -414,13 +426,13 @@ pub fn solve_plastic(m: &Model, increments: usize) -> Result<PlaneResults, Strin
         return Err("Plasticity is for parts in stress, not heat conduction.".into());
     }
     let ms = mesh::mesh(m)?;
-    match run(m, ms, None, Some(increments.max(1)))? {
+    match run(m, ms, None, Some(increments.max(1)), None)? {
         Out::Static(r) => Ok(*r),
         Out::Modes(_) => unreachable!(),
     }
 }
 
-fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>) -> Result<Out, String> {
+fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>, given: Option<&[f64]>) -> Result<Out, String> {
     let axi = m.analysis == Analysis::Axi;
     let t = if m.analysis == Analysis::Strain { 1.0 } else { m.thickness };
     // What an area or a length of the drawing stands for: the thickness in plane stress, a metre
@@ -436,7 +448,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     let ord = ms.order;
     // Thermal stress (0.2.0): the change of temperature at every node from the stress-free one,
     // from fixed temperatures, fluxes and convection solved on this mesh, plus any uniform change.
-    let (temps, dt) = temperatures(m, &ms)?;
+    let (temps, dt) = temperatures(m, &ms, given)?;
     if temps.is_none() && m.loads.iter().any(|l| matches!(l.kind, LoadKind::Flux { .. } | LoadKind::Heat { .. })) {
         warnings.push("Heat fluxes and generation need a fixed temperature or convection somewhere to set the temperatures for thermal stress; they were left out.".into());
     }
@@ -918,7 +930,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>)
     if umax > 0.1 * size {
         warnings.push(format!("The largest movement is {:.0} % of the part's size: far beyond small deflections, so this linear answer is not reliable. Check the supports, loads and units.", umax / size * 100.0));
     }
-    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false, accuracy })))
+    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false, accuracy, time: None })))
 }
 
 /// The 3-point rule on the triangle (exact to degree 2): the sampling points of 6-node triangles
@@ -1325,10 +1337,12 @@ fn plastic_solve(m: &Model, ms: &Mesh, sys: &System, held: &[bool], inc: usize, 
 /// Temperatures for thermal stress: the nodal temperatures when the model has fixed temperatures
 /// or convection (solved as heat conduction on the same mesh), and the change from the
 /// stress-free temperature at every node (with any uniform change added). None when nothing warms.
-fn temperatures(m: &Model, ms: &Mesh) -> Result<(Option<Vec<f64>>, Option<Vec<f64>>), String> {
+fn temperatures(m: &Model, ms: &Mesh, given: Option<&[f64]>) -> Result<(Option<Vec<f64>>, Option<Vec<f64>>), String> {
     let uniform: f64 = m.loads.iter().filter_map(|l| if let (LoadKind::Warming { dt }, Target::Body) = (&l.kind, &l.at) { Some(*dt) } else { None }).sum();
     let heat = m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. })) || m.loads.iter().any(|l| matches!(l.kind, LoadKind::Convection { h, .. } if h > 0.0));
-    let temps = if heat {
+    let temps = if let Some(t) = given {
+        Some(t.to_vec())
+    } else if heat {
         let mut hm = m.clone();
         // Heat conduction on the same mesh (weighted round the axis for a turned solid).
         hm.analysis = if m.analysis == Analysis::Axi { Analysis::Axi } else { Analysis::Heat };

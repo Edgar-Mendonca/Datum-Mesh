@@ -2,7 +2,7 @@
 
 python3 tools/materials.py <path to a Datum-Atlas checkout>
 
-Values are SI base units. E, density, conductivity and expansion are the middle of Atlas's
+Values are SI base units. E, density, conductivity, expansion and specific heat (0.11.10) are the middle of Atlas's
 typical range; the yield strength is the low end of the range (a safety factor should not lean on
 the best grade). Atlas has no Poisson's ratio, so ν comes from the table below: typical values
 for each material family, from general engineering handbooks.
@@ -40,13 +40,13 @@ def main(atlas):
             mid = lambda k: (p[k][0] + p[k][1]) / 2 if k in p and p[k][0] is not None else 0.0
             fy = p["sy"][0] * 1e6 if "sy" in p and p["sy"][0] is not None else 0.0
             srcs = []
-            for k in ["E", "sy", "rho", "lam", "alpha"]:
+            for k in ["E", "sy", "rho", "lam", "alpha", "cp"]:
                 if k in p and p[k][-1] not in srcs:
                     srcs.append(p[k][-1])
             out.append({
                 "id": it["id"], "name": it["name"], "family": " › ".join(it["family"][:3]),
                 "e": g(mid("E") * 1e9), "nu": nu(it["id"]), "rho": g(mid("rho")), "fy": g(fy),
-                "k": g(mid("lam")), "alpha": g(mid("alpha") * 1e-6),
+                "k": g(mid("lam")), "alpha": g(mid("alpha") * 1e-6), "cp": g(mid("cp")),
                 "source": "Datum Atlas: " + "; ".join(titles.get(s, s) for s in srcs) + ". ν: typical value for the family (Datum Mesh)",
             })
     path = os.path.join(os.path.dirname(__file__), "..", "crates", "core", "data", "materials.json")

@@ -879,8 +879,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const bf = await lastOp();
   check("a support goes on the back face with a button", !!bf?.Add?.item?.Support && bf.Add.item.Support.at.on === "end" && bf.Add.item.Support.at.front === false, JSON.stringify(bf));
   await p.keyboard.press("Escape");
-  // 0.11.3: the solver left thermal loads on 3D solids out; the ribbon no longer offers them.
-  check("a 3D solid in stress offers no Temperature Change, Edge Temperature or Convection (thermal stress in 3D comes later)", !(await p.$('.ribbon button:has-text("Temperature Change")')) && !(await p.$('.ribbon button:has-text("Edge Temperature")')) && !(await p.$('.ribbon button:has-text("Convection")')) && !!(await p.$('.ribbon button:has-text("Pressure")')));
+  // 0.11.3: the solver left thermal loads on 3D solids out; the ribbon no longer offers them
+  // (0.11.10: meshed solids take them; this one is swept, a section extruded, which still does not).
+  check("a swept 3D solid in stress offers no Temperature Change, Edge Temperature or Convection (thermal stress is for meshed solids, 0.11.10)", !(await p.$('.ribbon button:has-text("Temperature Change")')) && !(await p.$('.ribbon button:has-text("Edge Temperature")')) && !(await p.$('.ribbon button:has-text("Convection")')) && !!(await p.$('.ribbon button:has-text("Pressure")')));
   // 0.11.6: Tell Me still offered them.
   await p.keyboard.press("Control+k"); await p.keyboard.type("temperature"); await p.waitForTimeout(100);
   const palT = await p.textContent(".pal"); await p.keyboard.press("Escape");
@@ -1089,7 +1090,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("tube"); await p.waitForTimeout(300);
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const tsd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
-  check("a part's steps offer linear, elastic-plastic and (axisymmetric or plane strain) large deformation and crushing in time, not frame-only kinds", tsd.length === 4 && tsd[1].startsWith("Elastic-plastic") && tsd[2].startsWith("Large deformation") && tsd[3].startsWith("Crushing in time") && (await p.textContent(".dlg")).includes("Add an elastic-plastic step"), tsd.join("|"));
+  check("a part's steps offer linear, elastic-plastic and (axisymmetric or plane strain) large deformation, heat and stress together (0.11.10) and crushing in time, not frame-only kinds", tsd.length === 5 && tsd[1].startsWith("Elastic-plastic") && tsd[2].startsWith("Large deformation") && tsd[3].startsWith("Heat and stress together") && tsd[4].startsWith("Crushing in time") && (await p.textContent(".dlg")).includes("Add an elastic-plastic step"), tsd.join("|"));
   check("one elastic-plastic step of a part says nothing about standing alone", !(await p.$(".dlg [data-t=step-alone]")));
   // 0.11.3: a second nonlinear step of a part replaced the first; the dialog says so.
   await p.evaluate(() => { const s = window.__cur.m.steps; window.__cur = { ...window.__cur, m: { ...window.__cur.m, steps: [...s, { ...s[0], id: 9001, name: "Unload" }] } }; });
@@ -1150,7 +1151,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("yield3d"); await p.waitForTimeout(400);
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const ysd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
-  check("a 3D solid's steps offer linear, elastic-plastic, crushing and collapse (0.7.4), large deformation, or explicit dynamics, elastic (0.9.0; no longer called impact, 0.11.3)", ysd.length === 5 && ysd[4].startsWith("Explicit dynamics (elastic)") && ysd[1].startsWith("Elastic-plastic") && ysd[2].startsWith("Crushing and collapse") && ysd[3].startsWith("Large deformation") && !(await p.textContent(".dlg")).includes("parts come later"), ysd.join("|"));
+  check("a 3D solid's steps offer linear, elastic-plastic, crushing and collapse (0.7.4), large deformation, explicit dynamics, elastic (0.9.0; no longer called impact, 0.11.3), or heat and stress together (0.11.10)", ysd.length === 6 && ysd[5].startsWith("Explicit dynamics (elastic)") && ysd[4].startsWith("Heat and stress together") && ysd[1].startsWith("Elastic-plastic") && ysd[2].startsWith("Crushing and collapse") && ysd[3].startsWith("Large deformation") && !(await p.textContent(".dlg")).includes("parts come later"), ysd.join("|"));
   {
     // 0.9.0: switching a step to Impact brings an impact's own time (milliseconds, the stable step).
     const before = await p.evaluate(() => window.__calls.length);
@@ -2510,6 +2511,111 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   for (let i = 0; i < 3 && (await p.evaluate(() => document.documentElement.dataset.theme)) !== "dark"; i++) await p.click(".theme");
   check("theme switches to dark", (await p.evaluate(() => document.documentElement.dataset.theme)) === "dark");
   if (process.env.SHOTS) { await p.screenshot({ path: path.join(process.env.SHOTS, "dark.png") }); }
+  // 0.11.10: heat in time, heat and stress together, and thermal stress in meshed 3D solids.
+  {
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    await open("fin"); await p.waitForTimeout(300);
+    await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(250);
+    const hopts = await p.$$eval(".dlg .stepadd button", bs => bs.map(b => b.textContent)).catch(() => []);
+    check("a heat model's steps offer heat in time, and no frame steps (0.11.10)", hopts.some(t => t.includes("Add a heat-in-time step")) && !hopts.some(t => t.includes("response spectrum")), hopts.join("|"));
+    let n0 = await p.evaluate(() => window.__calls.length);
+    await p.click('.dlg button:has-text("Add a heat-in-time step")'); await p.waitForTimeout(150);
+    const hs = await p.evaluate(n => window.__calls.slice(n).filter(c => c[0] === "apply").map(c => c[1].op).pop(), n0);
+    const hst = hs?.Add?.item?.Step;
+    check("…adding one sends a heat-in-time step: 600 s in 5 s steps, backward Euler, the factor held at 1 (0.11.10)", hst?.kind === "heattime" && hst.duration === 600 && hst.dt === 5 && hst.theta === 1 && hst.time.every(q => q[1] === 1), JSON.stringify(hs));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    // The heat sink with its step (from the engine): its settings, then its results in time.
+    await p.evaluate(f => { window.__next = f.fintime; }, fix);
+    await open("blank-stress"); await p.waitForTimeout(400);
+    await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(250);
+    check("…a heat-in-time step shows its length, time step, stepping, starting temperature and times kept (0.11.10)", (await p.$$('.dlg .dynset[data-t="heattime"] input')).length === 4 && (await p.$$('.dlg .dynset[data-t="heattime"] select')).length === 1 && (await p.textContent('.dlg .dynset[data-t="heattime"]')).includes("Starting temperature"));
+    n0 = await p.evaluate(() => window.__calls.length);
+    await p.selectOption('.dlg .dynset[data-t="heattime"] select', "0.5"); await p.waitForTimeout(150);
+    const cn = await p.evaluate(n => window.__calls.slice(n).filter(c => c[0] === "apply").map(c => c[1].op).pop(), n0);
+    check("…choosing Crank–Nicolson sets θ = ½ (0.11.10)", cn?.Set?.item?.Step?.theta === 0.5, JSON.stringify(cn));
+    n0 = await p.evaluate(() => window.__calls.length);
+    const tin = await p.$('.dlg .dynset[data-t="heattime"] label:has-text("Starting temperature") input');
+    await tin.fill("40"); await tin.press("Enter"); await p.waitForTimeout(150);
+    const st0 = await p.evaluate(n => window.__calls.slice(n).filter(c => c[0] === "apply").map(c => c[1].op).pop(), n0);
+    check("…a starting temperature typed in °C is kept in kelvin (0.11.10)", Math.abs((st0?.Set?.item?.Step?.start ?? 0) - 313.15) < 1e-9, JSON.stringify(st0));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    await p.evaluate(() => { window.__solveKey = "fintime_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(700);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const ft = unpack(fix.fintime_results);
+    const rt = await p.textContent(".tree .rtree").catch(() => "");
+    check("heat in time: the results tree lists the times kept and the heat stored (0.11.10)", rt.includes("Times") && rt.includes("t = ") && rt.includes("Heat stored since the start") && ft.frames.at.length === 7, rt.slice(0, 400));
+    check("…and the animation panel plays the temperatures in time (0.11.10)", (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+    await p.click('.tree .rtree .ti:has-text("t = 0")').catch(() => {}); await p.waitForTimeout(250);
+    check("…going to the first time shows the starting temperatures (0.11.10)", (await p.textContent(".player .plabel").catch(() => "")).includes("t = 0"), await p.textContent(".player").catch(() => "none"));
+    await go(p, "Results"); await p.waitForTimeout(300);
+    const tpage = await p.textContent(".respage, .page, main").catch(() => "");
+    check("…Tables counts the heat going into storage in the balance (0.11.10)", tpage.includes("Into storage") && tpage.includes("Heat conduction in time"), tpage.slice(0, 300));
+    await go(p, "Model"); await p.waitForTimeout(200);
+    await p.click('.ribbon button:has-text("At a Point")').catch(async () => { await p.click('.tree .rtree .ti:has-text("Graph at a point")'); }); await p.waitForTimeout(400);
+    const gp = await p.textContent(".dlg").catch(() => "");
+    check("…At a Point graphs the temperature through time, not a movement (0.11.10)", gp.includes("T (°C)") && gp.includes("Time (s)") && !gp.includes("Movement (mm)"), gp.slice(0, 300));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    // Heat and stress together, on the heated plate.
+    await p.evaluate(f => { window.__next = f.hotcoupled; }, fix);
+    await open("blank-stress"); await p.waitForTimeout(400);
+    await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(250);
+    check("a part's steps offer heat and stress together, with its time settings (0.11.10)", (await p.$$('.dlg button[data-t="addcoupled"]')).length === 1 && (await p.textContent('.dlg .dynset[data-t="heattime"]').catch(() => "")).includes("heat and stress together"));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    await p.evaluate(() => { window.__solveKey = "hotcoupled_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(700);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const hc = unpack(fix.hotcoupled_results);
+    const rc = await p.textContent(".tree .rtree").catch(() => "");
+    check("heat and stress together: von Mises and temperature among the results, every time kept listed (0.11.10)", rc.includes("Times") && rc.includes("Von Mises") && rc.includes("Temperature") && hc.frames.more[0].key === "t" && hc.frames.at.length === 7, rc.slice(0, 400));
+    await p.click('.ribbon button:has-text("At a Point")').catch(async () => { await p.click('.tree .rtree .ti:has-text("Graph at a point")'); }); await p.waitForTimeout(400);
+    const gc = await p.textContent(".dlg").catch(() => "");
+    check("…At a Point graphs the movement, the stress and the temperature through time (0.11.10)", gc.includes("Movement (mm)") && gc.includes("σvm (MPa)") && gc.includes("T (°C)"), gc.slice(0, 600));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    // Tell Me offers each step where it applies.
+    await p.keyboard.press("Control+k"); await p.keyboard.type("(a step)"); await p.waitForTimeout(100);
+    const palS = await p.textContent(".pal"); await p.keyboard.press("Escape");
+    check("Tell Me on a part offers Heat and stress together, not Heat in time (0.11.10)", palS.includes("Heat and stress together (a step)") && !palS.includes("Heat in time (a step)"), palS);
+    await open("fin"); await p.waitForTimeout(300);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("(a step)"); await p.waitForTimeout(100);
+    const palH = await p.textContent(".pal"); await p.keyboard.press("Escape");
+    check("…and on a heat model Heat in time (0.11.10)", palH.includes("Heat in time (a step)") && !palH.includes("Heat and stress together"), palH);
+    // A meshed 3D solid takes thermal loads now.
+    await open("elbow"); await p.waitForTimeout(500);
+    await p.click('.tabs > button:has-text("Loads")'); await p.waitForTimeout(200);
+    check("a meshed 3D solid in stress offers Temperature Change, Face Temperature and Convection (0.11.10)", !!(await p.$('.ribbon button:has-text("Temperature Change")')) && !!(await p.$('.ribbon button:has-text("Face Temperature")')) && !!(await p.$('.ribbon button:has-text("Convection")')));
+    // A 3D heat result in time plays too.
+    await open("elbowheat"); await p.waitForTimeout(500);
+    await p.evaluate(() => { window.__solveKey = "elbowtime_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(900);
+    await p.evaluate(() => { window.__solveKey = null; });
+    check("heat in time in a meshed 3D solid lists its times and plays them (0.11.10)", (await p.textContent(".tree .rtree").catch(() => "")).includes("Times") && (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+    // New study: the analyses offered.
+    await p.keyboard.press("Control+n"); await p.waitForTimeout(250);
+    await p.click('.newstudy .kcard[data-kind="heat"]'); await p.waitForTimeout(120);
+    check("New study › Heat offers steady or in time (0.11.10)", (await p.$$('.newstudy .kcard[data-want="heattime"]')).length === 1 && (await p.$$('.newstudy .kcard[data-want="linear"]')).length === 1);
+    await p.click('.newstudy .kcard[data-kind="part"]'); await p.waitForTimeout(120);
+    check("…and a 2D part heat and stress together (0.11.10)", (await p.$$('.newstudy .kcard[data-want="coupled"]')).length === 1);
+    await p.evaluate(() => document.querySelector(".tabs .file")?.click()); await p.waitForTimeout(100);
+    if (await p.$(".bs")) await p.click(".bs aside .back").catch(() => {});
+    await p.waitForTimeout(200);
+    // The material's specific heat, and the library's.
+    await p.evaluate(() => { const b = [...document.querySelectorAll(".ribbon button, .tabs > button")].find(x => x.textContent.includes("Home")); b?.click(); }); await p.waitForTimeout(150);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Materials library"); await p.waitForTimeout(100); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
+    check("the materials library shows each material's specific heat (0.11.10; the library loads on demand)", (await p.textContent(".dlg").catch(() => "")).includes("Specific heat") && (await p.textContent(".dlg").catch(() => "")).includes("J/kg·K"), (await p.textContent(".dlg").catch(() => "")).slice(0, 300));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Materials"); await p.waitForTimeout(100);
+    await p.evaluate(() => [...document.querySelectorAll(".pal button")].find(b => b.textContent.trim() === "Materials")?.click()); await p.waitForTimeout(400);
+    await p.click('.dlg button[data-mtab="heat"]').catch(() => {}); await p.waitForTimeout(200);
+    const mh = await p.textContent(".dlg").catch(() => "");
+    check("a material's Heat tab has its specific heat, with its unit (0.11.10)", mh.includes("Specific heat") && mh.includes("J/kg·K"), mh.slice(0, 300));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    const lib = fix.library.find(x => x.id === "al-6061-t6");
+    check("…its values come from the engine's library (6061-T6: 895 J/kg·K) (0.11.10)", lib?.cp === 895, JSON.stringify(lib));
+    // The planned list no longer has Heat in Time; two-way coupling stays planned.
+    const ftxt = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^features-.*\.js$/.test(f))), "utf8");
+    check("the planned features no longer list Heat in Time or Heat and Stress Together; Heat and Stress, Two-Way stays planned (0.11.10)", !ftxt.includes('"Heat in Time"') && !ftxt.includes('"Heat and Stress Together"') && ftxt.includes("Heat and Stress, Two-Way"));
+  }
   check("every view opens without errors", errors.length === 0, errors.join(" | "));
   // Every word the window can show is in its bundle (help, dialogs, menus, messages).
   const bundle = fs.readdirSync(path.join(root, "assets")).filter(f => /\.(js|html|css)$/.test(f)).map(f => fs.readFileSync(path.join(root, "assets", f), "utf8")).join("\n") + fs.readFileSync(path.join(root, "index.html"), "utf8");

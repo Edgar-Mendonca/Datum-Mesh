@@ -9,6 +9,7 @@
   "fy": 290000000.0,
   "k": 51.5,
   "alpha": 1.2e-05,
+  "cp": 475.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -21,6 +22,7 @@
   "fy": 400000000.0,
   "k": 49.5,
   "alpha": 1.17e-05,
+  "cp": 475.0,
   "source": "Datum Atlas: C45 steel (AISI 1045) datasheet, version 2.1; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -33,6 +35,7 @@
   "fy": 400000000.0,
   "k": 47.5,
   "alpha": 1.15e-05,
+  "cp": 470.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -45,6 +48,7 @@
   "fy": 470000000.0,
   "k": 41.5,
   "alpha": 1.225e-05,
+  "cp": 470.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; SIQUAL 6582 (1.6582, 34CrNiMo6, AISI 4337/4340) datasheet; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -57,6 +61,7 @@
   "fy": 205000000.0,
   "k": 16.0,
   "alpha": 1.715e-05,
+  "cp": 510.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -69,6 +74,7 @@
   "fy": 205000000.0,
   "k": 14.5,
   "alpha": 1.62e-05,
+  "cp": 510.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -81,6 +87,7 @@
   "fy": 205000000.0,
   "k": 25.0,
   "alpha": 1.07e-05,
+  "cp": 450.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -93,6 +100,7 @@
   "fy": 1000000000.0,
   "k": 18.0,
   "alpha": 1.12e-05,
+  "cp": 470.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; 17-4PH Stainless Steel Bar (AMS 5643 / AMS 5622) technical data sheet; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -105,6 +113,7 @@
   "fy": 0.0,
   "k": 50.0,
   "alpha": 1.125e-05,
+  "cp": 505.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -117,6 +126,7 @@
   "fy": 275000000.0,
   "k": 35.0,
   "alpha": 1.125e-05,
+  "cp": 485.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; ASTM A536 specification summary; Ductile iron material sheet. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -129,6 +139,7 @@
   "fy": 34000000.0,
   "k": 222.5,
   "alpha": 2.375e-05,
+  "cp": 910.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; Tables of Physical and Chemical Constants (online edition). ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -141,6 +152,7 @@
   "fy": 290000000.0,
   "k": 122.5,
   "alpha": 2.3e-05,
+  "cp": 875.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; 2024 Aluminum Alloy Properties; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -153,6 +165,7 @@
   "fy": 215000000.0,
   "k": 119.0,
   "alpha": 2.4e-05,
+  "cp": 905.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; Aluminium 5083 technical datasheet; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -165,6 +178,7 @@
   "fy": 240000000.0,
   "k": 160.0,
   "alpha": 2.36e-05,
+  "cp": 895.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; CNC material data sheet: Aluminum 6061-T651/T6; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -177,6 +191,7 @@
   "fy": 455000000.0,
   "k": 130.0,
   "alpha": 2.34e-05,
+  "cp": 865.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; 7075 Aluminum Alloy Properties; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -189,6 +204,7 @@
   "fy": 165000000.0,
   "k": 155.0,
   "alpha": 2.125e-05,
+  "cp": 932.5,
   "source": "Datum Atlas: A356 datasheet; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -201,7 +217,8 @@
   "fy": 70000000.0,
   "k": 390.0,
   "alpha": 1.73e-05,
-  "source": "Datum Atlas: C11000 alloy datasheet; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
+  "cp": 385.0,
+  "source": "Datum Atlas: C11000 alloy datasheet; Datum Atlas compilation of typical property ranges for generic materials; Tables of Physical and Chemical Constants (online edition). ν: typical value for the family (Datum Mesh)"
  },
  {
   "id": "cu-c26000",
@@ -213,6 +230,7 @@
   "fy": 75000000.0,
   "k": 122.5,
   "alpha": 2e-05,
+  "cp": 380.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; C26000 brass. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -225,6 +243,7 @@
   "fy": 130000000.0,
   "k": 75.0,
   "alpha": 1.775e-05,
+  "cp": 380.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -237,7 +256,8 @@
   "fy": 105000000.0,
   "k": 45.0,
   "alpha": 1.7e-05,
-  "source": "Datum Atlas: C70600 copper. ν: typical value for the family (Datum Mesh)"
+  "cp": 380.0,
+  "source": "Datum Atlas: C70600 copper; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
   "id": "ti-gr2",
@@ -249,6 +269,7 @@
   "fy": 275000000.0,
   "k": 19.0,
   "alpha": 8.65e-06,
+  "cp": 525.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; Datasheet Ti Grade 2; Tables of Physical and Chemical Constants (online edition). ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -261,6 +282,7 @@
   "fy": 830000000.0,
   "k": 7.1,
   "alpha": 8.9e-06,
+  "cp": 540.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; Datasheet Ti Grade 5 (Ti-6Al-4V); Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -273,6 +295,7 @@
   "fy": 150000000.0,
   "k": 86.0,
   "alpha": 2.6e-05,
+  "cp": 1025.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -285,6 +308,7 @@
   "fy": 110000000.0,
   "k": 62.0,
   "alpha": 2.65e-05,
+  "cp": 1025.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -297,6 +321,7 @@
   "fy": 410000000.0,
   "k": 10.0,
   "alpha": 1.3e-05,
+  "cp": 415.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -309,6 +334,7 @@
   "fy": 1030000000.0,
   "k": 11.5,
   "alpha": 1.3e-05,
+  "cp": 435.0,
   "source": "Datum Atlas: MIL-HDBK-5J: Metallic Materials and Elements for Aerospace Vehicle Structures; Inconel alloy 718; Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -321,6 +347,7 @@
   "fy": 450000000.0,
   "k": 14.0,
   "alpha": 1.4e-05,
+  "cp": 450.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -333,6 +360,7 @@
   "fy": 210000000.0,
   "k": 112.5,
   "alpha": 2.75e-05,
+  "cp": 415.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -345,6 +373,7 @@
   "fy": 4000000.0,
   "k": 34.75,
   "alpha": 2.9e-05,
+  "cp": 127.5,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; Tables of Physical and Chemical Constants (online edition). ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -357,6 +386,7 @@
   "fy": 7000000.0,
   "k": 63.5,
   "alpha": 2.275e-05,
+  "cp": 220.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; Tables of Physical and Chemical Constants (online edition). ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -369,6 +399,7 @@
   "fy": 750000000.0,
   "k": 167.5,
   "alpha": 4.5e-06,
+  "cp": 132.5,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials; Tables of Physical and Chemical Constants (online edition). ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -381,6 +412,7 @@
   "fy": 6000000.0,
   "k": 0.32,
   "alpha": 0.00018,
+  "cp": 2050.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -393,6 +425,7 @@
   "fy": 20000000.0,
   "k": 0.485,
   "alpha": 0.000145,
+  "cp": 1925.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -405,6 +438,7 @@
   "fy": 20000000.0,
   "k": 0.45,
   "alpha": 0.000165,
+  "cp": 1900.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -417,6 +451,7 @@
   "fy": 25000000.0,
   "k": 0.165,
   "alpha": 0.00014,
+  "cp": 1850.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -429,6 +464,7 @@
   "fy": 35000000.0,
   "k": 0.14,
   "alpha": 8e-05,
+  "cp": 1250.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -441,6 +477,7 @@
   "fy": 15000000.0,
   "k": 0.145,
   "alpha": 9e-05,
+  "cp": 1350.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -453,6 +490,7 @@
   "fy": 40000000.0,
   "k": 0.18,
   "alpha": 7.5e-05,
+  "cp": 1000.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -465,6 +503,7 @@
   "fy": 50000000.0,
   "k": 0.19,
   "alpha": 7.5e-05,
+  "cp": 1475.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -477,6 +516,7 @@
   "fy": 55000000.0,
   "k": 0.205,
   "alpha": 6.75e-05,
+  "cp": 1250.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -489,6 +529,7 @@
   "fy": 35000000.0,
   "k": 0.18,
   "alpha": 9e-05,
+  "cp": 1350.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -501,6 +542,7 @@
   "fy": 45000000.0,
   "k": 0.255,
   "alpha": 9e-05,
+  "cp": 1650.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -513,6 +555,7 @@
   "fy": 50000000.0,
   "k": 0.25,
   "alpha": 9e-05,
+  "cp": 1650.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -525,6 +568,7 @@
   "fy": 50000000.0,
   "k": 0.195,
   "alpha": 6.75e-05,
+  "cp": 1150.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -537,6 +581,7 @@
   "fy": 50000000.0,
   "k": 0.25,
   "alpha": 9.5e-05,
+  "cp": 1300.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -549,6 +594,7 @@
   "fy": 50000000.0,
   "k": 0.285,
   "alpha": 0.0001075,
+  "cp": 1450.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -561,6 +607,7 @@
   "fy": 10000000.0,
   "k": 0.25,
   "alpha": 0.00013,
+  "cp": 1025.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -573,6 +620,7 @@
   "fy": 90000000.0,
   "k": 0.25,
   "alpha": 5e-05,
+  "cp": 1350.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -585,6 +633,7 @@
   "fy": 0.0,
   "k": 0.275,
   "alpha": 5e-05,
+  "cp": 1050.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -597,6 +646,7 @@
   "fy": 48000000.0,
   "k": 0.145,
   "alpha": 7.5e-05,
+  "cp": 1195.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -609,6 +659,7 @@
   "fy": 36000000.0,
   "k": 0.34,
   "alpha": 7.5e-05,
+  "cp": 1250.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -621,6 +672,7 @@
   "fy": 33000000.0,
   "k": 0.21,
   "alpha": 0.00014,
+  "cp": 1600.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -633,6 +685,7 @@
   "fy": 27000000.0,
   "k": 0.145,
   "alpha": 8.5e-05,
+  "cp": 1450.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  },
  {
@@ -645,6 +698,7 @@
   "fy": 0.0,
   "k": 0.225,
   "alpha": 5e-05,
+  "cp": 1200.0,
   "source": "Datum Atlas: Datum Atlas compilation of typical property ranges for generic materials. ν: typical value for the family (Datum Mesh)"
  }
 ]

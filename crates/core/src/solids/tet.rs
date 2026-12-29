@@ -1049,9 +1049,49 @@ struct Built {
     extra: Option<super::refs::Extra>,
     elim: Option<crate::engine::mpc::Elim>,
     ref_sups: Vec<(u32, usize, [bool; 6])>,
+    /// 0.11.10, thermal stress: each node's temperature (solved or given; None for a uniform
+    /// change only), and each node's free thermal strain αΔT per element (`therm[e][i]`).
+    temps: Option<Vec<f64>>,
+    therm: Option<Vec<Vec<f64>>>,
+    /// Each 8-node brick's share of its incompatible modes from the thermal strain.
+    a0: Vec<Option<[f64; 9]>>,
+}
+
+/// The temperatures for thermal stress in a meshed solid (0.11.10): those `given` (heat and
+/// stress together), else solved by steady conduction on the same mesh when the model has fixed
+/// temperatures or convection; the change from the stress-free temperature with any uniform
+/// change added. (None, None) when nothing warms.
+fn temperatures_for(m: &Model, given: Option<&[f64]>, warnings: &mut Vec<String>) -> Result<(Option<Vec<f64>>, Option<Vec<f64>>), String> {
+    let nn = m.volume.as_deref().map_or(0, |v| v.nodes.len());
+    let uniform: f64 = m.loads.iter().filter_map(|l| if let (LoadKind::Warming { dt }, Target::Body) = (&l.kind, &l.at) { Some(*dt) } else { None }).sum();
+    let heat = m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. })) || m.loads.iter().any(|l| matches!(l.kind, LoadKind::Convection { h, .. } if h > 0.0));
+    let temps = match given {
+        Some(t) => Some(t.to_vec()),
+        None if heat => {
+            let mut hm = m.clone();
+            hm.analysis = Analysis::SolidHeat;
+            hm.supports.retain(|s| matches!(s.kind, SupportKind::Temperature { .. }));
+            hm.loads.retain(|l| matches!(l.kind, LoadKind::Flux { .. } | LoadKind::Convection { .. } | LoadKind::Heat { .. }));
+            Some(temperatures(&hm).map_err(|e| format!("The temperatures for thermal stress could not be found: {e}"))?)
+        }
+        None => None,
+    };
+    if temps.is_none() && m.loads.iter().any(|l| matches!(l.kind, LoadKind::Flux { .. } | LoadKind::Heat { .. })) {
+        warnings.push("Heat fluxes and generation need a fixed temperature or convection somewhere to set the temperatures for thermal stress; they were left out.".into());
+    }
+    let dt = match (&temps, uniform != 0.0) {
+        (Some(t), _) => Some(t.iter().map(|x| x - m.t_ref + uniform).collect()),
+        (None, true) => Some(vec![uniform; nn]),
+        (None, false) => None,
+    };
+    Ok((temps, dt))
 }
 
 fn build(m: &Model) -> Result<Built, String> {
+    build_t(m, false, None)
+}
+
+fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>) -> Result<Built, String> {
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     // 0.11.4: a mesh with elements inside out, repeated or overlapping is refused before solving.
     super::quality::refuse(ms)?;
@@ -1083,6 +1123,29 @@ fn build(m: &Model) -> Result<Built, String> {
     let mut sys = System::lower(n);
     let mut warnings = vec![];
     let g = m.loads.iter().filter_map(|l| if let (LoadKind::Gravity { gx, gy, gz }, Target::Body) = (&l.kind, &l.at) { Some([*gx, *gy, *gz]) } else { None }).fold([0.0; 3], |a, b| [a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+    // 0.11.10: thermal stress, the free thermal strain α ΔT at each element's nodes.
+    let (temps, dtn) = if thermal { temperatures_for(m, given, &mut warnings)? } else { (None, None) };
+    let therm: Option<Vec<Vec<f64>>> = match &dtn {
+        Some(dt) => {
+            let mut a: HashMap<u32, f64> = HashMap::new();
+            let mut out = Vec::with_capacity(ms.tets.len());
+            for (e, el) in ms.tets.iter().enumerate() {
+                let id = mat_of(ms, e);
+                let al = match a.get(&id) {
+                    Some(v) => *v,
+                    None => {
+                        let v = material(m, id)?.alpha;
+                        a.insert(id, v);
+                        v
+                    }
+                };
+                out.push(el.iter().map(|&q| al * dt[q as usize]).collect());
+            }
+            Some(out)
+        }
+        None => None,
+    };
+    let mut a0: Vec<Option<[f64; 9]>> = vec![None; if therm.is_some() && ms.hex { ms.tets.len() } else { 0 }];
     // An element's stiffness (full or its lower half, by node pairs i ≥ j) into the lower triangle.
     let put = |sys: &mut System, el: &[u32], ke: &[f64]| {
         let nd = el.len();
@@ -1110,7 +1173,7 @@ fn build(m: &Model) -> Result<Built, String> {
         sys.k.reserve(ms.tets.len() * 3 * nd * (3 * nd + 1) / 2);
         let all: Vec<usize> = (0..ms.tets.len()).collect();
         for chunk in all.chunks(4096) {
-            let done: Vec<Result<(Vec<f64>, Vec<f64>), String>> = chunk
+            let done: Vec<Result<(Vec<f64>, Vec<f64>, Option<[f64; 9]>), String>> = chunk
                 .par_iter()
                 .map(|&e| {
                     let [lam, mu, _, rho] = el_props[e];
@@ -1130,11 +1193,22 @@ fn build(m: &Model) -> Result<Built, String> {
                             }
                         }
                     }
-                    Ok((st.k, fe))
+                    let mut ea0 = None;
+                    if let Some(th) = &therm {
+                        let (ft, a) = super::hex::thermal(&xyz, lam, mu, &th[e], !ms.full)?;
+                        for (f, v) in fe.iter_mut().zip(ft) {
+                            *f += v;
+                        }
+                        ea0 = a;
+                    }
+                    Ok((st.k, fe, ea0))
                 })
                 .collect();
             for (&e, r) in chunk.iter().zip(done) {
-                let (ke, fe) = r?;
+                let (ke, fe, ea0) = r?;
+                if let Some(slot) = a0.get_mut(e) {
+                    *slot = ea0;
+                }
                 let el = &ms.tets[e];
                 put(&mut sys, el, &ke);
                 for (i, &q) in el.iter().enumerate() {
@@ -1183,6 +1257,24 @@ fn build(m: &Model) -> Result<Built, String> {
         }
         put(&mut sys, el, &ke);
     }
+    if let (Some(th), false) = (&therm, ms.hex) {
+        // f = ∫ Bᵀ σ₀ dV, σ₀ = (3λ + 2μ) α ΔT on the normal components (isotropic; 0.11.10), by
+        // the 14-point rule (exact for 10-node tetrahedra: B linear, ΔT quadratic).
+        let r14 = rule14();
+        for (e, el) in ms.tets.iter().enumerate() {
+            let [lam, mu, _, _] = el_props[e];
+            let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+            for &(x, w) in &r14 {
+                let (gd, n, det) = grads(&xyz, ms.order, x);
+                let s0 = (3.0 * lam + 2.0 * mu) * n.iter().zip(&th[e]).map(|(a, b)| a * b).sum::<f64>() * w * det;
+                for (i, gi) in gd.iter().enumerate() {
+                    for c in 0..3 {
+                        sys.f[3 * el[i] as usize + c] += gi[c] * s0;
+                    }
+                }
+            }
+        }
+    }
     // Loads on faces (0.11.1: or on a set of faces, all of them as one).
     let face = |at: &Target| facets_on(m, ms, at);
     let points = |fs: &[(u32, u8)]| fs.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).collect::<Vec<_>>();
@@ -1229,6 +1321,8 @@ fn build(m: &Model) -> Result<Built, String> {
                 }
             }
             (LoadKind::Gravity { .. }, _) if l.at == Target::Body => {}
+            // 0.11.10: thermal loads act through the temperatures (thermal stress, above).
+            (LoadKind::Warming { .. } | LoadKind::Flux { .. } | LoadKind::Convection { .. } | LoadKind::Heat { .. }, _) if thermal => {}
             // Starting velocities (0.9.0) are for explicit dynamics, read there.
             (LoadKind::Velocity { .. }, _) => {}
             // A face moved by a set amount (0.7.4): its nodes held there (set below).
@@ -1284,6 +1378,10 @@ fn build(m: &Model) -> Result<Built, String> {
     let mut penalties: Vec<(u32, usize, [f64; 3])> = vec![];
     let mut ref_sups: Vec<(u32, usize, [bool; 6])> = vec![];
     for s in &m.supports {
+        // 0.11.10: a fixed temperature holds no movement (it sets the temperatures, above).
+        if matches!(s.kind, SupportKind::Temperature { .. }) {
+            continue;
+        }
         if let Target::Ref { id } = s.at {
             let Some(i) = super::refs::index(m, id) else { continue };
             let h = match s.kind {
@@ -1402,7 +1500,7 @@ fn build(m: &Model) -> Result<Built, String> {
         }
         None => None,
     };
-    Ok(Built { sys, held, sup_nodes, penalties, kpen, applied, warnings, el_props, presc, extra, elim, ref_sups })
+    Ok(Built { sys, held, sup_nodes, penalties, kpen, applied, warnings, el_props, presc, extra, elim, ref_sups, temps, therm, a0 })
 }
 
 /// The facets a load or support acts on: a face's, or (0.11.1) every face of a set.
@@ -1501,7 +1599,7 @@ pub(crate) fn solve_mode(m: &Model, nl: Option<(usize, Nl)>) -> Result<SolidResu
 
 /// The load factor at time `t` on the curve `c` (points (t, factor), straight between, level
 /// past the ends); none: 1 (the load on at once).
-fn factor_at(c: &[[f64; 2]], t: f64) -> f64 {
+pub(crate) fn factor_at(c: &[[f64; 2]], t: f64) -> f64 {
     match c {
         [] => 1.0,
         [p] => p[1],
@@ -1685,6 +1783,21 @@ fn integrate(m: &Model, ms: &TetMesh, sys: &System, held: &[bool], el_props: &[[
 }
 
 fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) -> Result<SolidResults, String> {
+    solve_ex_t(m, nl, ex, pins, None)
+}
+
+/// 0.11.10: a linear static solve of a meshed solid with every node's temperature given (heat and
+/// stress together), the stress from its change from the stress-free temperature.
+pub(crate) fn solve_temps(m: &Model, temps: &[f64]) -> Result<SolidResults, String> {
+    solve_ex_t(m, None, None, &[], Some(temps))
+}
+
+/// Does the model warm a meshed solid (a temperature change, fixed temperatures or convection)?
+pub(crate) fn warms(m: &Model) -> bool {
+    m.loads.iter().any(|l| matches!(l.kind, LoadKind::Warming { .. } | LoadKind::Convection { .. } | LoadKind::Flux { .. } | LoadKind::Heat { .. })) || m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. }))
+}
+
+fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, given: Option<&[f64]>) -> Result<SolidResults, String> {
     if m.analysis != Analysis::Solid {
         return Err("Imported meshes are solved as 3D solids.".into());
     }
@@ -1697,7 +1810,12 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
         return Err("Contact is solved on tetrahedral meshes in this release: mesh the solids with tetrahedra (Mesh › Element Type), or remove the contact.".into());
     }
     let nn = ms.nodes.len();
-    let Built { mut sys, mut held, mut sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, mut presc, extra, elim, ref_sups } = build(m)?;
+    // 0.11.10: thermal stress in meshed solids, by linear static solves.
+    let thermal = given.is_some() || warms(m);
+    if thermal && (nl.is_some() || !m.contacts.is_empty()) {
+        return Err("Thermal stress in 3D solids is solved by linear static steps without contact in this release: remove the nonlinear, explicit or contact items (Solve › Steps), or the thermal loads and temperatures.".into());
+    }
+    let Built { mut sys, mut held, mut sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, mut presc, extra, elim, ref_sups, temps, therm, a0 } = build_t(m, thermal, given)?;
     if !pins.is_empty() {
         if extra.is_some() {
             return Err("Nodes held one by one cannot be mixed with reference points.".into());
@@ -1903,6 +2021,9 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                     return (super::hex::volume(&xyz).abs(), super::hex::nodal_stress_d(&xyz, &dm, modes.as_deref(), &d));
                 }
                 let modes = if ms.full { None } else { super::hex::stiffness(&xyz, lam, mu, true).ok().and_then(|s| s.modes) };
+                if let Some(th) = &therm {
+                    return (super::hex::volume(&xyz).abs(), super::hex::nodal_stress_thermal(&xyz, lam, mu, modes.as_deref(), a0.get(e).and_then(|a| a.as_ref()), &d, &th[e]));
+                }
                 (super::hex::volume(&xyz).abs(), super::hex::nodal_stress(&xyz, lam, mu, modes.as_deref(), &d))
             })
             .collect();
@@ -1933,10 +2054,16 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
                 e[5] += gi[2] * ui[0] + gi[0] * ui[2];
             }
             let tr = e[0] + e[1] + e[2];
-            let s = match &od {
+            let mut s = match &od {
                 Some(d) => super::elastic::stress_d(d, e),
                 None => [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]],
             };
+            if let Some(th) = &therm {
+                // σ = D (ε − ε₀) (0.11.10; isotropic materials only take thermal stress).
+                for v in s.iter_mut().take(3) {
+                    *v -= (3.0 * lam + 2.0 * mu) * th[k][q];
+                }
+            }
             let n = did(k, el[q]);
             for r in 0..6 {
                 acc[n][r] += s[r] * vol;
@@ -1979,7 +2106,13 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
         let mo = if scale[1] > 0.0 { (3..6).map(|k| (applied.sum[k] + reacted.sum[k]).abs()).fold(0.0, f64::max) / scale[1] } else { 0.0 };
         fb.max(mo)
     };
-    let accuracy = if pl.is_none() && dynamic.is_none() {
+    // 0.11.10: with thermal stress the temperatures are a result too (no estimate yet: the
+    // recovery is built for mechanical loads only).
+    if let Some(t) = &temps {
+        keys.push("t");
+        all.push(by_base(t));
+    }
+    let accuracy = if pl.is_none() && dynamic.is_none() && therm.is_none() {
         let (card, err) = estimate(m, ms, &split, &u, bal)?;
         let mut node_err = vec![0.0; nd];
         let mut cnt = vec![0.0; nd];
@@ -2061,6 +2194,7 @@ fn solve_ex(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins) ->
         history: dynamic.map(|d| d.1),
         points,
         accuracy,
+        time: None,
     })
 }
 
@@ -2313,7 +2447,6 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
 /// Steady heat conduction in an imported mesh (0.5.6): fixed temperatures on faces, heat flux
 /// and convection on faces, heat made inside; temperatures, heat flux and the heat balance.
 pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
-    use crate::heat::Flow;
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     super::quality::refuse(ms)?;
     let has_t = m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. }));
@@ -2321,20 +2454,96 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
     if !has_t && !has_conv {
         return Err("Fix a temperature on a face, or add convection to a fluid: without one the temperatures have no level to settle at (Loads tab).".into());
     }
-    let mut kc: HashMap<u32, f64> = HashMap::new();
+    let a = heat_asm(m, ms, false)?;
+    let (u, stats) = a.sys.solve(&a.held, &a.fixed)?;
+    Ok(heat_finish(m, ms, a, &u, &u, None, stats))
+}
+
+/// 0.11.10: heat in time through a meshed solid (`transient`): the temperatures at each time
+/// kept, the flux and flows at the end (over the last time step, with the heat stored).
+pub fn heat_time(m: &Model, s: &super::transient::Settings) -> Result<(super::solid::SolidHeatResults, super::transient::Kept), String> {
+    use super::transient::{at_factor, run, Lin};
+    let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    super::quality::refuse(ms)?;
+    let set = heat_asm(m, ms, true)?;
+    let rest = heat_asm(&at_factor(m, s.start, 0.0), ms, false)?;
+    let r = run(Lin { sys: &set.sys, held: &set.held, fixed: &set.fixed }, Lin { sys: &rest.sys, held: &rest.held, fixed: &rest.fixed }, &set.cap, s)?;
+    let (u_th, store) = r.theta_point(&set.cap, true, s.theta);
+    let end = heat_asm(&at_factor(m, s.start, r.lam_theta), ms, false)?;
+    let stored: f64 = store.iter().sum();
+    let mut out = heat_finish(m, ms, end, &r.last, &u_th, Some(&store), r.stats.clone());
+    let (_, ids) = surface(ms);
+    out.frames = r.frames(&ids);
+    out.time = Some(r.info(s, &set.cap, true, stored));
+    out.warnings.extend(r.warnings.iter().cloned());
+    Ok((out, r.kept()))
+}
+
+/// The temperatures at every node of a meshed solid in steady heat conduction, for thermal
+/// stress (0.11.10).
+pub(crate) fn temperatures(m: &Model) -> Result<Vec<f64>, String> {
+    let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    let a = heat_asm(m, ms, false)?;
+    Ok(a.sys.solve(&a.held, &a.fixed)?.0)
+}
+
+/// A meshed solid's heat conduction, assembled (0.11.10: shared by the steady solve and the
+/// solve in time; the capacity ∫ ρ c Nᵢ Nⱼ in the lower triangle when asked for).
+pub(crate) struct HeatAsm {
+    pub sys: System,
+    pub held: Vec<bool>,
+    pub fixed: Vec<f64>,
+    pub cap: Vec<(usize, usize, f64)>,
+    el_k: Vec<f64>,
+    fload: Vec<(u32, f64)>,
+    conv: Vec<(u32, f64, f64, Vec<(f64, Vec<(usize, f64)>)>)>,
+    sup_nodes: Vec<(u32, Vec<usize>)>,
+    warnings: Vec<String>,
+}
+
+pub(crate) fn heat_asm(m: &Model, ms: &TetMesh, with_cap: bool) -> Result<HeatAsm, String> {
+    let mut kc: HashMap<u32, (f64, f64)> = HashMap::new();
     let mut el_k = Vec::with_capacity(ms.tets.len());
+    let mut el_c = Vec::with_capacity(ms.tets.len());
     for e in 0..ms.tets.len() {
         let id = mat_of(ms, e);
-        if let Some(k) = kc.get(&id) {
-            el_k.push(*k);
+        if let Some(&(k, c)) = kc.get(&id) {
+            el_k.push(k);
+            el_c.push(c);
             continue;
         }
         let mt = material(m, id)?;
         if mt.k <= 0.0 {
             return Err(format!("{}: heat conduction needs a thermal conductivity above zero (Home › Materials).", mt.name));
         }
-        kc.insert(id, mt.k);
+        let c = if with_cap { super::transient::capacity_of(mt)? } else { 0.0 };
+        kc.insert(id, (mt.k, c));
         el_k.push(mt.k);
+        el_c.push(c);
+    }
+    let mut cap = vec![];
+    if with_cap {
+        // The consistent capacity: the full rule for bricks (exact for parallelepipeds), the
+        // 14-point rule for tetrahedra (degree 5: exact for NᵢNⱼ of 10-node ones).
+        let crule = if ms.hex { super::hex::rule(ms.per()) } else { rule14() };
+        for (el, &c) in ms.tets.iter().zip(&el_c) {
+            let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+            for &(x, w) in &crule {
+                let (_, n, det) = if ms.hex { super::hex::grads(&xyz, x) } else { grads(&xyz, ms.order, x) };
+                let w = w * det * c;
+                for i in 0..el.len() {
+                    for j in 0..=i {
+                        let (r, cc) = (el[i] as usize, el[j] as usize);
+                        let v = n[i] * n[j] * w;
+                        if r >= cc {
+                            cap.push((r, cc, v));
+                        } else {
+                            cap.push((cc, r, v));
+                        }
+                    }
+                }
+            }
+        }
     }
     let nn = ms.nodes.len();
     let mut sys = System::lower(nn);
@@ -2435,16 +2644,29 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
         }
         sup_nodes.push((s.id, own));
     }
-    let (u, stats) = sys.solve(&held, &fixed)?;
-    let ku = sys.mul(&u);
-    let supports: Vec<Flow> = sup_nodes.iter().map(|(id, ns)| Flow { id: *id, q: ns.iter().map(|&n| ku[n] - sys.f[n]).sum::<f64>() }).collect();
+    Ok(HeatAsm { sys, held, fixed, cap, el_k, fload, conv, sup_nodes, warnings })
+}
+
+/// The flows, balance and flux of a solved meshed solid: temperatures `u` shown, the flows from
+/// `uf` with `store` the heat going into storage at each node (in time; the same `u` and none
+/// when steady).
+fn heat_finish(m: &Model, ms: &TetMesh, a: HeatAsm, u: &[f64], uf: &[f64], store: Option<&[f64]>, stats: crate::sparse::Stats) -> super::solid::SolidHeatResults {
+    use crate::heat::Flow;
+    let _ = m;
+    let HeatAsm { sys, el_k, fload, conv, sup_nodes, warnings, .. } = a;
+    let nn = ms.nodes.len();
+    let at = |xyz: &[[f64; 3]], x: [f64; 3]| if ms.hex { super::hex::grads(xyz, x) } else { grads(xyz, ms.order, x) };
+    let ku = sys.mul(uf);
+    let st = |n: usize| store.map_or(0.0, |s| s[n]);
+    let supports: Vec<Flow> = sup_nodes.iter().map(|(id, ns)| Flow { id: *id, q: ns.iter().map(|&n| ku[n] + st(n) - sys.f[n]).sum::<f64>() }).collect();
     let mut loads: Vec<Flow> = fload.into_iter().map(|(id, q)| Flow { id, q }).collect();
     for (id, h, t_inf, pts) in &conv {
-        let q: f64 = pts.iter().map(|(da, ns)| h * (t_inf - ns.iter().map(|&(n, s)| s * u[n]).sum::<f64>()) * da).sum();
+        let q: f64 = pts.iter().map(|(da, ns)| h * (t_inf - ns.iter().map(|&(n, s)| s * uf[n]).sum::<f64>()) * da).sum();
         loads.push(Flow { id: *id, q });
     }
-    let total: f64 = supports.iter().chain(loads.iter()).map(|f| f.q).sum();
-    let size: f64 = supports.iter().chain(loads.iter()).map(|f| f.q.abs()).sum();
+    let stored: f64 = store.map_or(0.0, |s| s.iter().sum());
+    let total: f64 = supports.iter().chain(loads.iter()).map(|f| f.q).sum::<f64>() - stored;
+    let size: f64 = supports.iter().chain(loads.iter()).map(|f| f.q.abs()).sum::<f64>() + stored.abs();
     let imbalance = if size > 0.0 { total.abs() / size } else { 0.0 };
     // Heat flux −k ∇T at each element's nodes, averaged by volume.
     let refs = node_ref(ms.order);
@@ -2478,7 +2700,7 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
         }
     }
     let qv: Vec<[f64; 3]> = (0..nn).map(|n| acc[n].map(|v| v / wsum[n].max(1e-300))).collect();
-    let all: Vec<Vec<f64>> = vec![u.clone(), qv.iter().map(|q| q[0]).collect(), qv.iter().map(|q| q[1]).collect(), qv.iter().map(|q| q[2]).collect(), qv.iter().map(|q| dot(*q, *q).sqrt()).collect()];
+    let all: Vec<Vec<f64>> = vec![u.to_vec(), qv.iter().map(|q| q[0]).collect(), qv.iter().map(|q| q[1]).collect(), qv.iter().map(|q| q[2]).collect(), qv.iter().map(|q| dot(*q, *q).sqrt()).collect()];
     let (surface, ids) = surface(ms);
     let fields = ["t", "qx", "qy", "qz", "qmag"].iter().zip(&all).map(|(key, v)| {
         let (mut imin, mut imax) = (0, 0);
@@ -2493,7 +2715,7 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
         Field3 { key, min: v[imin], max: v[imax], at_min: ms.nodes[imin], at_max: ms.nodes[imax], v: ids.iter().map(|&n| v[n]).collect() }
     }).collect();
     let volume = Volume { nodes: ms.nodes.clone(), disp: vec![[0.0; 3]; nn], tets: corner_tets(ms), v: all };
-    Ok(super::solid::SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: ms.tets.len(), nodes: nn, layers: 0, order: ms.order, size: mean_edge(ms), quality: quality(ms), volume })
+    super::solid::SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: ms.tets.len(), nodes: nn, layers: 0, order: ms.order, size: mean_edge(ms), quality: quality(ms), volume, frames: None, time: None }
 }
 
 /// The outer surface for drawing: the facets (quadratic ones split in four), and the lines where

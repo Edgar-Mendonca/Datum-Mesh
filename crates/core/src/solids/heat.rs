@@ -33,6 +33,11 @@ pub struct HeatResults {
     pub imbalance: f64,
     pub stats: Stats,
     pub warnings: Vec<String>,
+    /// 0.11.10, heat in time: the temperatures at each time kept, and how it was stepped.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub frames: Option<crate::engine::frames::Frames>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub time: Option<crate::solids::transient::TimeInfo>,
 }
 
 impl HeatResults {
@@ -71,6 +76,45 @@ pub fn solve(m: &Model) -> Result<HeatResults, String> {
 }
 
 pub fn solve_mesh(m: &Model, ms: Mesh) -> Result<HeatResults, String> {
+    let a = assemble(m, &ms, false)?;
+    let (u, stats) = a.sys.solve(&a.held, &a.fixed)?;
+    Ok(finish(ms, a, &u, &u, None, stats))
+}
+
+/// 0.11.10: heat in time on the mesh (`transient`): the temperatures at every time kept, the
+/// fluxes and flows at the end (over the last time step, with the heat going into storage).
+pub fn solve_time(m: &Model, ms: Mesh, s: &crate::solids::transient::Settings) -> Result<(HeatResults, crate::solids::transient::Kept), String> {
+    use crate::solids::transient::{at_factor, run, Lin};
+    let set = assemble(m, &ms, true)?;
+    let rest = assemble(&at_factor(m, s.start, 0.0), &ms, false)?;
+    let r = run(Lin { sys: &set.sys, held: &set.held, fixed: &set.fixed }, Lin { sys: &rest.sys, held: &rest.held, fixed: &rest.fixed }, &set.cap, s)?;
+    let (u_th, store) = r.theta_point(&set.cap, false, s.theta);
+    let end = assemble(&at_factor(m, s.start, r.lam_theta), &ms, false)?;
+    let stored: f64 = store.iter().sum();
+    let ids: Vec<usize> = (0..ms.nodes.len()).collect();
+    let mut out = finish(ms, end, &r.last, &u_th, Some(&store), r.stats.clone());
+    out.frames = r.frames(&ids);
+    out.time = Some(r.info(s, &set.cap, false, stored));
+    out.warnings.extend(r.warnings.iter().cloned());
+    Ok((out, r.kept()))
+}
+
+/// A heat conduction problem assembled on a mesh (0.11.10: shared by the steady solve and the
+/// solve in time).
+pub(crate) struct Asm {
+    pub sys: System,
+    pub held: Vec<bool>,
+    pub fixed: Vec<f64>,
+    /// The capacity ∫ ρ c Nᵢ Nⱼ (both halves), when asked for.
+    pub cap: Vec<(usize, usize, f64)>,
+    fload: Vec<(u32, Vec<f64>)>,
+    conv: Vec<(u32, Vec<(usize, usize, f64)>, Vec<f64>)>,
+    sup_nodes: Vec<(u32, Vec<usize>)>,
+    k_of: Vec<f64>,
+    warnings: Vec<String>,
+}
+
+pub(crate) fn assemble(m: &Model, ms: &Mesh, with_cap: bool) -> Result<Asm, String> {
     // A turned solid (thermal stress in an axisymmetric part) weighs everything by 2πr.
     let axi = m.analysis == Analysis::Axi;
     let t = m.thickness;
@@ -86,14 +130,30 @@ pub fn solve_mesh(m: &Model, ms: Mesh) -> Result<HeatResults, String> {
     let mut conv: Vec<(u32, Vec<(usize, usize, f64)>, Vec<f64>)> = vec![];
     let gen: Vec<(u32, f64)> = m.loads.iter().filter_map(|l| if let (LoadKind::Heat { q }, Target::Body) = (&l.kind, &l.at) { Some((l.id, *q)) } else { None }).collect();
     let mut fgen = vec![vec![0.0; nn]; gen.len()];
+    let mut cap = vec![];
+    let mut k_of = Vec::with_capacity(ms.tris.len());
     for (k, tri) in ms.tris.iter().enumerate() {
         let mt = mats.get(&ms.mat[k]).ok_or("A shape's material is missing.")?;
         if mt.k <= 0.0 {
             return Err(format!("{}: heat conduction needs a thermal conductivity above zero (Home › Materials).", mt.name));
         }
+        k_of.push(mt.k);
         let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
         let nd = xy.len();
         let mut ke = vec![0.0; nd * nd];
+        if with_cap {
+            // The consistent capacity by the 6-point rule (exact for 6-node triangles).
+            let rc = crate::solids::transient::capacity_of(mt)?;
+            for &(xi, eta, w) in gauss(2) {
+                let (_, n, det) = grad(&xy, ord, xi, eta);
+                let f = w * det * wt(n.iter().zip(&xy).map(|(ni, p)| ni * p[0]).sum()) * rc;
+                for i in 0..nd {
+                    for j in 0..nd {
+                        cap.push((tri[i] as usize, tri[j] as usize, n[i] * n[j] * f));
+                    }
+                }
+            }
+        }
         for &(xi, eta, w) in gauss(ord) {
             let (g, n, det) = grad(&xy, ord, xi, eta);
             if det <= 0.0 {
@@ -195,20 +255,31 @@ pub fn solve_mesh(m: &Model, ms: Mesh) -> Result<HeatResults, String> {
         }
         sup_nodes.push((s.id, own));
     }
-    let (u, stats) = sys.solve(&held, &fixed)?;
-    // Heat into the body at fixed temperatures: K T − f there.
-    let ku = sys.mul(&u);
-    let supports: Vec<Flow> = sup_nodes.iter().map(|(id, ns)| Flow { id: *id, q: ns.iter().map(|&n| ku[n] - sys.f[n]).sum::<f64>() }).collect();
+    Ok(Asm { sys, held, fixed, cap, fload, conv, sup_nodes, k_of, warnings })
+}
+
+/// The flows, balance and flux of a solved problem: temperatures `u` shown, the flows from
+/// `uf` (the same in a steady solve; the last time step's θ point in time) with `store` the heat
+/// going into storage at each node then.
+fn finish(ms: Mesh, a: Asm, u: &[f64], uf: &[f64], store: Option<&[f64]>, stats: Stats) -> HeatResults {
+    let Asm { sys, fload, conv, sup_nodes, k_of, mut warnings, .. } = a;
+    let nn = ms.nodes.len();
+    let ord = ms.order;
+    // Heat into the body at fixed temperatures: K T − f there (with C Ṫ in time).
+    let ku = sys.mul(uf);
+    let st = |n: usize| store.map_or(0.0, |s| s[n]);
+    let supports: Vec<Flow> = sup_nodes.iter().map(|(id, ns)| Flow { id: *id, q: ns.iter().map(|&n| ku[n] + st(n) - sys.f[n]).sum::<f64>() }).collect();
     let mut loads: Vec<Flow> = fload.iter().map(|(id, f)| Flow { id: *id, q: f.iter().sum() }).collect();
     for (id, h, f) in &conv {
         let mut q: f64 = f.iter().sum();
         for &(_, b, v) in h {
-            q -= v * u[b];
+            q -= v * uf[b];
         }
         loads.push(Flow { id: *id, q });
     }
-    let total: f64 = supports.iter().chain(loads.iter()).map(|f| f.q).sum();
-    let size: f64 = supports.iter().chain(loads.iter()).map(|f| f.q.abs()).sum();
+    let stored: f64 = store.map_or(0.0, |s| s.iter().sum());
+    let total: f64 = supports.iter().chain(loads.iter()).map(|f| f.q).sum::<f64>() - stored;
+    let size: f64 = supports.iter().chain(loads.iter()).map(|f| f.q.abs()).sum::<f64>() + stored.abs();
     let imbalance = if size > 0.0 { total.abs() / size } else { 0.0 };
     // Heat flux q = −k ∇T at each element's nodes, averaged by area.
     let mut acc = vec![[0.0f64; 2]; nn];
@@ -216,7 +287,7 @@ pub fn solve_mesh(m: &Model, ms: Mesh) -> Result<HeatResults, String> {
     let ne = ms.tris.len();
     let (mut eq, mut centres) = (vec![[0.0f64; 2]; ne], Vec::with_capacity(ne));
     for (k, tri) in ms.tris.iter().enumerate() {
-        let kk = mats[&ms.mat[k]].k;
+        let kk = k_of[k];
         let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
         let (_, _, det0) = grad(&xy, ord, 1.0 / 3.0, 1.0 / 3.0);
         let area = det0.abs() / 2.0;
@@ -254,7 +325,7 @@ pub fn solve_mesh(m: &Model, ms: Mesh) -> Result<HeatResults, String> {
     if size == 0.0 {
         warnings.push("No heat flows: every temperature is the same. Add a heat flux, convection to a fluid at another temperature, or a second fixed temperature.".into());
     }
-    Ok(HeatResults { mesh: ms, draw, fields, elem, supports, loads, imbalance, stats, warnings })
+    HeatResults { mesh: ms, draw, fields, elem, supports, loads, imbalance, stats, warnings, frames: None, time: None }
 }
 
 #[cfg(test)]

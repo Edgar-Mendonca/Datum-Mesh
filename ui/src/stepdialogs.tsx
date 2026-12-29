@@ -4,7 +4,8 @@ import { Step, StepKind, Curve, num } from "./api";
 import { openDialog, act, model, frameRes, spaceRes, results, stale } from "./store";
 import { numIn } from "./panels";
 import { Dialog } from "./ui";
-import { fmt, unit, toU } from "./units";
+import { Help } from "./help";
+import { fmt, unit, toU, fromU } from "./units";
 import { KINDS, isDyn, toTable, fromTable, key, unkey, stepOf, dynOf, METHOD, METHOD_TIP } from "./steps";
 
 /** Results › Dynamics: a spectrum's modes, or a time history's record of a node. */
@@ -60,7 +61,10 @@ export const stepsDialog = () => openDialog(() => {
   const part = () => ["stress", "strain", "axi", "solid"].includes(m().analysis);
   const solid = () => m().analysis === "solid";
   const crushes = () => ["axi", "strain"].includes(m().analysis);
-  const kinds = (): [StepKind, string][] => part() ? [["linear", "Linear (elastic)"], ["newton", "Elastic-plastic (yielding, in increments)"], ...(crushes() ? [["large", "Large deformation (rubber, in increments)"] as [StepKind, string], ["explicit", "Crushing in time (folds, contact)"] as [StepKind, string]] : []), ...(solid() ? [["largeplastic", "Crushing and collapse (yielding with large movements)"] as [StepKind, string], ["large", "Large deformation (rubber, large movements)"] as [StepKind, string], ["explicit", "Explicit dynamics (elastic)"] as [StepKind, string]] : [])] : KINDS;
+  /** 0.11.10: heat models (2D and 3D) step in time; parts and solids take heat and stress together. */
+  const heat = () => ["heat", "solidheat"].includes(m().analysis);
+  const timed = (k: StepKind) => k === "heattime" || k === "coupled";
+  const kinds = (): [StepKind, string][] => heat() ? [["linear", "Steady (linear)"], ["heattime", "Heat in time"]] : part() ? [["linear", "Linear (elastic)"], ["newton", "Elastic-plastic (yielding, in increments)"], ...(crushes() ? [["large", "Large deformation (rubber, in increments)"] as [StepKind, string], ["explicit", "Crushing in time (folds, contact)"] as [StepKind, string]] : []), ...(solid() ? [["largeplastic", "Crushing and collapse (yielding with large movements)"] as [StepKind, string], ["large", "Large deformation (rubber, large movements)"] as [StepKind, string], ["explicit", "Explicit dynamics (elastic)"] as [StepKind, string]] : []), ["coupled", "Heat and stress together (in time, elastic)"]] : KINDS;
   return <Dialog title="Analysis steps" wide help="steps">
     <Show when={sts().length} fallback={<p class="muted small">No steps: the model is solved as one linear step, small deflections, for the load case or combination picked on the Loads tab. Add a large-deflection step to take second-order (P-delta) effects, large rotations and snap-through into account.</p>}>
       {/* 0.10.2 (the mock-ups): the step manager: the starting state, then each step in order with its status; every cell typed into in place. */}
@@ -69,7 +73,7 @@ export const stepsDialog = () => openDialog(() => {
         <For each={sts()}>{(s, i) => <tr>
           <td class="r mono">{i() + 1}</td>
           <td><input value={s.name} onChange={e => e.currentTarget.value.trim() && set(s, { name: e.currentTarget.value.trim() })} /></td>
-          <td><select value={s.kind} onChange={e => { const k = e.currentTarget.value as StepKind, d = stepOf(k, m().analysis); set(s, (k === "explicit") !== (s.kind === "explicit") ? { kind: k, duration: d.duration, dt: d.dt, time: d.time } : { kind: k }); }}><For each={(["implicit", "modal", "explicit"] as const).filter(g => kinds().some(([k]) => (METHOD[k] ?? "implicit") === g))}>{g => <optgroup label={g === "implicit" ? "Implicit" : g === "explicit" ? "Explicit" : "Modal"}><For each={kinds().filter(([k]) => (METHOD[k] ?? "implicit") === g)}>{([k, l]) => <option value={k} selected={s.kind === k} title={METHOD_TIP[g]}>{l}</option>}</For></optgroup>}</For></select></td>
+          <td><select value={s.kind} onChange={e => { const k = e.currentTarget.value as StepKind, d = stepOf(k, m().analysis); set(s, (k === "explicit") !== (s.kind === "explicit") || timed(k) !== timed(s.kind) ? { kind: k, duration: d.duration, dt: d.dt, time: d.time } : { kind: k }); }}><For each={(["implicit", "modal", "explicit"] as const).filter(g => kinds().some(([k]) => (METHOD[k] ?? "implicit") === g))}>{g => <optgroup label={g === "implicit" ? "Implicit" : g === "explicit" ? "Explicit" : "Modal"}><For each={kinds().filter(([k]) => (METHOD[k] ?? "implicit") === g)}>{([k, l]) => <option value={k} selected={s.kind === k} title={METHOD_TIP[g]}>{l}</option>}</For></optgroup>}</For></select></td>
           <td><select value={key(s.load)} onChange={e => set(s, { load: unkey(e.currentTarget.value) })}>
             <option value="" selected={!s.load}>As picked on the Loads tab</option>
             <For each={m().cases ?? []}>{c => <option value={key({ on: "case", id: c.id })} selected={key(s.load) === key({ on: "case", id: c.id })}>{c.name}</option>}</For>
@@ -103,6 +107,19 @@ export const stepsDialog = () => openDialog(() => {
         <p class="muted small">{s.solver ? "Your own settings." : "The usual settings, which suit most frames."} Elastic-plastic and large-deformation steps of parts and solids keep their own for now.</p>
       </div>;
     }}</For>
+    {/* 0.11.10: heat in time, and heat and stress together: the time, the rule, the start. */}
+    <For each={sts().filter(s => timed(s.kind))}>{s => <div class="dynset" data-t="heattime">
+      <h4>{s.name}: {s.kind === "coupled" ? "heat and stress together" : "heat in time"} <Help k={s.kind === "coupled" ? "coupled" : "heattime"} /></h4>
+      <div class="dyngrid">
+        <label>Length of time<input class="mono fac" value={num(s.duration, 6)} onChange={numIn(v => v > 0 && set(s, { duration: v }), () => num(s.duration, 6))} /><span class="unit">s</span></label>
+        <label>Time step<input class="mono fac" value={num(s.dt, 6)} onChange={numIn(v => v > 0 && set(s, { dt: v }), () => num(s.dt, 6))} /><span class="unit">s</span></label>
+        <label title="Each time step's end weighed by θ: backward Euler (θ = 1) never oscillates; Crank–Nicolson (θ = ½) is more accurate for a smooth change">Stepping<select onChange={e => set(s, { theta: +e.currentTarget.value })}><option value="1" selected={(s.theta ?? 1) === 1}>Backward Euler (θ = 1)</option><option value="0.5" selected={s.theta === 0.5}>Crank–Nicolson (θ = ½)</option></select></label>
+        <label title="Every temperature at the start (empty: the stress-free temperature, Home › Model)">Starting temperature<input class="mono fac" value={s.start == null ? "" : num(toU("temp", s.start), 6)} onChange={e => { const t = e.currentTarget.value.trim(); if (!t) { set(s, { start: null }); return; } const v = +t; if (Number.isFinite(v)) set(s, { start: fromU("temp", v) }); else e.currentTarget.value = s.start == null ? "" : num(toU("temp", s.start), 6); }} /><span class="unit">{unit("temp")}</span></label>
+        <label title="The times kept for the results, evenly through the length of time (the start too)">Times kept<input class="mono fac" value={s.increments} onChange={numIn(v => v >= 1 && v <= 59 && set(s, { increments: Math.round(v) }), () => String(s.increments))} /></label>
+      </div>
+      <label class="tbl2">Factor on the heat loads and fixed temperatures against time (s): one “time, factor” a line, straight between; empty: on at once and held. A fixed temperature at factor f is the starting one plus f of its change<textarea class="mono" rows={3} value={fromTable(s.time)} onChange={e => { const v = e.currentTarget.value.trim(); if (!v) { set(s, { time: [] }); return; } const t = toTable(v); if (t) set(s, { time: t }); else e.currentTarget.value = fromTable(s.time); }} /></label>
+      <p class="muted small">{s.kind === "coupled" ? "The temperatures are stepped in time on the mesh, the heat stored by each material's density and specific heat; at each time kept the stress is solved with those temperatures (linear and elastic; the loads that are not heat are on, held, at every time). The movements do not change the heat. Results › Times goes to any time kept." : "The temperatures are stepped in time on the mesh, the heat stored by each material's density and specific heat (Home › Materials). Results › Times goes to any time kept; the flows shown are over the last time step, with the heat going into storage."}</p>
+    </div>}</For>
     <For each={sts().filter(s => s.kind === "explicit")}>{s => <div class="dynset">
       <h4>{s.name}: explicit dynamics</h4>
       <div class="dyngrid">
@@ -136,7 +153,9 @@ export const stepsDialog = () => openDialog(() => {
       <Show when={solid() || crushes()}><b title={METHOD_TIP.explicit}>Explicit</b><p class="ibtns"><Show when={solid()}><button class="btn sm" onClick={() => add("explicit")}>Add an explicit-dynamics step</button></Show><Show when={crushes()}><button class="btn sm" title="Crush the part in time: an edge moved by a set amount, the part folding and its folds pressing on each other" onClick={() => add("explicit")}>Add a crushing step (in time)</button></Show></p></Show></div>
       <Show when={solid()}><p class="muted small">A large-deformation step follows the solid through large movements and strains: every material is a neo-Hookean solid with its own E and ν (rubber: a few MPa, ν 0.49 or so; steel stays elastic, however far it bends). The loads keep their size and direction as it moves. The shape is drawn true to size.</p></Show>
       <p class="muted small">An elastic-plastic step puts the load on in increments; where the von Mises stress reaches a material's yield strength it yields, hardening as its Hardening says (0 for perfectly plastic). If the part cannot carry the whole load it collapses, and the solve says at what share of it. Small strains.</p></Show>
-    <Show when={!part()}><div class="stepadd"><b title={METHOD_TIP.implicit}>Implicit</b><p class="ibtns"><button class="btn sm" onClick={() => add("linear")}>Add a linear step</button> <button class="btn sm" onClick={() => add("newton")}>Add a large-deflection step</button> <button class="btn sm" onClick={() => add("arc")}>Add a step past limit loads</button> <button class="btn sm" onClick={() => add("history")}>Add a time history</button></p>
+    <Show when={heat()}><div class="stepadd"><b title={METHOD_TIP.implicit}>Implicit</b><p class="ibtns"><button class="btn sm" onClick={() => add("heattime")}>Add a heat-in-time step</button></p></div></Show>
+    <Show when={part()}><p class="ibtns"><button class="btn sm" data-t="addcoupled" title="Temperatures in time and the thermal stress at each time kept (elastic)" onClick={() => add("coupled")}>Add a heat-and-stress step (in time)</button></p></Show>
+    <Show when={!part() && !heat()}><div class="stepadd"><b title={METHOD_TIP.implicit}>Implicit</b><p class="ibtns"><button class="btn sm" onClick={() => add("linear")}>Add a linear step</button> <button class="btn sm" onClick={() => add("newton")}>Add a large-deflection step</button> <button class="btn sm" onClick={() => add("arc")}>Add a step past limit loads</button> <button class="btn sm" onClick={() => add("history")}>Add a time history</button></p>
       <b title={METHOD_TIP.modal}>Modal</b><p class="ibtns"><button class="btn sm" onClick={() => add("spectrum")}>Add a response spectrum</button></p></div></Show>
     <Show when={sts().some(s => isDyn(s.kind)) && sts().length > 1}><p class="warn small">A dynamic step stands on its own: make it the only step to solve it.</p></Show>
     <Show when={part() && sts().length > 1 && sts().some(s => s.kind !== "linear")}><p class="warn small" data-t="step-alone">A nonlinear step of a part or solid stands on its own: make it the only step to solve it (steps that follow one another are for frames for now).</p></Show>

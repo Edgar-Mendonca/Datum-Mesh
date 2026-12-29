@@ -76,11 +76,13 @@ fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, Stri
     })
 }
 
-/// 0.11.3: thermal loads on a 3D solid in stress were left out with a warning;
-/// the solve now refuses them until thermal stress in 3D is solved (a later release).
+/// 0.11.3: thermal loads on a 3D solid in stress were left out with a warning; the solve refused
+/// them until thermal stress in 3D. 0.11.10: meshed solids (tetrahedra and bricks, and
+/// assemblies) solve it; a swept solid (a section extruded or revolved, wedge elements) still
+/// refuses it.
 pub(crate) fn refuse_thermal_on_solids(m: &model::Model) -> Result<(), String> {
     use model::{LoadKind, SupportKind};
-    if m.analysis != model::Analysis::Solid {
+    if m.analysis != model::Analysis::Solid || m.volume.is_some() || !m.parts.is_empty() {
         return Ok(());
     }
     let mut items: Vec<String> = m.supports.iter().filter(|s| matches!(s.kind, SupportKind::Temperature { .. })).map(|s| format!("support {} (a temperature)", s.id)).collect();
@@ -98,7 +100,7 @@ pub(crate) fn refuse_thermal_on_solids(m: &model::Model) -> Result<(), String> {
         return Ok(());
     }
     Err(format!(
-        "Thermal stress in 3D solids is not solved yet (a later release), so a solve with {} would leave {} out: delete {}, or solve the temperatures as a 3D solid in heat conduction.",
+        "Thermal stress is solved on meshed solids (tetrahedra and bricks) and assemblies, not on a swept solid (a section extruded or revolved, not yet built for it), so a solve with {} would leave {} out: model the solid as a part and mesh it, delete {}, or solve the temperatures as a 3D solid in heat conduction.",
         items.join(", "),
         if items.len() == 1 { "it" } else { "them" },
         if items.len() == 1 { "it" } else { "them" }
@@ -262,8 +264,9 @@ mod tests {
         }
     }
 
-    /// 0.11.3: a temperature change on a 3D solid in stress was left out with only
-    /// a warning; the solve refuses it now, naming it, for modelled and meshed solids alike.
+    /// 0.11.3: a temperature change on a 3D solid in stress was left out with only a warning;
+    /// the solve refused it, naming it. 0.11.10: a meshed solid solves it (benchmark 55); a swept
+    /// solid still refuses it, naming it.
     #[test]
     fn thermal_loads_on_a_3d_solid_in_stress_are_refused_not_dropped() {
         use crate::model::{Load, LoadKind, Target};
@@ -273,8 +276,13 @@ mod tests {
             m.next += 1;
             m.loads.push(Load { case: 0, id: lid, at: Target::Body, kind: LoadKind::Warming { dt: 50.0 } });
             assert!(m.check().is_ok(), "{id}");
+            if id == "elbow" {
+                let Ok(crate::Results::Solid(r)) = crate::solve_for(&m, None) else { panic!("{id}") };
+                assert!(r.imbalance < 1e-6 && r.field("vm").max > 1e6 && r.warnings.is_empty(), "{id}: {} {:?}", r.imbalance, r.warnings);
+                continue;
+            }
             let e = crate::solve_for(&m, None).unwrap_err();
-            assert!(e.contains(&format!("load {lid} (a temperature change)")) && e.contains("not solved yet"), "{id}: {e}");
+            assert!(e.contains(&format!("load {lid} (a temperature change)")) && e.contains("not on a swept solid"), "{id}: {e}");
             assert!(crate::solve(&m).is_err(), "{id}");
         }
         // A 2D part still solves its thermal stress.
