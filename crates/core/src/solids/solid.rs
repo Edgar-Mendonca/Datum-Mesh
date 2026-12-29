@@ -111,7 +111,7 @@ pub struct SolidResults {
     pub contact: Vec<super::contact::ContactOut>,
     /// Explicit dynamics (0.9.0): the solid's motion in time.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub history: Option<History>,
+    pub history: Option<Box<History>>,
     /// 0.11.1: the reference points' movements.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub points: Vec<PointOut>,
@@ -122,6 +122,13 @@ pub struct SolidResults {
     /// 0.11.10, heat and stress together: how the heat was stepped in time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time: Option<Box<crate::solids::transient::TimeInfo>>,
+    /// 0.11.11: the mixed u–p elements used (None: displacement elements); their pressure is
+    /// the field `p`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixed: Option<&'static str>,
+    /// 0.11.11: the beams between reference points, their end forces.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beams: Vec<super::joints::BeamOut>,
 }
 
 /// Explicit dynamics (0.9.0): through time, the largest movement and the energies. The results
@@ -926,6 +933,11 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
     if umax > 0.1 * size && pl.is_none() {
         warnings.push(format!("The largest movement is {:.0} % of the part's size: far beyond small deflections, so this linear answer is not reliable. Check the supports, loads and units.", umax / size * 100.0));
     }
+    // 0.11.11: swept solids' wedges have no mixed form (linear solves; the nonlinear ones keep
+    // their own forms).
+    if pl.is_none() && super::mixed::wanted(m) {
+        warnings.push("Displacement elements were used: a swept solid's wedges have no mixed u–p form. For a nearly incompressible material, model and mesh the solid (tetrahedra or bricks take mixed elements).".into());
+    }
     let reach = (0..nn).map(|n| { let p = sw.at(n); (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() }).fold(0.0, f64::max) + size;
     let scale = [applied.scale, applied.scale * reach];
     let f = if scale[0] > 0.0 { (0..3).map(|k| (applied.sum[k] + reacted.sum[k]).abs()).fold(0.0, f64::max) / scale[0] } else { 0.0 };
@@ -956,6 +968,8 @@ pub(crate) fn solve_swept(m: &Model, sw: Swept, nl: Option<(usize, bool)>) -> Re
         points: vec![],
         accuracy: None,
         time: None,
+        mixed: None,
+        beams: vec![],
     })
 }
 

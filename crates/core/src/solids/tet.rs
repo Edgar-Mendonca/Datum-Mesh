@@ -1055,6 +1055,9 @@ struct Built {
     therm: Option<Vec<Vec<f64>>>,
     /// Each 8-node brick's share of its incompatible modes from the thermal strain.
     a0: Vec<Option<[f64; 9]>>,
+    /// 0.11.11: mixed u–p elements (which, and each element's condensed form), or none.
+    mixed: Option<&'static str>,
+    upels: Vec<super::mixed::UpEl>,
 }
 
 /// The temperatures for thermal stress in a meshed solid (0.11.10): those `given` (heat and
@@ -1088,10 +1091,10 @@ fn temperatures_for(m: &Model, given: Option<&[f64]>, warnings: &mut Vec<String>
 }
 
 fn build(m: &Model) -> Result<Built, String> {
-    build_t(m, false, None)
+    build_t(m, false, None, false)
 }
 
-fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>) -> Result<Built, String> {
+fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>, nonlinear: bool) -> Result<Built, String> {
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     // 0.11.4: a mesh with elements inside out, repeated or overlapping is refused before solving.
     super::quality::refuse(ms)?;
@@ -1165,7 +1168,64 @@ fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>) -> Result<Built, Str
             }
         }
     };
-    if ms.hex {
+    // 0.11.11: mixed u–p elements for a nearly incompressible material (linear solves).
+    let mixed = super::mixed::choose(m, ms.order, ms.hex, ms.per(), nonlinear, &mut warnings)?;
+    let mut upels: Vec<super::mixed::UpEl> = vec![];
+    if mixed.is_some() {
+        use rayon::prelude::*;
+        upels = (0..ms.tets.len())
+            .into_par_iter()
+            .map(|e| {
+                let [lam, mu, _, _] = el_props[e];
+                let kappa = lam + 2.0 * mu / 3.0;
+                let xyz: Vec<[f64; 3]> = ms.tets[e].iter().map(|&q| ms.nodes[q as usize]).collect();
+                let ev0: Option<Vec<f64>> = therm.as_ref().map(|th| th[e].iter().map(|v| 3.0 * v).collect());
+                if ms.hex {
+                    let modes = !ms.full && xyz.len() == 8;
+                    let pts = super::hex::up_points(&xyz, modes, ev0.as_deref())?;
+                    return super::mixed::element(&pts, mu, kappa, if modes { 9 } else { 0 });
+                }
+                let mut pts = vec![];
+                for (x, w) in rule(ms.order) {
+                    let (gd, n, det) = grads(&xyz, ms.order, x);
+                    if det <= 0.0 {
+                        return Err("The mesh has an element turned inside out (its mid-side nodes are too far off); remesh it.".to_string());
+                    }
+                    let e0 = ev0.as_ref().map_or(0.0, |v| n.iter().zip(v).map(|(a, b)| a * b).sum());
+                    pts.push(super::mixed::Point { b: gd.iter().flat_map(|g| super::hex::columns(*g)).collect(), np: vec![1.0], w: w * det, ev0: e0 });
+                }
+                super::mixed::element(&pts, mu, kappa, 0)
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        for (e, el) in upels.iter().enumerate() {
+            let nodes = &ms.tets[e];
+            put(&mut sys, nodes, &el.k);
+            for (i, &q) in nodes.iter().enumerate() {
+                for c in 0..3 {
+                    sys.f[3 * q as usize + c] += el.f[3 * i + c];
+                }
+            }
+        }
+        // Gravity on the elements, as for displacement elements.
+        if g != [0.0; 3] {
+            for (e, el) in ms.tets.iter().enumerate() {
+                let rho = el_props[e][3];
+                if rho <= 0.0 {
+                    continue;
+                }
+                let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+                let pts: Vec<(Vec<f64>, f64)> = if ms.hex { super::hex::rule(el.len()).into_iter().map(|(x, w)| { let (_, n, det) = super::hex::grads(&xyz, x); (n, w * det) }).collect() } else { rule(ms.order).into_iter().map(|(x, w)| { let (_, n, det) = grads(&xyz, ms.order, x); (n, w * det) }).collect() };
+                for (n, w) in pts {
+                    for (i, &q) in el.iter().enumerate() {
+                        for c in 0..3 {
+                            sys.f[3 * q as usize + c] += n[i] * rho * g[c] * w;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if ms.hex && mixed.is_none() {
         // 0.11.2: hexahedra, on every core in chunks, gathered in element order (so the answer
         // does not depend on the number of cores).
         use rayon::prelude::*;
@@ -1220,7 +1280,7 @@ fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>) -> Result<Built, Str
         }
     }
     let rule = rule(ms.order);
-    for ((el, &[lam, mu, _, rho]), od) in ms.tets.iter().zip(&el_props).zip(&el_d).filter(|_| !ms.hex) {
+    for ((el, &[lam, mu, _, rho]), od) in ms.tets.iter().zip(&el_props).zip(&el_d).filter(|_| !ms.hex && mixed.is_none()) {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let nd = el.len();
         let mut ke = vec![0.0; 9 * nd * nd];
@@ -1257,7 +1317,7 @@ fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>) -> Result<Built, Str
         }
         put(&mut sys, el, &ke);
     }
-    if let (Some(th), false) = (&therm, ms.hex) {
+    if let (Some(th), false, None) = (&therm, ms.hex, mixed) {
         // f = ∫ Bᵀ σ₀ dV, σ₀ = (3λ + 2μ) α ΔT on the normal components (isotropic; 0.11.10), by
         // the 14-point rule (exact for 10-node tetrahedra: B linear, ΔT quadratic).
         let r14 = rule14();
@@ -1500,7 +1560,7 @@ fn build_t(m: &Model, thermal: bool, given: Option<&[f64]>) -> Result<Built, Str
         }
         None => None,
     };
-    Ok(Built { sys, held, sup_nodes, penalties, kpen, applied, warnings, el_props, presc, extra, elim, ref_sups, temps, therm, a0 })
+    Ok(Built { sys, held, sup_nodes, penalties, kpen, applied, warnings, el_props, presc, extra, elim, ref_sups, temps, therm, a0, mixed, upels })
 }
 
 /// The facets a load or support acts on: a face's, or (0.11.1) every face of a set.
@@ -1815,7 +1875,7 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
     if thermal && (nl.is_some() || !m.contacts.is_empty()) {
         return Err("Thermal stress in 3D solids is solved by linear static steps without contact in this release: remove the nonlinear, explicit or contact items (Solve › Steps), or the thermal loads and temperatures.".into());
     }
-    let Built { mut sys, mut held, mut sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, mut presc, extra, elim, ref_sups, temps, therm, a0 } = build_t(m, thermal, given)?;
+    let Built { mut sys, mut held, mut sup_nodes, penalties, kpen, mut applied, mut warnings, el_props, mut presc, extra, elim, ref_sups, temps, therm, a0, mixed, upels } = build_t(m, thermal, given, nl.is_some())?;
     if !pins.is_empty() {
         if extra.is_some() {
             return Err("Nodes held one by one cannot be mixed with reference points.".into());
@@ -1909,7 +1969,7 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
         }
         .map_err(|e| format!("{e} A 3D solid needs holding so it cannot turn about any axis: a fixed face, rollers on three faces at angles to each other, or a support or spring on a reference point."))?,
     };
-    if let Some(res) = stats.residual.filter(|r| *r > 1e-8) {
+    if let Some(res) = stats.residual.filter(|r| *r > super::mixed::residual_limit(m)) {
         warnings.push(format!("The supports barely hold the solid (solved only to {:.0e}): it can probably turn or slide.", res));
     }
     // Reactions and the balance (from the true internal forces past yield; moments about the
@@ -1988,6 +2048,8 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
             points.push(super::solid::PointOut { id: r.id, at: r.at, u: [u[b], u[b + 1], u[b + 2]], turn: [u[b + 3], u[b + 4], u[b + 5]] });
         }
     }
+    // 0.11.11: each mixed element's pressure coefficients.
+    let pe: Option<Vec<Vec<f64>>> = (!upels.is_empty()).then(|| upels.iter().zip(&ms.tets).map(|(el, nodes)| el.pressure(&nodes.iter().flat_map(|&q| [u[3 * q as usize], u[3 * q as usize + 1], u[3 * q as usize + 2]]).collect::<Vec<f64>>())).collect());
     // Stresses at each element's nodes, averaged by element volume over the elements of the same
     // material (0.11.9: a node where materials meet has one value per material, `Split`).
     let refs = node_ref(ms.order);
@@ -2016,6 +2078,9 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
                 let [lam, mu, _, _] = el_props[e];
                 let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
                 let d: Vec<f64> = el.iter().flat_map(|&q| [u[3 * q as usize], u[3 * q as usize + 1], u[3 * q as usize + 2]]).collect();
+                if let Some(up) = upels.get(e) {
+                    return (super::hex::volume(&xyz).abs(), super::hex::nodal_stress_up(&xyz, mu, up, &d));
+                }
                 if let Some(dm) = material(m, mat_of(ms, e)).ok().and_then(|x| x.ortho()) {
                     let modes = if ms.full { None } else { super::hex::stiffness_d(&xyz, &dm, true).ok().and_then(|s| s.modes) };
                     return (super::hex::volume(&xyz).abs(), super::hex::nodal_stress_d(&xyz, &dm, modes.as_deref(), &d));
@@ -2058,7 +2123,10 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
                 Some(d) => super::elastic::stress_d(d, e),
                 None => [lam * tr + 2.0 * mu * e[0], lam * tr + 2.0 * mu * e[1], lam * tr + 2.0 * mu * e[2], mu * e[3], mu * e[4], mu * e[5]],
             };
-            if let Some(th) = &therm {
+            if let Some(pe) = &pe {
+                // 0.11.11, mixed: 2G e′ − p m (an even thermal strain enters through p).
+                s = super::mixed::stress(mu, e, pe[k][0]);
+            } else if let Some(th) = &therm {
                 // σ = D (ε − ε₀) (0.11.10; isotropic materials only take thermal stress).
                 for v in s.iter_mut().take(3) {
                     *v -= (3.0 * lam + 2.0 * mu) * th[k][q];
@@ -2098,6 +2166,24 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
         keys.push("cp");
         all.push(by_base(cp));
     }
+    if let Some(pe) = &pe {
+        // 0.11.11: the pressure (positive in compression) at the nodes, by element volume within
+        // one material: each element's own field at its nodes.
+        let mut acc = vec![0.0; nd];
+        let mut w = vec![0.0; nd];
+        for (e, el) in ms.tets.iter().enumerate() {
+            let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+            let vol = if ms.hex { super::hex::volume(&xyz).abs() } else { grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0 };
+            let at: Vec<[f64; 3]> = if ms.hex { super::hex::node_ref(el.len()) } else { node_ref(ms.order) };
+            for (&q, x) in el.iter().zip(at) {
+                let p: f64 = if ms.hex { super::hex::up_np(&xyz, x).iter().zip(&pe[e]).map(|(a, b)| a * b).sum() } else { pe[e][0] };
+                acc[did(e, q)] += p * vol;
+                w[did(e, q)] += vol;
+            }
+        }
+        keys.push("p");
+        all.push(acc.iter().zip(&w).map(|(a, w)| a / w.max(1e-300)).collect());
+    }
     // 0.11.9: the accuracy card of a linear static result, and each element's estimated error.
     let reach0 = ms.nodes.iter().map(|p| dot(*p, *p).sqrt()).fold(0.0, f64::max) + ms.size();
     let bal = {
@@ -2113,7 +2199,7 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
         all.push(by_base(t));
     }
     let accuracy = if pl.is_none() && dynamic.is_none() && therm.is_none() {
-        let (card, err) = estimate(m, ms, &split, &u, bal)?;
+        let (card, err) = estimate(m, ms, &split, &u, bal, (!upels.is_empty()).then_some(&upels[..]))?;
         let mut node_err = vec![0.0; nd];
         let mut cnt = vec![0.0; nd];
         for (e, el) in ms.tets.iter().enumerate() {
@@ -2191,10 +2277,12 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
         path: pl.map(|p| p.path),
         large,
         contact: contact.map(|c| c.1).unwrap_or_default(),
-        history: dynamic.map(|d| d.1),
+        history: dynamic.map(|d| Box::new(d.1)),
         points,
         accuracy,
         time: None,
+        mixed,
+        beams: if extra.is_some() { super::joints::results(m, nn, &u) } else { vec![] },
     })
 }
 
@@ -2203,7 +2291,7 @@ fn solve_ex_t(m: &Model, nl: Option<(usize, Nl)>, ex: Option<&Ex>, pins: &Pins, 
 /// 2 × 2 × 2 Gauss points of 8-node bricks (a linear fit) and the 3 × 3 × 3 of 20-node ones (a
 /// cubic fit); σ* by patch recovery within each material; ‖e‖ₑ² and ‖u‖ₑ² by the 4-point rule (4-node), the 14-point rule
 /// (10-node; the integrand is of degree 4) or 3 × 3 × 3 Gauss points (bricks).
-fn estimate(m: &Model, ms: &TetMesh, split: &super::accuracy::Split, u: &[f64], imbalance: f64) -> Result<(super::accuracy::Accuracy, Vec<f64>), String> {
+fn estimate(m: &Model, ms: &TetMesh, split: &super::accuracy::Split, u: &[f64], imbalance: f64, up: Option<&[super::mixed::UpEl]>) -> Result<(super::accuracy::Accuracy, Vec<f64>), String> {
     use super::accuracy as acc;
     use rayon::prelude::*;
     let ne = ms.tets.len();
@@ -2237,10 +2325,20 @@ fn estimate(m: &Model, ms: &TetMesh, split: &super::accuracy::Split, u: &[f64], 
                 p[c] += ni * q[c];
             }
         }
+        if let Some(up) = up {
+            // 0.11.11, mixed: 2G e′ − p m with the element's own pressure there.
+            let pc = up[e].pressure(&d);
+            let pp: f64 = if ms.hex { super::hex::up_np(&xyz, x).iter().zip(&pc).map(|(a, b)| a * b).sum() } else { pc[0] };
+            let g = mats[e].e / (2.0 * (1.0 + mats[e].nu));
+            return (p, super::mixed::stress(g, strain, pp), det, n);
+        }
         (p, super::elastic::stress_d(&mats[e].d6(), strain), det, n)
     };
     // An 8-node brick's incompatible modes, recovered from its node movements.
     let modes = |e: usize| -> Option<Vec<f64>> {
+        if let Some(up) = up {
+            return up[e].x.clone();
+        }
         if !ms.hex || ms.full || nd != 8 {
             return None;
         }

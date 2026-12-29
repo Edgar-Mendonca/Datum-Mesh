@@ -1017,6 +1017,24 @@ pub struct RefPoint {
     pub coupling: Coupling,
 }
 
+/// A beam between two reference points (0.11.11): a straight Euler–Bernoulli beam with the
+/// section and material given (axial, torsion, bending both ways; local axes as a 3D frame
+/// member's, turned by `roll`), joined to the points' six movements. A point tied to a face of the
+/// meshed solid joins the beam to the solid through its coupling; a free point (`on`: the body)
+/// is the beam's own node, to load or hold. Small movements.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Beam {
+    pub id: u32,
+    #[serde(default)]
+    pub name: String,
+    pub a: u32,
+    pub b: u32,
+    pub section: u32,
+    pub material: u32,
+    #[serde(default)]
+    pub roll: f64,
+}
+
 /// A spring and dashpot (0.11.1) from reference point `a` to the ground (`b` = 0) or to
 /// reference point `b`. To the ground: stiffness `k` (N/m along x, y, z; N·m/rad about x, y, z)
 /// and damping `c` (N·s/m; N·m·s/rad) in each direction. Between two points apart, it pulls along
@@ -1080,6 +1098,10 @@ pub struct MeshSettings {
     /// mesh once, as set.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub adapt: Option<Adapt>,
+    /// 0.11.11: mixed u–p or displacement elements (`solids::mixed`); Automatic: mixed where a
+    /// material in use is nearly incompressible (ν ≥ 0.49).
+    #[serde(skip_serializing_if = "crate::solids::mixed::Formulation::is_auto")]
+    pub formulation: crate::solids::mixed::Formulation,
 }
 
 /// 0.11.9: Refine to a Target Error: remesh from each element's estimated error until the whole
@@ -1137,7 +1159,7 @@ impl HexMesher {
 
 impl Default for MeshSettings {
     fn default() -> Self {
-        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum, auto: false, gmsh_limit: 0.0, adapt: None }
+        MeshSettings { size: 0.0, order: 2, min_angle: 25.0, refine: vec![], layers: 0, hex: false, seeds: vec![], hex_mesher: HexMesher::Datum, auto: false, gmsh_limit: 0.0, adapt: None, formulation: Default::default() }
     }
 }
 
@@ -1231,6 +1253,9 @@ pub struct Model {
     /// 0.11.1: springs and dashpots on reference points.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub springs: Vec<Spring>,
+    /// 0.11.11: beams between reference points (beams joined to a meshed solid).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beams: Vec<Beam>,
     /// 0.11.6: what was dropped or changed when a damaged file was opened. Nothing is solved
     /// until the repairs are accepted (`Op::AcceptRepairs`); kept in the file until then.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1276,6 +1301,7 @@ impl Default for Model {
             sets: vec![],
             refs: vec![],
             springs: vec![],
+            beams: vec![],
             repairs: vec![],
             next: 1,
         }
@@ -1333,6 +1359,7 @@ impl Model {
             .chain(self.sets.iter().map(|x| x.id))
             .chain(self.refs.iter().map(|x| x.id))
             .chain(self.springs.iter().map(|x| x.id))
+            .chain(self.beams.iter().map(|x| x.id))
             .max()
             .unwrap_or(0)
     }
@@ -1386,7 +1413,7 @@ impl Model {
         let fin = |v: f64, what: &str| if v.is_finite() { Ok(()) } else { Err(format!("{what} must be a number.")) };
         let pos = |v: f64, what: &str| if v.is_finite() && v > 0.0 { Ok(()) } else { Err(format!("{what} must be greater than zero.")) };
         let mut ids = std::collections::HashSet::new();
-        for id in self.nodes.iter().map(|x| x.id).chain(self.members.iter().map(|x| x.id)).chain(self.shapes.iter().map(|x| x.id)).chain(self.sections.iter().map(|x| x.id)).chain(self.materials.iter().map(|x| x.id)).chain(self.supports.iter().map(|x| x.id)).chain(self.loads.iter().map(|x| x.id)).chain(self.cases.iter().map(|x| x.id)).chain(self.combos.iter().map(|x| x.id)).chain(self.steps.iter().map(|x| x.id)).chain(self.parts.iter().map(|x| x.id)).chain(self.sets.iter().map(|x| x.id)).chain(self.refs.iter().map(|x| x.id)).chain(self.springs.iter().map(|x| x.id)) {
+        for id in self.nodes.iter().map(|x| x.id).chain(self.members.iter().map(|x| x.id)).chain(self.shapes.iter().map(|x| x.id)).chain(self.sections.iter().map(|x| x.id)).chain(self.materials.iter().map(|x| x.id)).chain(self.supports.iter().map(|x| x.id)).chain(self.loads.iter().map(|x| x.id)).chain(self.cases.iter().map(|x| x.id)).chain(self.combos.iter().map(|x| x.id)).chain(self.steps.iter().map(|x| x.id)).chain(self.parts.iter().map(|x| x.id)).chain(self.sets.iter().map(|x| x.id)).chain(self.refs.iter().map(|x| x.id)).chain(self.springs.iter().map(|x| x.id)).chain(self.beams.iter().map(|x| x.id)) {
             if id == 0 || !ids.insert(id) {
                 return Err("Two items share an id.".into());
             }
@@ -1545,6 +1572,8 @@ impl Model {
             }
             match &r.on {
                 Target::Face { .. } | Target::Missing { .. } => {}
+                // 0.11.11: a free point, the node of beams.
+                Target::Body => continue,
                 Target::Set { id } if self.sets.iter().any(|x| x.id == *id && x.nodes.is_empty() && x.members.is_empty()) => {}
                 _ => return Err("A reference point is tied to a face, or to a set of faces.".into()),
             }
@@ -1565,6 +1594,21 @@ impl Model {
                 if dist3(a.at, b.at) > crate::doc::SAME && sp.k[1..].iter().chain(&sp.c[1..]).any(|v| *v != 0.0) {
                     return Err("A spring between two points apart acts along the line between them: give only its stiffness and damping along the line.".into());
                 }
+            }
+        }
+        for b in &self.beams {
+            let (Some(pa), Some(pb)) = (self.refs.iter().find(|r| r.id == b.a), self.refs.iter().find(|r| r.id == b.b)) else { return Err("A beam joins two reference points that exist.".into()) };
+            if dist3(pa.at, pb.at) <= crate::doc::SAME {
+                return Err("A beam's two points must be apart.".into());
+            }
+            if !self.sections.iter().any(|x| x.id == b.section) {
+                return Err("A beam's section does not exist (Properties › Sections).".into());
+            }
+            if !self.materials.iter().any(|x| x.id == b.material) {
+                return Err("A beam's material does not exist.".into());
+            }
+            if !b.roll.is_finite() {
+                return Err("A beam's roll must be a number.".into());
             }
         }
         if self.units != "SI" && self.units != "US" {
@@ -1905,7 +1949,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
     let mut v = migrate(v)?;
     let mut warn = vec![];
     // Read lists item by item so one bad item does not lose the rest.
-    let lists = ["nodes", "members", "shapes", "sections", "materials", "supports", "loads", "cases", "combos", "steps", "parts", "sets", "refs", "springs"];
+    let lists = ["nodes", "members", "shapes", "sections", "materials", "supports", "loads", "cases", "combos", "steps", "parts", "sets", "refs", "springs", "beams"];
     let mut keep: Vec<(String, Vec<Value>)> = vec![];
     if let Some(o) = v.as_object_mut() {
         for k in lists {
@@ -1955,6 +1999,7 @@ pub fn from_json(text: &str) -> Result<(Model, Vec<String>), String> {
             "sets" => m.sets = read(a, "sets", &mut warn),
             "refs" => m.refs = read(a, "reference points", &mut warn),
             "springs" => m.springs = read(a, "springs", &mut warn),
+            "beams" => m.beams = read(a, "beams", &mut warn),
             _ => {}
         }
     }
@@ -2032,6 +2077,7 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
     m.sets.iter_mut().for_each(|x| fix(&mut x.id));
     m.refs.iter_mut().for_each(|x| fix(&mut x.id));
     m.springs.iter_mut().for_each(|x| fix(&mut x.id));
+    m.beams.iter_mut().for_each(|x| fix(&mut x.id));
     m.next = next;
     // Parts (0.6.0): a usable size and a material; shapes in a part that is gone join the model's
     // own solid.
@@ -2236,12 +2282,13 @@ pub fn repair(m: &mut Model, warn: &mut Vec<String>) {
     // 0.11.1: sets, reference points and springs that do not make sense are left out (a set
     // first, so points tied to it can stay).
     let mut names = std::collections::HashSet::new();
-    let bare = Model { supports: vec![], loads: vec![], refs: vec![], springs: vec![], contacts: vec![], sets: vec![], ..m.clone() };
+    let bare = Model { supports: vec![], loads: vec![], refs: vec![], springs: vec![], beams: vec![], contacts: vec![], sets: vec![], ..m.clone() };
     m.sets.retain(|x| names.insert(x.name.trim().to_lowercase()) && Model { sets: vec![x.clone()], ..bare.clone() }.check().is_ok());
     let bare = Model { sets: m.sets.clone(), ..bare };
     m.refs.retain(|x| Model { refs: vec![x.clone()], ..bare.clone() }.check().is_ok());
     let bare = Model { refs: m.refs.clone(), ..bare };
     m.springs.retain(|x| Model { springs: vec![x.clone()], ..bare.clone() }.check().is_ok());
+    m.beams.retain(|x| Model { beams: vec![x.clone()], ..bare.clone() }.check().is_ok());
     // Supports and loads must point at something that still exists and make sense there.
     let base = Model { supports: vec![], loads: vec![], ..m.clone() };
     m.supports.retain(|s| Model { supports: vec![s.clone()], ..base.clone() }.check().is_ok());

@@ -56,7 +56,7 @@ export const C = {
       // The legend bar takes room under the canvas the first time: fit the model again.
       if (first) setTimeout(fit, 40);
       const bad = r.imbalance > 1e-6, ms = r.stats.ms < 1 ? "under 1 ms" : r.stats.ms < 2000 ? `${Math.round(r.stats.ms)} ms` : `${(r.stats.ms / 1000).toFixed(1)} s`;
-      const what = r.kind === "frame" || r.kind === "space" ? `${r.stats.equations} equations` : r.kind === "solid" || r.kind === "solidheat" ? `${r.elements.toLocaleString()} ${r.layers ? `elements in ${r.layers} ${r.layers === 1 ? "layer" : "layers"}` : "tetrahedra"}, ${r.stats.equations.toLocaleString()} equations` : `${r.mesh.tris.length.toLocaleString()} elements, ${r.stats.equations.toLocaleString()} equations`;
+      const what = r.kind === "frame" || r.kind === "space" ? `${r.stats.equations} equations` : r.kind === "solid" || r.kind === "solidheat" ? `${r.elements.toLocaleString()} ${r.layers ? `elements in ${r.layers} ${r.layers === 1 ? "layer" : "layers"}` : "elements"}, ${r.stats.equations.toLocaleString()} equations` : `${r.mesh.tris.length.toLocaleString()} elements, ${r.stats.equations.toLocaleString()} equations`;
       const dy = (r.kind === "frame" || r.kind === "space") ? r.dynamic : undefined;
       const bal = dy?.kind === "spectrum" ? `${dy.modes.length} modes combined by ${dy.combined} (${(dy.share * 100).toPrecision(3)} % of the mass): see Results › Dynamics.` : r.kind === "heat" || r.kind === "solidheat" ? (bad ? "Heat in and out do not balance: see Results." : "Heat in balances heat out.") : bad ? "The reactions do not balance the loads: see Results." : dy ? `Shown at t = ${dy.peak_t.toPrecision(4)} s; reactions balance the loads with the inertia.` : "Reactions balance the loads.";
       endRun(true);
@@ -124,7 +124,7 @@ export const C = {
     finally { setSolving(false); }
   },
   /** Mesh settings: element size (0 = automatic), element order, local sizes. */
-  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string; auto: boolean; gmsh_limit: number; adapt: { target: number; passes: number } | null }>) => {
+  meshSettings: (s: Partial<{ size: number; order: number; min_angle: number; refine: { at: any; size: number }[]; hex: boolean; seeds: any[]; hex_mesher: string; auto: boolean; gmsh_limit: number; adapt: { target: number; passes: number } | null; formulation: string }>) => {
     const m = model(); if (!m) return;
     return act({ SetSettings: { s: { analysis: m.analysis, units: m.units, grid: m.grid, thickness: m.thickness, mesh: { ...m.mesh, ...s } } } });
   },
@@ -162,7 +162,7 @@ const TIMED: Record<string, string> = { "Heat in time (a step)": "heat solidheat
 export const offered = (name: string) => !(isSwept(model()) && THERMAL.has(name)) && (!TIMED[name] || TIMED[name].split(" ").includes(model()?.analysis ?? ""));
 
 export const ALL_CMDS: [string, () => void, string?][] = [
-  ["Solve", () => C.solve(), "F5"], ["Natural frequencies and mode shapes", () => C.modes()], ["Buckling load factors and shapes", () => C.buckling()], ["Mesh the part", () => C.mesh()], ["Refine the mesh near an edge or point", () => C.tool("refine")], ["Quadratic elements (6-node)", () => C.meshSettings({ order: 2 })], ["Linear elements (3-node)", () => C.meshSettings({ order: 1 })], ["Automatic element size", () => C.meshSettings({ size: 0 })], ["Refine to a target error", () => import("./accuracy").then(k => k.refineMenu({ x: innerWidth / 3, y: 150 }))], ["Estimated error", () => C.show({ field: "err", elem: true })],
+  ["Solve", () => C.solve(), "F5"], ["Natural frequencies and mode shapes", () => C.modes()], ["Buckling load factors and shapes", () => C.buckling()], ["Mesh the part", () => C.mesh()], ["Refine the mesh near an edge or point", () => C.tool("refine")], ["Quadratic elements (6-node)", () => C.meshSettings({ order: 2 })], ["Linear elements (3-node)", () => C.meshSettings({ order: 1 })], ["Automatic element size", () => C.meshSettings({ size: 0 })], ["Refine to a target error", () => import("./accuracy").then(k => k.refineMenu({ x: innerWidth / 3, y: 150 }))], ["Mixed u–p elements (nearly incompressible)", () => import("./joints").then(k => k.formulationMenu({ x: innerWidth / 3, y: 150 }))], ["Beam joined to a solid", () => import("./joints").then(k => k.beamDialog())], ["Estimated error", () => C.show({ field: "err", elem: true })],
   ["Von Mises stress", () => C.show({ field: "vm" })], ["Displacement", () => C.show({ field: "umag" })], ["Safety factor", () => C.show({ field: "sf" })], ["Temperature", () => C.show({ field: "t" })], ["Heat flux", () => C.show({ field: "qmag" })], ["Mesh lines on results", () => C.show({ mesh: !show().mesh })], ["Materials library", () => D.library()], ["Results table", () => setView("results")], ["Verification", () => D.verification()],
   ["Deflected shape", () => C.show({ deformed: !show().deformed })], ["Bending moment diagram", () => C.show({ diagram: "m" })], ["Shear force diagram", () => C.show({ diagram: "v" })], ["Axial force diagram", () => C.show({ diagram: "n" })],
   ["Reactions", () => C.show({ reactions: !show().reactions })], ["Utilisation colours", () => C.show({ util: !show().util })],

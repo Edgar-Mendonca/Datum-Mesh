@@ -452,6 +452,7 @@ pub fn solve(m: &Model, increments: usize, arc: bool, settings: Option<&crate::m
         large: true,
         accuracy: None,
         time: None,
+        mixed: None,
     })
 }
 

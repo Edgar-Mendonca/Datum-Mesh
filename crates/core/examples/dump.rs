@@ -52,6 +52,24 @@ fn main() {
         d.apply(Op::Add { item: Item::Load(Load { case: 0, id: 0, at: Target::Member { id: mb }, kind }) }).unwrap();
     }
     let beamloads = d.m;
+    // 0.11.11: a beam joined to a nearly incompressible bar of 20-node bricks (mixed u–p), 1 kN at its free end.
+    let beamjoint = {
+        use datum_core::model::{Beam, Coupling, RefPoint, Section, SectionShape};
+        let mut d = datum_core::doc::Doc::new(datum_core::model::Model::new(datum_core::model::Analysis::Solid));
+        d.m.materials[0].nu = 0.4999;
+        d.m.volume = Some(Box::new(datum_core::solids::tet::hex_grid([10, 2, 2], 2, |q| [q[0], 0.1 * q[1], 0.1 * q[2]]).unwrap()));
+        let face = |d: &datum_core::doc::Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).unwrap() };
+        let add = |d: &mut datum_core::doc::Doc, item: Item| d.apply(Op::Add { item }).unwrap()[0];
+        let root = face(&d, &|q| q[0].abs() < 1e-9);
+        add(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+        let tip = face(&d, &|q| (q[0] - 1.0).abs() < 1e-9);
+        let a = add(&mut d, Item::Ref(RefPoint { id: 0, name: String::new(), at: [1.0, 0.05, 0.05], on: tip, coupling: Coupling::Rigid }));
+        let b = add(&mut d, Item::Ref(RefPoint { id: 0, name: String::new(), at: [2.0, 0.05, 0.05], on: Target::Body, coupling: Coupling::Rigid }));
+        let sec = add(&mut d, Item::Section(Section { id: 0, name: "Bar 100 × 100".into(), shape: SectionShape::Rect { b: 0.1, h: 0.1 } }));
+        add(&mut d, Item::Beam(Beam { id: 0, name: String::new(), a, b, section: sec, material: 1, roll: 0.0 }));
+        add(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: b }, kind: LoadKind::Force { fx: 0.0, fy: -1e3, fz: 0.0 } }));
+        d.m
+    };
     // A frame with faults for the model check (0.10.3): a loose node, two nodes 3 mm apart, a
     // piece on its own, two members on the same nodes.
     let mut d = datum_core::doc::Doc::new(datum_core::model::Model::new(datum_core::model::Analysis::Frame));
@@ -207,6 +225,10 @@ fn main() {
         "bracket_results": sent(&datum_core::solve(&examples::get("bracket").unwrap()).unwrap()),
         // 0.11.9: the bracket refined by itself to a target error.
         "bracket_adapt_results": sent(&datum_core::solve(&{ let mut m = examples::get("bracket").unwrap(); m.mesh.adapt = Some(datum_core::model::Adapt { target: 0.004, passes: 4 }); m }).unwrap()),
+        // 0.11.11: the bracket in plane strain, nearly incompressible: mixed u–p elements and their pressure.
+        "bracket_mixed_results": sent(&datum_core::solve(&{ let mut m = examples::get("bracket").unwrap(); m.analysis = datum_core::model::Analysis::Strain; m.materials.iter_mut().for_each(|x| x.nu = 0.4999); m }).unwrap()),
+        "beamjoint": outm(&beamjoint),
+        "beamjoint_results": sent(&datum_core::solve(&beamjoint).unwrap()),
         "fin_results": sent(&datum_core::solve(&examples::get("fin").unwrap()).unwrap()),
         "bracket_mesh": sent(&mesh::mesh(&examples::get("bracket").unwrap()).unwrap()),
         "library": materials::library(),

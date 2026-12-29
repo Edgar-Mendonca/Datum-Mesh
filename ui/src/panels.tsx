@@ -27,7 +27,7 @@ export const [inspOpen, setInspOpen] = createSignal(false);
 export const [treeTab, setTreeTab] = createSignal<"model" | "results">("model");
 /** What the card shows with nothing picked: the model's settings, or the results summary. */
 export const [popWhat, setPopWhat] = createSignal<"model" | "results">("model");
-const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? [], m.sets ?? [], m.refs ?? [], m.springs ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
+const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? [], m.sets ?? [], m.refs ?? [], m.springs ?? [], m.beams ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
 /** 0.10.14: supports, loads and contacts on faces the solid no longer has (after a new mesh). */
 const repairs = () => {
   const m = model(); if (!m) return [] as { id: number; label: string; sub: string }[];
@@ -126,6 +126,7 @@ export const itemName = (m: Model, id: number): string => {
   const dm = (m.design_members ?? []).find(x => x.id === id); if (dm) return `Design member ${dm.name}`;
   const st = (m.sets ?? []).find(x => x.id === id); if (st) return `Set ${st.name}`;
   const rp = (m.refs ?? []).find(x => x.id === id); if (rp) return `Reference point ${rp.name} · ${targetName(m, rp.on)}`;
+  const bm = (m.beams ?? []).find(x => x.id === id); if (bm) return `${bm.name} · ${m.refs?.find(r => r.id === bm.a)?.name ?? ""} to ${m.refs?.find(r => r.id === bm.b)?.name ?? ""}`;
   const sg = (m.springs ?? []).find(x => x.id === id); if (sg) return `${sg.name} · ${m.refs?.find(r => r.id === sg.a)?.name ?? ""} to ${sg.b ? m.refs?.find(r => r.id === sg.b)?.name ?? "" : "the ground"}`;
   return "";
 };
@@ -311,9 +312,10 @@ export const Tree = () => {
                 <For each={mm().loads.filter(l => caseOf(mm(), l) === c.id)}>{l => <Leaf id={l.id} icon={LOAD_ICON[l.kind.kind] ?? "force"} label={loadName(l)} sub={targetName(mm(), l.at)} />}</For></details>}</For></Show></Branch>
           <Show when={isSolidA(mm().analysis) && (cad()?.bodies.length ?? 0) > 1}><Branch t="Contacts" icon="pin" n={(mm().contacts ?? []).length} help="contact" add={() => import("./solidtools").then(k => k.contactDialog())} addText="Solids touching are joined; add contact to let them press and slide">
             <For each={mm().contacts ?? []}>{c => <Leaf id={c.id} icon="pin" label={c.friction > 0 ? `Contact, μ ${num(c.friction, 3)}` : "Contact, no friction"} sub={`${targetName(mm(), c.a)} on ${targetName(mm(), c.b)}`} />}</For></Branch></Show>
-          <Show when={mm().analysis === "solid" && mm().volume}><Branch t="Reference points" icon="pin" n={(mm().refs ?? []).length + (mm().springs ?? []).length} help="refpoints" add={() => setTool("ref:rigid")} addText="Click a face to tie a reference point to it (Loads › Reference Point)">
-            <For each={mm().refs ?? []}>{r => <Leaf id={r.id} icon="pin" label={r.name} sub={`${r.coupling === "rigid" ? "rigid" : "distributing"} · ${targetName(mm(), r.on)}`} />}</For>
-            <For each={mm().springs ?? []}>{x => <Leaf id={x.id} icon="spring" label={x.name} sub={itemName(mm(), x.id).split(" · ")[1]} />}</For></Branch></Show>
+          <Show when={mm().analysis === "solid" && mm().volume}><Branch t="Reference points" icon="pin" n={(mm().refs ?? []).length + (mm().springs ?? []).length + (mm().beams ?? []).length} help="refpoints" add={() => setTool("ref:rigid")} addText="Click a face to tie a reference point to it (Loads › Reference Point)">
+            <For each={mm().refs ?? []}>{r => <Leaf id={r.id} icon="pin" label={r.name} sub={r.on.on === "body" ? "free (a beam's end)" : `${r.coupling === "rigid" ? "rigid" : "distributing"} · ${targetName(mm(), r.on)}`} />}</For>
+            <For each={mm().springs ?? []}>{x => <Leaf id={x.id} icon="spring" label={x.name} sub={itemName(mm(), x.id).split(" · ")[1]} />}</For>
+            <For each={mm().beams ?? []}>{x => <Leaf id={x.id} icon="frame" label={x.name} sub={`beam · ${itemName(mm(), x.id).split(" · ")[1]}`} />}</For></Branch></Show>
           <Show when={(mm().combos ?? []).length}><Branch t="Combinations" icon="table" n={mm().combos!.length} help="cases" open={false}><For each={mm().combos!}>{c => <Row2 icon="table" label={c.name} sub={c.parts.map(x => `${num(x.f, 3)} ${mm().cases?.find(k => k.id === x.case)?.name ?? ""}`).join(" + ")} />}</For></Branch></Show>
           </Step>
           <Step n={4} t={fs()[3].t} done={fs()[3].done} why={fs()[3].why}>
@@ -698,7 +700,7 @@ export const Inspector = () => {
     const mm = m(), s = sel(); if (!mm || s.length !== 1) return null;
     const id = s[0];
     const f = <T extends { id: number }>(xs: T[]) => xs.find(x => x.id === id);
-    return { node: f(mm.nodes), member: f(mm.members), shape: f(mm.shapes), support: f(mm.supports), load: f(mm.loads), part: f(mm.parts ?? []), contact: f(mm.contacts ?? []), dm: f(mm.design_members ?? []), setup: !!(f(mm.sets ?? []) || f(mm.refs ?? []) || f(mm.springs ?? [])) };
+    return { node: f(mm.nodes), member: f(mm.members), shape: f(mm.shapes), support: f(mm.supports), load: f(mm.loads), part: f(mm.parts ?? []), contact: f(mm.contacts ?? []), dm: f(mm.design_members ?? []), setup: !!(f(mm.sets ?? []) || f(mm.refs ?? []) || f(mm.springs ?? []) || f(mm.beams ?? [])) };
   });
   const title = () => {
     const mm = m(); if (!mm) return "";

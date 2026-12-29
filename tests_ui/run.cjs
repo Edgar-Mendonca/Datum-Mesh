@@ -521,8 +521,35 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.evaluate(() => { window.__solveKey = "bracket_results"; document.activeElement?.blur?.(); });
     await p.keyboard.press("F5"); await p.waitForTimeout(400);
     await p.evaluate(() => { window.__solveKey = null; });
+    // 0.11.11: mixed u–p elements: a nearly incompressible part's pressure is a result to show.
+    await p.evaluate(() => { window.__solveKey = "bracket_mixed_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const mixedR = unpack(fix.bracket_mixed_results);
+    check("a part solved with mixed u–p elements offers Pressure (mixed elements) as a result (0.11.11)", !!mixedR.mixed && mixedR.fields.some(f => f.key === "p") && (await p.$$eval(".legend .fpick option", os => os.map(o => o.value))).includes("p"));
+    await p.selectOption(".legend .fpick", "p"); await p.waitForTimeout(150);
+    check("…and shows it in its unit (0.11.11)", (await p.textContent(".legend .cbar")).includes("MPa"));
+    await go(p, "Results"); await p.waitForTimeout(250);
+    check("the results page names the mixed elements used (0.11.11)", (await p.textContent("body")).includes("Mixed u–p: 6-node triangles with a constant pressure"));
+    await go(p, "Model"); await p.waitForTimeout(150);
+    await p.evaluate(() => { window.__solveKey = "bracket_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__solveKey = null; });
+    await p.selectOption(".legend .fpick", "vm"); await p.waitForTimeout(150);
     await stepHead(4); await p.waitForTimeout(150);
     check("the Mesh tab of a part offers Refine to a Target Error (0.11.9)", (await p.$$('.ribbon button:has-text("Refine to a Target Error")')).length === 1);
+    await p.click('.ribbon button:has-text("Formulation")'); await p.waitForTimeout(300);
+    check("Mesh › Formulation offers Automatic, Mixed u–p and Displacement (0.11.11)", (await p.$$('.menu button:has-text("Automatic: mixed u–p")')).length === 1 && (await p.$$('.menu button:has-text("Displacement elements only")')).length === 1);
+    await p.click('.menu button:has-text("Mixed u–p: a pressure")'); await p.waitForTimeout(250);
+    const fop = await lastOp();
+    check("…Mixed u–p stores the formulation in the mesh settings (0.11.11)", fop?.SetSettings?.s?.mesh?.formulation === "mixed", JSON.stringify(fop?.SetSettings?.s?.mesh));
+    await p.keyboard.press("Control+k"); await p.keyboard.type("mixed u"); await p.waitForTimeout(100);
+    const palM = await p.textContent(".pal"); await p.keyboard.press("Escape");
+    check("Tell Me finds Mixed u–p elements (0.11.11)", palM.includes("Mixed u–p elements"), palM.slice(0, 200));
+    // The edit made the results out of date: solve again for the checks after.
+    await p.evaluate(() => { window.__solveKey = "bracket_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__solveKey = null; });
     await p.keyboard.press("Control+k"); await p.keyboard.type("target error"); await p.waitForTimeout(100);
     const palA = await p.textContent(".pal"); await p.keyboard.press("Escape");
     check("Tell Me finds Refine to a target error (0.11.9)", palA.includes("Refine to a target error"), palA.slice(0, 200));
@@ -756,6 +783,18 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => { window.__solveKey = null; });
   check("the blown-up pipe is drawn true to size and balances (0.10.10)", (await p.textContent(".legend")).includes("× 1") && !(await p.textContent(".legend")).includes("do not balance"), (await p.textContent(".legend")).slice(0, 300));
   if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, "rubberpipe.png") });
+  // 0.11.11: a beam joined to a meshed bar: solved, its card lists its end forces, rounding noise
+  // shown as 0 (the real app showed 1.658e-23 kN).
+  await p.evaluate(f => { window.__next = f.beamjoint; }, fix);
+  await open("blank-solid"); await p.waitForTimeout(400);
+  await p.evaluate(() => { window.__solveKey = "beamjoint_results"; document.activeElement?.blur?.(); });
+  await p.keyboard.press("F5"); await p.waitForTimeout(800);
+  await p.evaluate(() => { window.__solveKey = null; });
+  await stepHead(3); await p.waitForTimeout(200);
+  await p.click('.tree .ti:has(span:text-is("Beam 1"))').catch(() => {}); await p.waitForSelector(".insp [data-beam-forces]", { timeout: 5000 }).catch(() => null);
+  const bmf = await p.textContent(".insp [data-beam-forces]").catch(() => "");
+  check("a solved beam's card lists its end forces, with no rounding noise (0.11.11 bug)", bmf.includes("Mz") && bmf.includes("1 kN") && !/e-\d/.test(bmf), bmf);
+  await p.keyboard.press("Escape"); await p.waitForTimeout(100);
   // 0.10.7: a tube crushed into folds, in time: the 2D part's Move an Edge tool, the crushing step,
   // and its results: the force against the crush and the folds played in time.
   await p.evaluate(f => { window.__next = f.crushtube; }, fix);
@@ -1208,6 +1247,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.evaluate(() => { window.__solveKey = "elbowhex_results"; document.activeElement?.blur?.(); });
   await p.keyboard.press("F5"); await p.waitForTimeout(600);
   await p.evaluate(() => { window.__solveKey = null; });
+  const hxt = await p.textContent("#toast").catch(() => "");
+  check("a solved brick mesh is not called tetrahedra in the solve's summary (0.11.11 bug)", hxt.includes(`${unpack(fix.elbowhex_results).elements.toLocaleString()} elements,`) && !hxt.includes("tetrahedra"), hxt);
   const hxl = await p.textContent(".legend").catch(() => "");
   check("a solved brick mesh is coloured and balanced, drawn with the bricks' edges (0.11.2)", hxl.includes("reactions balance the loads") && hxl.includes("Von Mises") && (await p.evaluate(() => window.__meshLines)) === unpack(fix.elbowhex_results).surface.edges.length, hxl.slice(0, 200));
   await p.click(`button[title="Shaded"]`); await p.waitForTimeout(100);
@@ -2340,6 +2381,23 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.fill('.dlg tr:has-text("Damping") input', "20"); await p.click('.dlg footer .btn.pri'); await p.waitForTimeout(250);
     const sg = await lastOp();
     check("Spring or Damper sends a spring and dashpot from the point to the ground (0.11.1)", sg?.Add?.item?.Spring?.a === 801 && sg.Add.item.Spring.b === 0 && sg.Add.item.Spring.k[0] === 1e6 && sg.Add.item.Spring.c[1] === 20, JSON.stringify(sg));
+    // 0.11.11: a beam joined to the solid at the reference point, out to a new free point.
+    check("Supports & Loads on a meshed solid offers Beam to a Point (0.11.11)", (await p.$$('.ribbon button[title^="A beam from a reference point"]')).length === 1);
+    await p.click('.ribbon button[title^="A beam from a reference point"]'); await p.waitForTimeout(300);
+    check("Beam to a Point asks for the point, the far end, the section and the material (0.11.11)", (await p.textContent(".dlg header")).includes("Beam joined to the solid") && (await p.$$(".dlg select")).length === 3);
+    const nops = (await ops()).length;
+    // The engine's answer to the edits: the model with the beam and its free point.
+    await p.evaluate(() => { window.__cur = { ...window.__cur, m: { ...window.__cur.m, refs: [...window.__cur.m.refs, { id: 804, name: "RP2", at: [0.2, 0.02, 0], on: { on: "body" }, coupling: "rigid" }], beams: [{ id: 805, name: "Beam 1", a: 801, b: 804, section: window.__cur.m.sections[0].id, material: window.__cur.m.materials[0].id, roll: 0 }] } }; });
+    await p.click('.dlg footer .btn.pri'); await p.waitForTimeout(400);
+    const bops = (await ops()).slice(nops);
+    check("…it sends a free point, then a beam from the reference point to it (0.11.11)", bops.length === 2 && bops[0]?.Add?.item?.Ref?.on?.on === "body" && bops[1]?.Add?.item?.Beam?.a === 801 && bops[1].Add.item.Beam.b === 999, JSON.stringify(bops));
+    await stepHead(4); await p.waitForTimeout(100); await stepHead(3); await p.waitForTimeout(200);
+    check("the tree lists the beam and its free point under Reference points (0.11.11)", (await p.textContent(".tree")).includes("Beam 1") && (await p.textContent(".tree")).includes("free (a beam's end)"));
+    await p.click('.tree .ti:has(span:text-is("Beam 1"))'); await p.waitForTimeout(400);
+    check("a beam's card shows its points, section and material (0.11.11)", (await p.textContent(".insp")).includes("RP2") && !!(await p.$('.insp .iprow:has(label:text-is("Section")) select')));
+    await p.keyboard.press("Control+k"); await p.keyboard.type("beam joined"); await p.waitForTimeout(100);
+    const palB = await p.textContent(".pal"); await p.keyboard.press("Escape");
+    check("Tell Me finds Beam joined to a solid (0.11.11)", palB.includes("Beam joined to a solid"), palB.slice(0, 200));
     await p.click('.tree .ti:has(span:text-is("Spring 1"))'); await p.waitForTimeout(400);
     check("a spring's card shows its stiffness and damping in each direction (0.11.1)", (await p.$$eval('.insp .iprow label', ls => [ls.filter(l => l.textContent.startsWith("k ")).length, ls.filter(l => l.textContent.startsWith("c ")).length].join())) === "6,6");
     await p.click('.tree .ti:has(span:text-is("Top"))'); await p.waitForSelector('.insp button:has-text("Pick Faces")', { timeout: 5000 }).catch(() => null);
@@ -2347,6 +2405,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.click('.insp button:has-text("Pressure")'); await p.waitForTimeout(200);
     const po = await lastOp();
     check("Pressure on a set sends a pressure on the set (0.11.1)", po?.Add?.item?.Load?.at?.on === "set" && po.Add.item.Load.at.id === 803 && po.Add.item.Load.kind.kind === "pressure", JSON.stringify(po));
+    await p.keyboard.press("Escape"); await p.waitForTimeout(80);
     await p.keyboard.press("Escape"); await p.waitForTimeout(80);
   }
   await stepHead(4); await p.waitForTimeout(200);

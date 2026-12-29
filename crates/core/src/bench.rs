@@ -3506,7 +3506,7 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
 pub const BENCHMARKS: u32 = 58;
-pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 174;
+pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3565,6 +3565,7 @@ pub fn run() -> Vec<Check> {
     v.extend(geometry_foundations());
     v.extend(heat_in_time());
     v.extend(geometry_sketcher());
+    v.extend(mixed_and_joints());
     v.extend(geometry_brep());
     v
 }
@@ -5533,6 +5534,283 @@ pub fn heat_in_time() -> Vec<Check> {
     v
 }
 
+/// A row that passes when `result` is at most `limit` (0.11.11: a shortfall shown, such as the
+/// locking of displacement elements); its error is how far past the limit it is.
+fn at_most(bench: u32, name: &'static str, quantity: &'static str, limit: f64, result: f64, source: &'static str) -> Check {
+    let error = ((result - limit) / limit.abs().max(1e-300)).max(0.0);
+    Check { bench, name, quantity, q: "ratio", reference: limit, result, error, tolerance: 0.0, source, pass: result <= limit && result.is_finite(), steps: vec![] }
+}
+
+/// Benchmark 57 (0.11.11): mixed u–p elements for nearly incompressible materials, and beams
+/// joined to meshed solids. Mixed (`solids::mixed`): patch tests in every mixed element (6/1
+/// triangles in plane strain and axisymmetric, 10/1 tetrahedra, 8/1 and 20/4 bricks) carry a
+/// uniform stress and its pressure exactly; Lamé's thick cylinder with ν = 0.4999 in 2D and 3D
+/// (exact bore growth, hoop stress and the constant pressure); a block under its own weight
+/// (the pressure's linear field, exact); Cook's membrane with ν = 0.4999 converging on a
+/// sequence of meshes; displacement elements on the same meshes shown to lock. Beams
+/// (`solids::joints`): a cantilever, half a solid bar and half a beam, against beam theory, with
+/// the beam's end forces from statics and the balance; the same through a distributing coupling;
+/// and a beam alone between free points against PL³/3EI.
+pub fn mixed_and_joints() -> Vec<Check> {
+    use crate::model::{Beam, Coupling, RefPoint};
+    use crate::solids::mixed::Formulation;
+    use crate::solids::tet::{grid, hex_grid, TetMesh};
+    let mut v = vec![];
+    let nu = 0.4999;
+    let e = 210e9;
+    // ---- Patch tests: a uniform stress σx = 1 MPa ----
+    {
+        // Plane strain, a distorted outline meshed by the parts mesher (6-node triangles):
+        // σz = νσx, p = −(1 + ν)σx/3, ux = σx L (1 − ν²)/E.
+        let sx = 1e6;
+        let quad = Geom::Poly { pts: vec![[0.0, 0.0], [2.0, 0.0], [2.0, 1.0], [0.0, 1.0]], bulge: vec![0.0; 4] };
+        for (an, name) in [(Analysis::Strain, "Patch test, plane strain, 6-node triangles with a pressure each (6/1), ν = 0.4999"), (Analysis::Axi, "Patch test, axisymmetric ring pulled along its axis, 6/1 triangles, ν = 0.4999")] {
+            let geom = if an == Analysis::Axi { Geom::rect(0.5, 0.0, 1.5, 2.0) } else { quad.clone() };
+            let (mut d, ids) = part(an, e, nu, vec![(geom, false)]);
+            d.m.mesh.size = 0.25;
+            if an == Analysis::Axi {
+                // Pulled along y: σy = 1 MPa, σr = σθ = 0; ur = −νσ r/E; p = −σ/3.
+                edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+                edge_load(&mut d, ids[0], 2, LoadKind::Traction { fx: 0.0, fy: sx, fz: 0.0, total: false });
+            } else {
+                edge_support(&mut d, ids[0], 3, SupportKind::Roller);
+                edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+                edge_load(&mut d, ids[0], 1, LoadKind::Traction { fx: sx, fy: 0.0, fz: 0.0, total: false });
+            }
+            let r = plane::solve(&d.m).expect("mixed patch");
+            let main = if an == Analysis::Axi { "sy" } else { "sx" };
+            let src = "Uniform stress: the patch test (Irons and Razzaque 1972), mixed elements included";
+            v.push(check(57, name, "Uniform stress at every node, the largest", "stress", sx, r.field(main).max, 1e-7, src));
+            v.push(check(57, name, "…and the smallest", "stress", sx, r.field(main).min, 1e-7, src));
+            let p_ex = if an == Analysis::Axi { -sx / 3.0 } else { -(1.0 + nu) * sx / 3.0 };
+            let pe = r.elem.iter().find(|f| f.key == "p").expect("pressure");
+            v.push(check(57, name, if an == Analysis::Axi { "Pressure in every element −σ/3, the farthest off" } else { "Pressure in every element −(1 + ν)σx/3, the farthest off" }, "stress", p_ex, if (pe.max - p_ex).abs() > (pe.min - p_ex).abs() { pe.max } else { pe.min }, 1e-7, src));
+            if an == Analysis::Axi {
+                v.push(check(57, name, "Outer radius moves in −νσr/E", "len", -nu * sx * 1.5 / e, at(&r, "ux", [1.5, 1.0]), 1e-6, src));
+            } else {
+                v.push(check(57, name, "End moves σx L (1 − ν²)/E", "len", sx * 2.0 * (1.0 - nu * nu) / e, at(&r, "ux", [2.0, 0.5]), 1e-6, src));
+                v.push(check(57, name, "σz = νσx (plane strain)", "stress", nu * sx, r.field("sz").max, 1e-6, src));
+            }
+            v.push(check(57, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+        }
+        // 3D: a block 2 × 1 × 1 m on rollers at x = 0, y = 0, z = 0, pulled at x = 2, its inner
+        // nodes moved off the grid (a distorted patch).
+        let wob = |q: [f64; 3]| { let s = (std::f64::consts::PI * q[0]).sin() * (std::f64::consts::PI * q[1]).sin() * (std::f64::consts::PI * q[2]).sin(); [2.0 * q[0] + 0.15 * s, q[1] + 0.1 * s, q[2] - 0.08 * s] };
+        let meshes: [(&'static str, Result<TetMesh, String>); 3] = [
+            ("Patch test, a distorted block pulled, 10-node tetrahedra with a pressure each (10/1), ν = 0.4999", grid([4, 2, 2], 2, wob)),
+            ("Patch test, a distorted block pulled, 8-node bricks with a pressure each (8/1), ν = 0.4999", hex_grid([4, 2, 2], 1, wob)),
+            ("Patch test, a distorted block pulled, 20-node bricks with a linear pressure each (20/4), ν = 0.4999", hex_grid([4, 2, 2], 2, wob)),
+        ];
+        for (name, ms) in meshes {
+            let mut d = Doc::new(Model::new(Analysis::Solid));
+            d.m.materials[0].nu = nu;
+            d.m.volume = Some(Box::new(ms.expect("patch mesh")));
+            let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+            for c in 0..3 {
+                let t = on(&d, &move |q: [f64; 3]| q[c].abs() < 1e-9);
+                add_id(&mut d, Item::Support(Support { id: 0, at: t, kind: SupportKind::Symmetry }));
+            }
+            let end = on(&d, &|q| (q[0] - 2.0).abs() < 1e-9);
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: end, kind: LoadKind::Traction { fx: sx, fy: 0.0, fz: 0.0, total: false } }));
+            let r = crate::solids::tet::solve(&d.m).expect("3D mixed patch");
+            assert!(r.mixed.is_some(), "mixed elements chosen for ν = 0.4999");
+            let src = "Uniform stress: the patch test, mixed elements included";
+            let f = |k: &str| r.fields.iter().find(|x| x.key == k).expect("field");
+            v.push(check(57, name, "σx at every node, the largest", "stress", sx, f("sx").max, 1e-7, src));
+            v.push(check(57, name, "…and the smallest", "stress", sx, f("sx").min, 1e-7, src));
+            v.push(check(57, name, "Pressure −σx/3 at every node, the farthest off", "stress", -sx / 3.0, if (f("p").max + sx / 3.0).abs() > (f("p").min + sx / 3.0).abs() { f("p").max } else { f("p").min }, 1e-7, src));
+            v.push(check(57, name, "End moves σx L/E", "len", sx * 2.0 / e, f("ux").max, 1e-6, src));
+            v.push(check(57, name, "Estimated error η (1 + η; uniform stress: 0)", "ratio", 1.0, 1.0 + r.accuracy.as_ref().expect("card").eta, 1e-6, "The accuracy card on mixed elements: exact elements, no error"));
+        }
+    }
+    // ---- Lamé's thick cylinder, ν = 0.4999 ----
+    let (a, b, pr) = (0.1f64, 0.2f64, 100e6f64);
+    let aa = pr * a * a / (b * b - a * a);
+    let bb = aa * b * b;
+    let ur_a = (1.0 + nu) / e * ((1.0 - 2.0 * nu) * aa * a + bb / a);
+    let hoop_a = aa + bb / (a * a);
+    let p_lame = -2.0 * aa * (1.0 + nu) / 3.0;
+    let src_lame = "Lamé thick cylinder, plane strain: ur = (1 + ν)/E [(1 − 2ν)A r + B/r], p = −2A(1 + ν)/3 (constant)";
+    {
+        let q = (std::f64::consts::FRAC_PI_8).tan();
+        let build = |h: f64, form: Formulation, order: u8| {
+            let ring = Geom::Poly { pts: vec![[a, 0.0], [b, 0.0], [0.0, b], [0.0, a]], bulge: vec![0.0, q, 0.0, -q] };
+            let (mut d, ids) = part(Analysis::Strain, e, nu, vec![(ring, false)]);
+            edge_support(&mut d, ids[0], 0, SupportKind::Symmetry);
+            edge_support(&mut d, ids[0], 2, SupportKind::Symmetry);
+            edge_load(&mut d, ids[0], 3, LoadKind::Pressure { p: pr });
+            d.m.mesh.size = h;
+            d.m.mesh.order = order;
+            d.m.mesh.formulation = form;
+            d
+        };
+        let name = "Thick cylinder (Lamé), plane strain, ν = 0.4999, 6/1 triangles";
+        let (ur, steps) = converge(&[0.025, 0.0125], |h| build(h, Formulation::Auto, 2), |r| at(r, "ux", [a, 0.0]), ur_a);
+        v.push(with_steps(check(57, name, "Bore grows (Lamé, exact)", "len", ur_a, ur, 0.005, src_lame), steps));
+        let r = plane::solve(&build(0.0125, Formulation::Auto, 2).m).expect("Lamé mixed");
+        v.push(check(57, name, "Hoop stress σθ at the bore", "stress", hoop_a, at(&r, "sy", [a, 0.0]), 0.02, src_lame));
+        let pe = r.elem.iter().find(|f| f.key == "p").expect("pressure");
+        let worst = pe.v.iter().map(|p| (p - p_lame).abs()).fold(0.0, f64::max);
+        v.push(check(57, name, "Pressure in every element, the farthest off over the hoop stress (1 + it)", "ratio", 1.0, 1.0 + worst / hoop_a, 0.02, src_lame));
+        v.push(check(57, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+        let r3 = plane::solve(&build(0.0125, Formulation::Displacement, 1).m).expect("Lamé T3");
+        v.push(at_most(57, "Thick cylinder (Lamé), plane strain, ν = 0.4999, displacement 3-node triangles on the same element size", "They lock: bore growth over Lamé's, at most 0.8 (the ratio is the result)", 0.8, at(&r3, "ux", [a, 0.0]) / ur_a, "Volumetric locking of displacement elements as ν → ½ (Hughes, The Finite Element Method, §4.1)"));
+        // The same turned: a ring section on rollers at both ends.
+        let (mut d, ids) = part(Analysis::Axi, e, nu, vec![(Geom::rect(a, 0.0, b, 0.05), false)]);
+        edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+        edge_support(&mut d, ids[0], 2, SupportKind::Roller);
+        edge_load(&mut d, ids[0], 3, LoadKind::Pressure { p: pr });
+        d.m.mesh.size = 0.0125;
+        let r = plane::solve(&d.m).expect("Lamé axi mixed");
+        let name = "Thick cylinder (Lamé), axisymmetric, ends on rollers, ν = 0.4999, 6/1 triangles";
+        v.push(check(57, name, "Bore grows (Lamé, exact)", "len", ur_a, at(&r, "ux", [a, 0.025]), 0.005, src_lame));
+        v.push(check(57, name, "Hoop stress σθ at the bore", "stress", hoop_a, at(&r, "sz", [a, 0.025]), 0.02, src_lame));
+        v.push(check(57, name, "Equilibrium along the axis", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+    }
+    {
+        // In 3D: the quarter cylinder 15 mm long between rollers (plane strain).
+        let (a3, b3, p3) = (0.02f64, 0.04f64, 10e6f64);
+        let a3c = p3 * a3 * a3 / (b3 * b3 - a3 * a3);
+        let ur3 = (1.0 + nu) / e * ((1.0 - 2.0 * nu) * a3c * a3 + a3c * b3 * b3 / a3);
+        let p3x = -2.0 * a3c * (1.0 + nu) / 3.0;
+        let ring = |p: [f64; 3]| { let (r, th) = (a3 + (b3 - a3) * p[0], std::f64::consts::FRAC_PI_2 * p[1]); [r * th.cos(), r * th.sin(), 0.015 * p[2]] };
+        let run = |ms: TetMesh, form: Formulation| {
+            let mut d = Doc::new(Model::new(Analysis::Solid));
+            d.m.materials[0].nu = nu;
+            d.m.mesh.formulation = form;
+            d.m.volume = Some(Box::new(ms));
+            let on = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+            for f in [&|p: [f64; 3]| p[0].abs() < 1e-9, &|p: [f64; 3]| p[1].abs() < 1e-9, &|p: [f64; 3]| p[2].abs() < 1e-9, &|p: [f64; 3]| (p[2] - 0.015).abs() < 1e-9] as [&dyn Fn([f64; 3]) -> bool; 4] {
+                let at = on(&d, f);
+                add_id(&mut d, Item::Support(Support { id: 0, at, kind: SupportKind::Symmetry }));
+            }
+            let inner = on(&d, &|p| ((p[0] * p[0] + p[1] * p[1]).sqrt() - a3).abs() < 1e-9);
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: inner, kind: LoadKind::Pressure { p: p3 } }));
+            crate::solids::tet::solve(&d.m).expect("Lamé 3D mixed")
+        };
+        let bore = |r: &crate::solid::SolidResults| at_solid(r, "ux", [a3, 0.0, 0.0075]);
+        let press = |r: &crate::solid::SolidResults| { let f = r.fields.iter().find(|x| x.key == "p").expect("p"); (f.max - p3x).abs().max((f.min - p3x).abs()) };
+        for (name, ms, tol) in [
+            ("Thick cylinder (Lamé) in 3D, ν = 0.4999, 10/1 tetrahedra", grid([4, 8, 2], 2, ring), 0.01),
+            ("Thick cylinder (Lamé) in 3D, ν = 0.4999, 8/1 bricks", hex_grid([8, 16, 2], 1, ring), 0.01),
+            ("Thick cylinder (Lamé) in 3D, ν = 0.4999, 20/4 bricks", hex_grid([4, 8, 2], 2, ring), 0.005),
+        ] {
+            let r = run(ms.expect("ring"), Formulation::Auto);
+            v.push(check(57, name, "Bore grows (Lamé, exact)", "len", ur3, bore(&r), tol, src_lame));
+            v.push(check(57, name, "Pressure at the nodes, the farthest off over the bore's hoop stress (1 + it)", "ratio", 1.0, 1.0 + press(&r) / (a3c * (1.0 + b3 * b3 / (a3 * a3))), 0.05, src_lame));
+            v.push(check(57, name, "Equilibrium (load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+        }
+        let r4 = run(grid([4, 8, 2], 1, ring).expect("ring"), Formulation::Displacement);
+        v.push(at_most(57, "Thick cylinder (Lamé) in 3D, ν = 0.4999, displacement 4-node tetrahedra on the same grid", "They lock: bore growth over Lamé's, at most 0.5 (the ratio is the result)", 0.5, bore(&r4) / ur3, "Volumetric locking of displacement elements as ν → ½ (Hughes, The Finite Element Method, §4.1)"));
+    }
+    // ---- A block under its own weight, plane strain, ν = 0.4999 ----
+    {
+        let (w, h, rho, gv) = (1.0, 2.0, 1000.0, 9.81);
+        let (mut d, ids) = part(Analysis::Strain, e, nu, vec![(Geom::rect(0.0, 0.0, w, h), false)]);
+        d.m.materials[0].rho = rho;
+        edge_support(&mut d, ids[0], 0, SupportKind::Roller);
+        edge_support(&mut d, ids[0], 1, SupportKind::Roller);
+        edge_support(&mut d, ids[0], 3, SupportKind::Roller);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Gravity { gx: 0.0, gy: -gv, gz: 0.0 } }));
+        d.m.mesh.size = 0.1;
+        let r = plane::solve(&d.m).expect("block under its weight");
+        let pe = r.elem.iter().find(|f| f.key == "p").expect("pressure");
+        let pex = |y: f64| rho * gv * (h - y) * (1.0 + nu) / (3.0 * (1.0 - nu));
+        let ys: Vec<f64> = r.mesh.tris.iter().map(|t| t.iter().take(3).map(|&i| r.mesh.nodes[i as usize][1]).sum::<f64>() / 3.0).collect();
+        let worst = pe.v.iter().zip(&ys).map(|(p, y)| (p - pex(*y)).abs()).fold(0.0, f64::max) / pex(0.0);
+        let name = "Block 1 × 2 m under its own weight on rollers, plane strain, ν = 0.4999, 6/1 triangles";
+        let src = "Uniaxial strain under gravity: σy = −ρg(h − y), σx = σz = νσy/(1 − ν), p = ρg(h − y)(1 + ν)/3(1 − ν)";
+        v.push(check(57, name, "Each element's pressure against the exact at its centre, the farthest off over ρgh (1 + it)", "ratio", 1.0, 1.0 + worst, 0.01, src));
+        // (The settlement itself, ρgh²/2(λ + 2G), is a hundred times smaller than the pressure's
+        // own error over G here; the constant pressure of each element carries the load, and
+        // displacement 6-node triangles, which hold this quadratic field exactly, are exact.)
+        v.push(check(57, name, "σy at the foot, −ρgh", "stress", -rho * gv * h, r.field("sy").min, 0.01, src));
+        v.push(check(57, name, "Equilibrium (weight over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+    }
+    // ---- Cook's membrane, ν = 0.4999 ----
+    {
+        let cook = |h: f64, form: Formulation, order: u8| {
+            let g = Geom::Poly { pts: vec![[0.0, 0.0], [48.0, 44.0], [48.0, 60.0], [0.0, 44.0]], bulge: vec![0.0; 4] };
+            let (mut d, ids) = part(Analysis::Strain, 250.0, nu, vec![(g, false)]);
+            edge_support(&mut d, ids[0], 3, SupportKind::Fixed);
+            edge_load(&mut d, ids[0], 1, LoadKind::Traction { fx: 0.0, fy: 6.25, fz: 0.0, total: false });
+            d.m.mesh.size = h;
+            d.m.mesh.order = order;
+            d.m.mesh.formulation = form;
+            d
+        };
+        let tip = |r: &plane::PlaneResults| at(r, "uy", [48.0, 60.0]);
+        let mut tips = vec![];
+        for h in [8.0, 4.0, 2.0, 1.0] {
+            let r = plane::solve(&cook(h, Formulation::Auto, 2).m).expect("Cook");
+            tips.push((r.mesh.tris.len() as f64, tip(&r)));
+        }
+        let rd3 = plane::solve(&cook(4.0, Formulation::Displacement, 1).m).expect("Cook T3");
+        let name = "Cook's membrane, plane strain, E = 250, ν = 0.4999, shear 100 on its free end, 6/1 triangles";
+        let fine = tips[tips.len() - 1].1;
+        let steps: Vec<[f64; 2]> = tips.iter().map(|t| [t.0, (t.1 - 7.77).abs() / 7.77]).collect();
+        v.push(with_steps(check(57, name, "Tip deflection (finest of four meshes)", "len", 7.77, fine, 0.02, "Cook's membrane, nearly incompressible: about 7.77 for ν → ½ in the mixed-element literature (quoted, not checked against the paper here)"), steps));
+        // Within 2 %: the parts mesher's unstructured meshes (their counts differ a little between
+        // machines) and the corner where the fixed edge meets the top make the series wander by
+        // about 1 % (7.995, 7.852, 7.897, 7.832 here).
+        v.push(check(57, name, "Converged: the two finest meshes agree (1 + their difference over the finest)", "ratio", 1.0, 1.0 + (tips[2].1 - fine).abs() / fine, 0.02, "Mesh convergence"));
+        v.push(at_most(57, "Cook's membrane, ν = 0.4999, displacement 3-node triangles on the 4-unit mesh", "They lock: tip deflection over the mixed result, at most 0.75 (the ratio is the result)", 0.75, tip(&rd3) / fine, "Volumetric locking of displacement elements as ν → ½ (Hughes, The Finite Element Method, §4.1)"));
+
+    }
+    // ---- Beams joined to a solid ----
+    {
+        let (l, hb) = (1.0f64, 0.1f64);
+        let ii = hb.powi(4) / 12.0;
+        let pf = 1e3;
+        let bar = || {
+            let mut d = Doc::new(Model::new(Analysis::Solid));
+            d.m.volume = Some(Box::new(hex_grid([10, 2, 2], 2, |q| [l * q[0], hb * q[1], hb * q[2]]).expect("bar")));
+            let sec = add_id(&mut d, Item::Section(Section { id: 0, name: "Bar".into(), shape: SectionShape::Rect { b: hb, h: hb } }));
+            (d, sec)
+        };
+        let face_at = |d: &Doc, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(f).expect("face") };
+        let point = |d: &mut Doc, at: [f64; 3], on: Target, coupling: Coupling| add_id(d, Item::Ref(RefPoint { id: 0, name: String::new(), at, on, coupling }));
+        let gm = e / (2.0 * (1.0 + 0.3));
+        for (coupling, name) in [(Coupling::Rigid, "Cantilever 2 m: a solid bar 1 m (20-node bricks) and a beam 1 m tied to its end face, rigid coupling"), (Coupling::Distributing, "Cantilever 2 m: a solid bar 1 m (20-node bricks) and a beam 1 m tied to its end face, distributing coupling")] {
+            let (mut d, sec) = bar();
+            let root = face_at(&d, &|q| q[0].abs() < 1e-9);
+            add_id(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+            let end = face_at(&d, &|q| (q[0] - l).abs() < 1e-9);
+            let ra = point(&mut d, [l, hb / 2.0, hb / 2.0], end, coupling);
+            let rb = point(&mut d, [2.0 * l, hb / 2.0, hb / 2.0], Target::Body, Coupling::Rigid);
+            let bid = add_id(&mut d, Item::Beam(Beam { id: 0, name: String::new(), a: ra, b: rb, section: sec, material: 1, roll: 0.0 }));
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: rb }, kind: LoadKind::Force { fx: 0.0, fy: -pf, fz: 0.0 } }));
+            let r = crate::solids::tet::solve(&d.m).expect("beam on a solid");
+            let want = pf * (2.0 * l).powi(3) / (3.0 * e * ii) + pf * l / (5.0 / 6.0 * gm * hb * hb);
+            let tipv = r.points.iter().find(|p| p.id == rb).expect("tip").u[1];
+            let src = "Beam theory: PL³/3EI over the whole 2 m, and the solid's shear PL₁/κGA (κ = 5/6)";
+            v.push(check(57, name, "Tip deflection P(2L)³/3EI + PL/κGA", "len", -want, tipv, 0.01, src));
+            let bo = r.beams.iter().find(|x| x.id == bid).expect("beam result");
+            v.push(check(57, name, "The beam's moment where it meets the solid, PL", "moment", pf * l, bo.a[5].abs(), 1e-6, "Statics"));
+            v.push(check(57, name, "…and its shear there, P", "force", pf, bo.a[1].abs(), 1e-6, "Statics"));
+            v.push(check(57, name, "Reaction at the solid's fixed end, P", "force", pf, r.reactions.iter().map(|x| x.f[1]).sum::<f64>(), 1e-6, "Statics"));
+            v.push(check(57, name, "Equilibrium (forces and moments, load over reactions)", "ratio", 1.0, 1.0 + r.imbalance, 1e-8, "Statics"));
+        }
+        // A beam alone between free points, one held: PL³/3EI and PL²/2EI exactly (the mesh is there, unloaded and held).
+        {
+            let (mut d, sec) = bar();
+            let root = face_at(&d, &|q| q[0].abs() < 1e-9);
+            add_id(&mut d, Item::Support(Support { id: 0, at: root, kind: SupportKind::Fixed }));
+            let ra = point(&mut d, [0.0, 1.0, 0.0], Target::Body, Coupling::Rigid);
+            let rb = point(&mut d, [0.0, 1.0, 1.5], Target::Body, Coupling::Rigid);
+            add_id(&mut d, Item::Support(Support { id: 0, at: Target::Ref { id: ra }, kind: SupportKind::Fixed }));
+            add_id(&mut d, Item::Beam(Beam { id: 0, name: String::new(), a: ra, b: rb, section: sec, material: 1, roll: 0.0 }));
+            add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Ref { id: rb }, kind: LoadKind::Force { fx: pf, fy: 0.0, fz: 0.0 } }));
+            let r = crate::solids::tet::solve(&d.m).expect("free beam");
+            let tip = r.points.iter().find(|p| p.id == rb).expect("tip");
+            let name = "A beam 1.5 m between two free points, one fixed, 1 kN across its end";
+            v.push(check(57, name, "Tip deflection PL³/3EI (one element is exact)", "len", pf * 1.5f64.powi(3) / (3.0 * e * ii), tip.u[0], 1e-9, "Beam theory (Euler–Bernoulli)"));
+            v.push(check(57, name, "Tip turn PL²/2EI", "rad", pf * 1.5f64.powi(2) / (2.0 * e * ii), tip.turn[1], 1e-9, "Beam theory (Euler–Bernoulli)"));
+        }
+    }
+    v
+}
+
 pub fn not_verified() -> Vec<Gap> {
     vec![
         Gap { what: "The textbook convergence rate of 4-node tetrahedra", why: "On the same cylinder (2 to 16 elements through the wall) the largest error falls at 1.44, 1.65, 1.67 towards the textbook 2, the same as CalculiX's to the digits shown (0.10.26). Stiff in bending: use 10-node tetrahedra, the default." },
@@ -5565,6 +5843,10 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Refinement to a target error for 3D solids (0.11.9)", why: "Not built: 2D parts remesh themselves from each element's estimated error with our own mesher (benchmark 53); 3D solids are meshed by Gmsh or our hex mesher, which would need a background size field passed to the mesher, and bricks would need local refinement our mapped mesher does not do. The 3D card estimates the error and says where it is largest; refine there by hand (Finer Near a Face)." },
         Gap { what: "The effectivity of the estimate on singular problems", why: "Benchmark 53 measures the estimate against true errors on smooth problems (Lamé, the plate with a hole): θ within 10 to 30 %. At a sharp inside corner the true error converges slower than h^p and the patch recovery is not superconvergent there; the card says when most of the error sits in a few elements, but its effectivity there is not measured." },
         Gap { what: "The incompatible-mode brick against CalculiX's C3D8I", why: "Their movements agree to rounding on regular meshes and by 4e-4 on a distorted one (the modes can be corrected for distortion in more than one published way; Datum Mesh's passes the patch test on distorted patches, benchmark 48). Their natural frequencies differ by 0.02 to 0.3 % even on a regular mesh, which is recorded, not resolved (docs/verification/calculix.md); Datum Mesh's are checked against a bar's exact frequencies (benchmark 48)." },
+        Gap { what: "Mixed u–p elements beyond the linear solve (0.11.11)", why: "The mixed elements (6/1 triangles, 10/1 tetrahedra, 8/1 and 20/4 bricks, benchmark 57) are used in linear static steps and natural frequencies. Elastic-plastic parts keep their mean volume strain (B-bar), large deformation of 2D parts its mean volume ratio (F-bar); large deformation, yielding and explicit steps of meshed solids and swept solids (wedges) keep displacement elements and say so in Messages. A continuous (Taylor–Hood) pressure, the 9/3 quadrilateral and the 27/4 brick are not built; ν = ½ exactly is refused (use 0.4999). The 8/1 brick is not inf-sup stable in the strict sense, and its pressure can show a checkerboard on some meshes; the 20/4 brick is checked here, not proven stable." },
+        Gap { what: "The pressure of 6/1 and 10/1 elements against a varying exact field in 3D, and their natural frequencies", why: "Their pressure is one constant per element, so it converges at first order: benchmark 57 checks it against Lamé's constant pressure (2D and 3D) and against the linear pressure of a block under its own weight (2D), where the displacement that follows is the pressure's error over G and so is not a check (displacement 6-node triangles hold that field exactly). Natural frequencies with mixed elements use the same condensed stiffness and are not checked against a known answer." },
+        Gap { what: "Cook's membrane's reference", why: "The 7.77 for the tip of Cook's membrane at ν → ½ is the value quoted in the mixed-element literature (it could not be opened from here to check the loading); the row also checks that the two finest of four meshes agree within 2 %." },
+        Gap { what: "Plates and shells joined to solids, and beams beyond the linear solve (0.11.11)", why: "Built and checked: beams between reference points, joined to a meshed solid through rigid or distributing couplings (benchmark 57, linear static). Not built: a plate's or shell's edge tied to a solid face (shell-to-solid coupling: the plates live in the 3D frame model, not with meshed solids), member loads and shear deformation on these beams (load their free points), their geometric stiffness and large rotations; in natural frequencies their mass is lumped at their ends, not consistent, and no frequency with a beam is checked against a known answer." },
         Gap { what: "Our own geometry engine (benchmark 54) in use", why: "Stage G1 only: its curves, surfaces, projections and closed-form intersections are checked against closed forms, but nothing in the window or the meshers uses it yet (the sketcher, the solids and the Booleans are later stages), and the geometry in use is still the adapted engine. NURBS degree elevation, intersections of trimmed faces, of cones and tori, and of NURBS surfaces are not built. Projections onto NURBS and ellipses start from the nearest of a few samples in each knot span and then follow Newton's method, so they find a nearest point near the best sample: on a strongly curved piece that can be a local, not the global, nearest point; this is checked only on the rows' cases." },
         Gap { what: "Our own boundary representation (benchmark 58) in use", why: "Stage G3: solids made by Euler operators (prisms and solids of revolution of sketch regions, and the box, cylinder, cone, sphere and torus), checked, measured, meshed for display and written as STEP, each against closed forms, but not used by the window or the meshers yet (G4 wires it in). Not built: Booleans, blends, revolving a region with holes, reading STEP files of other programs (the reader takes the entities we write). Display meshes of doubly curved faces (spheres, tori, curves turned about an axis) are watertight and within the chord tolerance but have more, and thinner, triangles than they need. Faces on NURBS surfaces are integrated by Gauss rules that are not exact for a rational integrand (about 4e-10 on the revolved ellipse). Our STEP files and the old engine's, meshed by Gmsh side by side, are a test that needs Gmsh (crates/cad/tests/brep_engines.rs), not a row of this report." },
     ]
@@ -5793,6 +6075,14 @@ mod tests {
     #[test]
     fn rubber2d_on_its_own() {
         for r in super::rubber2d() {
+            eprintln!("{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+    }
+
+    #[test]
+    fn mixed_and_joints_on_their_own() {
+        for r in super::mixed_and_joints() {
             eprintln!("{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }

@@ -91,6 +91,15 @@ pub fn summary(r: &Value) -> Value {
     if a.is_object() {
         out["accuracy"] = json!({ "estimated_error": a["eta"], "verdict": a["verdict"], "words": a["words"], "largest_at_m": a["at"], "balanced": a["balanced"], "target": a["target"], "passes": a["passes"], "reached": a["reached"], "note": a["note"] });
     }
+    // 0.11.11: the mixed u–p elements used and the pressure's range (Pa, compression positive),
+    // and each beam joined to the solid: its end forces and largest stress.
+    if let Some(mx) = r["mixed"].as_str() {
+        let p = r["fields"].as_array().and_then(|fs| fs.iter().find(|f| f["key"] == "p"));
+        out["mixed"] = json!({ "elements": mx, "pressure_min_Pa": p.map(|f| f["min"].clone()), "pressure_max_Pa": p.map(|f| f["max"].clone()) });
+    }
+    if let Some(bs) = r["beams"].as_array() {
+        out["beams"] = Value::Array(bs.iter().map(|b| json!({ "id": b["id"], "length_m": b["length"], "end_a_N_Nm": b["a"], "end_b_N_Nm": b["b"], "largest_stress_Pa": b["stress"] })).collect());
+    }
     // 0.11.10: heat in time, and heat and stress together: how it was stepped, the heat stored,
     // and at each time kept the largest temperature (K) and, with the stress, the largest von Mises
     // stress (Pa), from the frames the window plays.
@@ -375,6 +384,38 @@ mod tests {
         // The hot edge is raised at once: a thermal shock at the start (σ near −EαΔT/(1 − ν) at
         // that edge), easing as the heat spreads in.
         assert!(vm.iter().all(|x| x.as_f64().unwrap() > 1e6) && vm[0].as_f64().unwrap() > vm[3].as_f64().unwrap(), "{r}");
+    }
+
+    #[test]
+    fn a_solve_summary_names_mixed_elements_and_beams() {
+        // 0.11.11: a nearly incompressible block solves with mixed elements (Automatic), and the
+        // summary says which and gives the pressure; a beam joined to it gives its end forces.
+        use datum_core::model::{Beam, Coupling, Load, LoadKind, RefPoint, Section, SectionShape, Support, SupportKind, Target};
+        let mut s = Session::default();
+        s.run("new", &json!({ "analysis": "solid" })).unwrap();
+        let ms = datum_core::solids::tet::grid([4, 1, 1], 2, |q| [q[0], 0.1 * q[1], 0.1 * q[2]]).unwrap();
+        let m = &mut s.doc.m;
+        m.materials[0].nu = 0.4999;
+        m.volume = Some(Box::new(ms));
+        let face = |m: &datum_core::model::Model, f: &dyn Fn([f64; 3]) -> bool| Target::Face { face: m.volume.as_ref().unwrap().face_where(f).unwrap() };
+        let (root, tip) = (face(m, &|q| q[0].abs() < 1e-9), face(m, &|q| (q[0] - 1.0).abs() < 1e-9));
+        let mut id = m.next;
+        let mut fresh = || { id += 1; id };
+        let (s1, r1, r2, sec, b1, l1) = (fresh(), fresh(), fresh(), fresh(), fresh(), fresh());
+        m.supports.push(Support { id: s1, at: root, kind: SupportKind::Fixed });
+        m.refs.push(RefPoint { id: r1, name: "RP1".into(), at: [1.0, 0.05, 0.05], on: tip, coupling: Coupling::Rigid });
+        m.refs.push(RefPoint { id: r2, name: "RP2".into(), at: [2.0, 0.05, 0.05], on: Target::Body, coupling: Coupling::Rigid });
+        m.sections.push(Section { id: sec, name: "Bar".into(), shape: SectionShape::Rect { b: 0.1, h: 0.1 } });
+        m.beams.push(Beam { id: b1, name: "Beam 1".into(), a: r1, b: r2, section: sec, material: 1, roll: 0.0 });
+        m.loads.push(Load { case: 0, id: l1, at: Target::Ref { id: r2 }, kind: LoadKind::Force { fx: 0.0, fy: -1e3, fz: 0.0 } });
+        m.next = id + 1;
+        let r = s.run("solve", &json!({})).unwrap();
+        assert!(r["mixed"]["elements"].as_str().unwrap().contains("10-node"), "{r}");
+        assert!(r["mixed"]["pressure_max_Pa"].as_f64().is_some(), "{r}");
+        let b = &r["beams"][0];
+        // The beam's moment where it meets the solid: P × 1 m.
+        assert!((b["end_a_N_Nm"][5].as_f64().unwrap().abs() - 1e3).abs() < 1e-6, "{b}");
+        assert!(b["largest_stress_Pa"].as_f64().unwrap() > 0.0);
     }
 
     #[test]

@@ -702,6 +702,8 @@ export const View3D = () => {
       for (const f of fs) world.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...r.at), new THREE.Vector3(...faceCentre(f))]), new THREE.LineDashedMaterial({ color: col, dashSize: span * 0.02, gapSize: span * 0.015 })).computeLineDistances());
       const dot = new THREE.Mesh(new THREE.OctahedronGeometry(span * 0.018), new THREE.MeshBasicMaterial({ color: col })); dot.position.set(...r.at); world.add(dot);
     }
+    // 0.11.11: beams between reference points, a thick line.
+    for (const b of m.beams ?? []) { const p = [b.a, b.b].map(id => m.refs?.find(r => r.id === id)?.at); if (p[0] && p[1]) fat([...p[0], ...p[1]], null, selSet.has(b.id) ? accent : ink, 4); }
     // Remote forces (0.7.7): an arrow at the point, and a line from it to the face's centre.
     for (const l of m.loads) {
       if (l.kind.kind !== "remote" || l.at.on !== "face" || !shownLoad(m, l)) continue;
