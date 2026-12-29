@@ -3649,7 +3649,7 @@ pub(crate) fn accuracy() -> Vec<Check> {
         [sr * c * c + st * sn * sn, sr * sn * sn + st * c * c, (sr - st) * c * sn, 0.0]
     };
     let src_lame = "Lamé thick-cylinder stresses σr, σθ = pa²/(b²−a²)(1 ∓ b²/r²), integrated against the result";
-    for (order, sizes, name, p) in [(1u8, [0.025, 0.0125, 0.00625], "Thick cylinder (Lamé), plane strain, 3-node triangles", 1.0), (2, [0.05, 0.025, 0.0125], "Thick cylinder (Lamé), plane strain, 6-node triangles", 2.0)] {
+    for (order, sizes, name, p) in [(1u8, [0.025, 0.0125, 0.00625], "Thick cylinder (Lamé), plane strain, 3-node triangles", 1.0), (2, [0.025, 0.0125, 0.00625], "Thick cylinder (Lamé), plane strain, 6-node triangles", 2.0)] {
         let mut eta = vec![];
         let mut theta = 0.0;
         let mut steps = vec![];
@@ -3662,9 +3662,17 @@ pub(crate) fn accuracy() -> Vec<Check> {
             steps.push([r.mesh.tris.len() as f64, (theta - 1.0).abs()]);
             eta.push(c.eta);
         }
-        v.push(with_steps(check(53, name, "Effectivity θ = ‖e‖ estimated / ‖e‖ true (finest mesh)", "ratio", 1.0, theta, 0.1, src_lame), steps));
-        let rate = (eta[1] / eta[2]).log2();
-        v.push(check(53, name, "Rate the estimate falls at as h halves (h^p)", "ratio", p, rate, 0.1, "Energy-norm error O(h^p) for a smooth solution (Strang and Fix, §3)"));
+        v.push(with_steps(check(53, name, "Effectivity θ = ‖e‖ estimated / ‖e‖ true (finest mesh)", "ratio", 1.0, theta, 0.1, src_lame), steps.clone()));
+        // The rate against the element count N (h ∝ N^(−1/2) in 2D), a least-squares slope over the
+        // three meshes: an unstructured mesher never exactly quarters the elements when h halves,
+        // and the count it gives differs a little between machines (0.11.9: by h alone, from the two
+        // finest of coarser meshes, 1.77 on Windows and 1.89 on Linux). Both orders on the same
+        // three meshes, fine enough for the asymptotic rate.
+        let pts: Vec<[f64; 2]> = steps.iter().zip(&eta).map(|(s, e)| [s[0].ln(), e.ln()]).collect();
+        let (mx, my) = (pts.iter().map(|q| q[0]).sum::<f64>() / 3.0, pts.iter().map(|q| q[1]).sum::<f64>() / 3.0);
+        let slope = pts.iter().map(|q| (q[0] - mx) * (q[1] - my)).sum::<f64>() / pts.iter().map(|q| (q[0] - mx).powi(2)).sum::<f64>();
+        let rate = -2.0 * slope;
+        v.push(check(53, name, "Rate the estimate falls at with the element count N (h^p, h ∝ N^−½; fitted over three meshes)", "ratio", p, rate, 0.1, "Energy-norm error O(h^p) for a smooth solution (Strang and Fix, §3)"));
     }
     {
         // The same cylinder turned: a ring section with its ends on rollers.
