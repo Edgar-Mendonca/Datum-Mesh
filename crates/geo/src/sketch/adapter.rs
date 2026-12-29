@@ -47,7 +47,9 @@ pub struct Session {
     /// What Cancel goes back to: the sketch as it was when editing began (none: it was new).
     before: Option<Option<Doc>>,
     drag: Option<Drag>,
-    next_id: u64,
+    /// The id the next sketch gets, less one (the features number their sketches with the rest
+    /// of the history).
+    pub(crate) next_id: u64,
 }
 
 const L: usize = 0;
@@ -105,6 +107,10 @@ impl Doc {
         d.cv_name[o] = String::new();
         d.sk.solve();
         d
+    }
+    /// The name the window knows curve k by (l1, c2, …).
+    pub fn curve_name(&self, k: usize) -> &str {
+        self.cv_name.get(k).map(String::as_str).unwrap_or("")
     }
     fn next(&mut self, k: usize, prefix: &str) -> String {
         self.counters[k] += 1;
@@ -576,7 +582,8 @@ impl Session {
                 let plane = need(p, "plane")?;
                 let (o, x, y) = match plane {
                     Value::String(s) if s == "XY" => ([0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]),
-                    Value::String(s) if s == "XZ" => ([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]),
+                    // The front plane as the window has it: x along X, y down Z (its normal +Y).
+                    Value::String(s) if s == "XZ" => ([0.0; 3], [1.0, 0.0, 0.0], [0.0, 0.0, -1.0]),
                     Value::String(s) if s == "YZ" => ([0.0; 3], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]),
                     Value::Object(m) if m.contains_key("x_dir") => {
                         let v3 = |k: &str| -> Result<[f64; 3], String> {

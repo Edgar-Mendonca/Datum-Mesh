@@ -46,7 +46,7 @@ impl ProfilePiece {
     pub fn end(&self) -> Point3 {
         self.curve.end()
     }
-    fn reversed(&self) -> ProfilePiece {
+    pub(crate) fn reversed(&self) -> ProfilePiece {
         ProfilePiece { curve: self.curve.reversed(), tag: self.tag.clone() }
     }
     fn samples(&self, n: usize) -> Vec<Point3> {
@@ -145,19 +145,19 @@ impl Profile {
             .collect();
         Profile { frame: *frame, loops: vec![lp] }
     }
-    fn size(&self) -> f64 {
+    pub(crate) fn size(&self) -> f64 {
         crate::basics::Bbox::of(self.loops.iter().flatten().flat_map(|p| p.samples(8))).diagonal()
     }
     /// ½∮ (x dy − y dx) of a loop in the frame's xy coordinates (by fine sampling: only its sign
     /// and rough size are used).
-    fn signed_area(&self, lp: &[ProfilePiece], f: &dyn Fn(Point3) -> Vec2) -> f64 {
+    pub(crate) fn signed_area(&self, lp: &[ProfilePiece], f: &dyn Fn(Point3) -> Vec2) -> f64 {
         let pts: Vec<Vec2> = lp.iter().flat_map(|p| p.samples(64)).map(f).collect();
         let n = pts.len();
         (0..n).map(|i| pts[i].cross(pts[(i + 1) % n])).sum::<f64>() / 2.0
     }
     /// Checks that each loop closes, splits closed single pieces, and turns the outer loop
     /// anticlockwise and the holes clockwise about the normal.
-    fn normalised(&self, min_pieces: usize) -> Result<Profile, String> {
+    pub(crate) fn normalised(&self, min_pieces: usize) -> Result<Profile, String> {
         let tol = Tolerance::for_size(self.size());
         let gap = tol.linear * 1e3;
         let mut loops = vec![];
@@ -202,7 +202,7 @@ impl Profile {
 
 /// The outward side of a face made from a profile piece: at the piece's middle, `outward` from
 /// the piece's point and tangent; the face's sense is whether its surface's normal agrees.
-fn sense_of(s: &SurfGeom, piece: &CurveGeom, offset: Vec3, outward: &dyn Fn(Point3, Vec3) -> Vec3, tol: &Tolerance) -> bool {
+pub(crate) fn sense_of(s: &SurfGeom, piece: &CurveGeom, offset: Vec3, outward: &dyn Fn(Point3, Vec3) -> Vec3, tol: &Tolerance) -> bool {
     let (a, b) = piece.range();
     let (p, d) = piece.d1(0.5 * (a + b));
     let p = p + offset;
@@ -212,7 +212,7 @@ fn sense_of(s: &SurfGeom, piece: &CurveGeom, offset: Vec3, outward: &dyn Fn(Poin
 }
 
 /// The surface of a prism's side face swept by a profile piece along d.
-fn extruded(c: &CurveGeom, d: Vec3) -> SurfGeom {
+pub(crate) fn extruded(c: &CurveGeom, d: Vec3) -> SurfGeom {
     let h = d.norm();
     let n = d / h;
     match c {
@@ -507,7 +507,7 @@ pub fn revolve(p: &Profile, axis_o: Point3, axis_d: Vec3, feature: &str) -> Resu
 }
 
 /// The surface swept by a profile piece about the axis frame's z, and the face's sense.
-fn revolved(q: &ProfilePiece, ax: &Frame, tol: &Tolerance) -> (SurfGeom, bool) {
+pub(crate) fn revolved(q: &ProfilePiece, ax: &Frame, tol: &Tolerance) -> (SurfGeom, bool) {
     let gap = tol.linear * 1e3;
     let rh = |p: Point3| {
         let l = ax.local(p);
@@ -562,7 +562,7 @@ pub fn cuboid(f: &Frame, dx: f64, dy: f64, dz: f64, feature: &str) -> Result<Sol
     prism(&p, dz, feature, "-Z", "+Z")
 }
 
-fn line(a: Point3, b: Point3) -> CurveGeom {
+pub(crate) fn line(a: Point3, b: Point3) -> CurveGeom {
     CurveGeom::Line(Line { o: a, d: (b - a).unit().unwrap_or(Vec3::X), t0: 0.0, t1: a.dist(b) })
 }
 

@@ -12,6 +12,7 @@
 pub mod basics;
 pub mod brep;
 pub mod curve;
+pub mod feature;
 pub mod intersect;
 pub mod nurbs;
 pub mod quad;
