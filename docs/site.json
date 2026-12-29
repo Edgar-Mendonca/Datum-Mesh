@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.12: a job queue that runs analyses while you work, Python to drive the program, and our own first features: extrude, revolve, holes, patterns and the timeline (the fourth stage of our own geometry engine)",
     "0.11.11: mixed elements for nearly incompressible materials, beams joined to solids, and our own solid structure with STEP export (the third stage of our own geometry engine)",
     "0.11.10: heat in time and heat and stress solved together, thermal stress in meshed 3D solids, and our own sketcher (the second stage of our own geometry engine)",
     "0.11.9: an accuracy card on every static result (estimated error, verdict, where it is largest), refinement to a target error for 2D parts, stresses kept apart where materials meet, and the first stage of our own geometry engine",
@@ -90,17 +91,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.12",
-      "title": "Features on our own geometry engine",
-      "when": "Next",
-      "items": [
-        "0.11.12 Job queue and Python; extrude, revolve, cut, hole and patterns on our own engine (G4)"
-      ]
-    },
-    {
       "v": "0.11.13–0.12.0",
       "title": "More physics, and our own geometry engine by default",
-      "when": "After",
+      "when": "Next",
       "items": [
         "0.11.13 Current flow, electrostatics, Joule heating; Booleans (G5)",
         "0.11.14 Acoustics, piezoelectrics; fillets, chamfers, shell, draft (G6)",
