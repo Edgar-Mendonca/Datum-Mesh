@@ -90,3 +90,39 @@ fn every_benchmark_row_passes() {
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
+
+#[test]
+fn the_window_commands_run() {
+    use serde_json::json;
+    let mut s = adapter::Session::new();
+    let steps = [
+        ("sketch.create", json!({"plane": "XY"})),
+        ("sketch.rectangle.two_point", json!({"p0": [0.0, 0.0], "p1": [40.0, 20.0]})),
+        ("sketch.circle.center", json!({"center": [20.0, 10.0], "radius": 5.0})),
+        ("sketch.dimension", json!({"entities": ["c1"]})),
+        ("sketch.dimension", json!({"entities": ["l1"], "value": 60.0})),
+        ("sketch.dimension", json!({"entities": ["l2"], "value": 30.0})),
+        ("sketch.fillet", json!({"a": "l2", "b": "l3", "radius": 4.0})),
+        ("sketch.constraint.horizontal_vertical", json!({"line": "l1"})),
+        ("sketch.drag", json!({"entity": "c1.center", "from": [20.0, 10.0], "to": [25.0, 12.0], "live": true})),
+        ("sketch.drag_end", json!({})),
+        ("sketch.toggle_driven", json!({"constraint": "k6"})),
+        ("sketch.inspect", json!({})),
+        ("sketch.finish", json!({})),
+    ];
+    for (id, p) in &steps {
+        s.run(id, p).unwrap_or_else(|e| panic!("{id}: {e}"));
+    }
+    let v = s.scene();
+    let sk = &v["sketches"][0];
+    assert_eq!(sk["profiles"], 2, "{sk}");
+    // Refusals: a dimension the others already fix, an unknown id.
+    s.run("sketch.edit", &json!({"sketch": 1})).unwrap();
+    let e = s.run("sketch.dimension", &json!({"entities": ["l1"], "value": 50.0})).unwrap_err();
+    assert!(e.contains("over-constrain") && e.contains("LinearDimension"), "{e}");
+    let e = s.run("sketch.dimension", &json!({"entities": ["l1"], "value": 60.0})).unwrap_err();
+    assert!(e.contains("already determined"), "{e}");
+    assert!(s.run("sketch.trim", &json!({"curve": "l99", "at": [0.0, 0.0]})).is_err());
+    s.run("sketch.cancel", &json!({})).unwrap();
+    assert!(s.active().is_none());
+}

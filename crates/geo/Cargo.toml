@@ -3,7 +3,7 @@ name = "datum-geo"
 version = "0.11.9"
 license = "MIT"
 edition = "2021"
-description = "Datum Mesh's own geometry engine: points, frames and transforms, curves and surfaces (analytic and NURBS), one tolerance policy and closed-form intersections. Written from the published methods."
+description = "Datum Mesh's own geometry engine: points, frames and transforms, curves and surfaces (analytic and NURBS), one tolerance policy, closed-form intersections, and the sketcher (constraints, edit tools, regions). Written from the published methods."
 
 [dependencies]
 serde.workspace = true

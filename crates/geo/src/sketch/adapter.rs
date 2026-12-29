@@ -8,7 +8,7 @@
 use super::cons::{Ent, Kind};
 use super::geom2::{ang, seg_of};
 use super::tools::Made;
-use super::{regions, Geom, Sketch};
+use super::{positive, regions, Geom, Sketch};
 use crate::basics::{v2, Vec2};
 use serde_json::{json, Value};
 use std::f64::consts::PI;
@@ -740,8 +740,8 @@ impl Session {
                     if (b - a).norm() <= w {
                         return Err("The slot is shorter than it is wide.".into());
                     }
-                    a = a + u * (w / 2.0);
-                    b = b - u * (w / 2.0);
+                    a += u * (w / 2.0);
+                    b -= u * (w / 2.0);
                 }
                 let r = d.sk.slot(a, b, w, cons);
                 made(d, r, false, true)
@@ -866,7 +866,7 @@ impl Session {
                 let name = s(p, "name")?;
                 let v = need(p, "expression").ok().and_then(num).or(p.get("value").and_then(num)).ok_or("The value must be a number.")?;
                 let k = d.con_param.iter().position(|x| x.as_deref() == Some(name.as_str())).filter(|&k| d.sk.cons[k].alive).ok_or(format!("unknown parameter `{name}`"))?;
-                if !(v > 0.0) {
+                if !positive(v) {
                     return Err("A dimension's value must be more than 0.".into());
                 }
                 let before = d.sk.clone();

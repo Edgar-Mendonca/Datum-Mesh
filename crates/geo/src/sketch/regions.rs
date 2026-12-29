@@ -175,7 +175,7 @@ pub fn regions(sk: &Sketch) -> Vec<Region> {
     // the direction they leave in (ties, as at a tangent join, by their curvature).
     let leave = |h: usize| -> (usize, f64, f64) {
         let p = &pieces[h / 2];
-        let fwd = h % 2 == 0;
+        let fwd = h.is_multiple_of(2);
         let t = if fwd { p.t0 } else { p.t1 };
         let mut d = p.seg.deriv(t);
         if !fwd {
@@ -198,7 +198,7 @@ pub fn regions(sk: &Sketch) -> Vec<Region> {
             if (aa - ab).abs() > 1e-9 { aa.total_cmp(&ab) } else { ka.total_cmp(&kb) }
         });
     }
-    let head = |h: usize| if h % 2 == 0 { pieces[h / 2].v1 } else { pieces[h / 2].v0 };
+    let head = |h: usize| if h.is_multiple_of(2) { pieces[h / 2].v1 } else { pieces[h / 2].v0 };
     let mut used = vec![false; pieces.len() * 2];
     let mut cycles: Vec<Cycle> = vec![];
     for (k, _) in pieces.iter().enumerate().filter(|(k, _)| alive[*k]) {

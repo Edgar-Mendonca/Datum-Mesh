@@ -8,9 +8,14 @@
 
 use super::cons::Kind;
 use super::geom2::{ang, ccw_from, circle_circle, intersect, line_circle, line_line, seg_of, Seg};
-use super::{Geom, Sketch};
+use super::{positive, Geom, Sketch};
 use crate::basics::{v2, Vec2};
 use std::f64::consts::PI;
+
+/// A corner of two lines: where they meet, and each line's (corner end, far end).
+type Corner = (Vec2, (usize, Vec2), (usize, Vec2));
+/// Copies' maps: (source point, copy) and (source curve, copy).
+type Copied = (Vec<(usize, usize)>, Vec<(usize, usize)>);
 
 /// What an operation made, in order.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -143,7 +148,7 @@ impl Sketch {
     /// radius dimension and the other arcs equal to it.
     pub fn rect_rounded(&mut self, p0: Vec2, p1: Vec2, r: f64, construction: bool) -> Result<Made, String> {
         let (lo, hi) = (v2(p0.x.min(p1.x), p0.y.min(p1.y)), v2(p0.x.max(p1.x), p0.y.max(p1.y)));
-        if !(r > 0.0) || 2.0 * r >= (hi.x - lo.x).min(hi.y - lo.y) {
+        if !positive(r) || 2.0 * r >= (hi.x - lo.x).min(hi.y - lo.y) {
             return Err("The corner radius must be more than 0 and less than half the shorter side.".into());
         }
         let mut m = Made::default();
@@ -187,7 +192,7 @@ impl Sketch {
     /// A regular polygon with its corners on a construction circle of radius `r` about `c`, the
     /// first corner at `angle` (radians).
     pub fn polygon(&mut self, c: Vec2, r: f64, sides: usize, angle: f64, construction: bool) -> Result<Made, String> {
-        if !(3..=200).contains(&sides) || !(r > 0.0) {
+        if !(3..=200).contains(&sides) || !positive(r) {
             return Err("A polygon needs 3 to 200 sides and a size.".into());
         }
         let mut m = Made::default();
@@ -209,7 +214,7 @@ impl Sketch {
     /// side at `angle`): its corners on a second construction circle r / cos(π/n), concentric,
     /// the first side tangent to the inner one.
     pub fn polygon_around(&mut self, c: Vec2, r: f64, sides: usize, angle: f64, construction: bool) -> Result<Made, String> {
-        if !(3..=200).contains(&sides) || !(r > 0.0) {
+        if !(3..=200).contains(&sides) || !positive(r) {
             return Err("A polygon needs 3 to 200 sides and a size.".into());
         }
         let half = PI / sides as f64;
@@ -250,7 +255,7 @@ impl Sketch {
     /// A slot about two end centres, `w` wide: two sides and two half circles, tangent, equal.
     pub fn slot(&mut self, c0: Vec2, c1: Vec2, w: f64, construction: bool) -> Result<Made, String> {
         let u = (c1 - c0).unit().ok_or("The slot's ends are at one place.")?;
-        if !(w > 0.0) {
+        if !positive(w) {
             return Err("The slot needs a width.".into());
         }
         let n = u.perp() * (w / 2.0);
@@ -276,7 +281,7 @@ impl Sketch {
     /// axes square, the minor axis's end on the ellipse).
     pub fn ellipse_with_axes(&mut self, c: Vec2, major: Vec2, b: f64, construction: bool) -> Result<Made, String> {
         let u = major - c;
-        if u.norm() <= 0.0 || !(b > 0.0) {
+        if u.norm() <= 0.0 || !positive(b) {
             return Err("The ellipse needs a major axis and a minor radius.".into());
         }
         let mut m = Made::default();
@@ -365,7 +370,7 @@ impl Sketch {
     /// A circle of radius r tangent to two curves (lines, circles or arcs), the solution nearest
     /// `near`: its centre is where the curves' offsets by r meet.
     pub fn circle_two_tangent(&mut self, a: usize, b: usize, r: f64, near: Vec2, construction: bool) -> Result<Made, String> {
-        if !(r > 0.0) {
+        if !positive(r) {
             return Err("The circle needs a radius.".into());
         }
         enum Locus {
@@ -587,7 +592,7 @@ impl Sketch {
 
     /// The corner of two lines: the point they meet at (shared, or where they would cross), and
     /// each line's (corner end, far end).
-    fn corner(&self, a: usize, b: usize) -> Result<(Vec2, (usize, Vec2), (usize, Vec2)), String> {
+    fn corner(&self, a: usize, b: usize) -> Result<Corner, String> {
         let (Geom::Line { a: a0, b: a1 }, Geom::Line { a: b0, b: b1 }) = (self.curves[a].geom.clone(), self.curves[b].geom.clone()) else {
             return Err("Pick two lines that meet at a corner.".into());
         };
@@ -609,7 +614,7 @@ impl Sketch {
         let (v, (pa, fa), (pb, fb)) = self.corner(a, b)?;
         let (ua, ub) = ((fa - v).unit().ok_or("A line has no length.")?, (fb - v).unit().ok_or("A line has no length.")?);
         let phi = ua.cross(ub).abs().atan2(ua.dot(ub));
-        if !(r > 0.0) || phi < 1e-6 || phi > PI - 1e-6 {
+        if !positive(r) || phi < 1e-6 || phi > PI - 1e-6 {
             return Err("The lines must meet at an angle, and the radius be more than 0.".into());
         }
         let t = r / (phi / 2.0).tan();
@@ -639,7 +644,7 @@ impl Sketch {
     /// Cuts the corner of two lines with a line `d` from the corner along each.
     pub fn chamfer(&mut self, a: usize, b: usize, d: f64) -> Result<Made, String> {
         let (v, (pa, fa), (pb, fb)) = self.corner(a, b)?;
-        if !(d > 0.0) || d >= (fa - v).norm() || d >= (fb - v).norm() {
+        if !positive(d) || d >= (fa - v).norm() || d >= (fb - v).norm() {
             return Err("The distance must be more than 0 and shorter than both lines.".into());
         }
         let (ta, tb) = (v + (fa - v).unit().unwrap() * d, v + (fb - v).unit().unwrap() * d);
@@ -657,7 +662,7 @@ impl Sketch {
     /// A copy of curves with every point moved by `f`, sharing points as the originals do;
     /// arcs run the other way when `flip` (a mirror reverses the sense). Returns the map from
     /// source points to copies and the copies.
-    fn copy_curves(&mut self, m: &mut Made, src: &[usize], f: &dyn Fn(Vec2) -> Vec2, flip: bool) -> (Vec<(usize, usize)>, Vec<(usize, usize)>) {
+    fn copy_curves(&mut self, m: &mut Made, src: &[usize], f: &dyn Fn(Vec2) -> Vec2, flip: bool) -> Copied {
         let mut map: Vec<(usize, usize)> = vec![];
         let mut copies = vec![];
         for &c in src {
@@ -783,7 +788,7 @@ impl Sketch {
     /// same centre, and neighbours meet again where their offsets cross. Each new curve is tied to
     /// its original (parallel and a distance, or a radius `d` larger or smaller).
     pub fn offset(&mut self, c: usize, d: f64, side: Vec2) -> Result<Made, String> {
-        if !(d > 0.0) {
+        if !positive(d) {
             return Err("The offset distance must be more than 0.".into());
         }
         let eligible = |sk: &Sketch, k: usize| sk.curves[k].alive && matches!(sk.curves[k].geom, Geom::Line { .. } | Geom::Arc { .. });

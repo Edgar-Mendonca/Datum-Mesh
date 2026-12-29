@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 54;
-pub const ROWS_AT_LEAST: usize = 766;
+pub const BENCHMARKS: u32 = 56;
+pub const ROWS_AT_LEAST: usize = 766 + 73;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3563,6 +3563,7 @@ pub fn run() -> Vec<Check> {
     v.extend(materials_more());
     v.extend(accuracy());
     v.extend(geometry_foundations());
+    v.extend(geometry_sketcher());
     v
 }
 
@@ -3836,6 +3837,18 @@ pub(crate) fn accuracy() -> Vec<Check> {
 /// composing correctly. The rows are the engine's own (`datum_geo::verification`).
 pub fn geometry_foundations() -> Vec<Check> {
     datum_geo::verification().into_iter().map(|r| check(54, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
+}
+
+/// Benchmark 56 (0.11.10): our own geometry engine's sketcher (`crates/geo`, stage G2):
+/// triangles by three lengths against the law of cosines, a square and a triangle's incircle
+/// reached by constraints alone, tangent lines and arcs, the degrees of freedom of standard
+/// sketches from the Jacobian's rank, a redundant and a conflicting dimension told apart and the
+/// conflict named, trim, extend, fillet, chamfer, offset, mirror and pattern results against
+/// hand-derived points, regions of nested and overlapping outlines with their exact areas, a
+/// spline through its points, Newton's quadratic convergence, and drags that keep the
+/// constraints. The rows are the engine's own (`datum_geo::sketch_verification`).
+pub fn geometry_sketcher() -> Vec<Check> {
+    datum_geo::sketch_verification().into_iter().map(|r| check(56, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
 }
 
 /// Benchmark 52 (0.11.7): rubber models and orthotropic elasticity. Rubber: each model's

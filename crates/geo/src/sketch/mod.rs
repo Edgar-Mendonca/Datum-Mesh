@@ -34,6 +34,11 @@ pub use solve::Report;
 use crate::basics::{v2, Vec2};
 use crate::tol::Tolerance;
 
+/// Whether a size is a positive number (false for NaN).
+pub(crate) fn positive(x: f64) -> bool {
+    x > 0.0
+}
+
 /// What a curve is, by its points (indices into `Sketch::points`) and its sizes (indices into
 /// `Sketch::scalars`). An arc runs anticlockwise from `s` to `e` about `c`; its radius is |s − c|,
 /// and |e − c| is held equal to it. An ellipse has its centre, the end of its major axis and its
