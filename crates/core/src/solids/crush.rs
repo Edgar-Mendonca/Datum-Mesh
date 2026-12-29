@@ -811,6 +811,7 @@ pub fn solve(m: &Model, cr: &Crush) -> Result<PlaneResults, String> {
         large: true,
         accuracy: None,
         time: None,
+        mixed: None,
     })
 }
 

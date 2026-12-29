@@ -233,6 +233,10 @@ pub fn build(m: &Model, ms: &TetMesh, g: [f64; 3]) -> Result<Extra, String> {
     let mut ex = Extra { rows: vec![], k: vec![], c: vec![], m: vec![], f: vec![0.0; n], at: m.refs.iter().map(|r| r.at).collect() };
     for (i, r) in m.refs.iter().enumerate() {
         let b = base(nn, i);
+        // 0.11.11: a free point (a beam's own node) is tied to nothing.
+        if r.on == Target::Body {
+            continue;
+        }
         let facets = facets_of(m, ms, r)?;
         match r.coupling {
             Coupling::Rigid => {
@@ -257,6 +261,9 @@ pub fn build(m: &Model, ms: &TetMesh, g: [f64; 3]) -> Result<Extra, String> {
             }
         }
     };
+    // 0.11.11: beams between the points.
+    ex.k.extend(super::joints::stiffness(m, nn)?);
+    ex.m.extend(super::joints::masses(m, nn));
     for s in &m.springs {
         let a = index(m, s.a).ok_or("A spring starts at a reference point that does not exist.")?;
         let ba = base(nn, a);

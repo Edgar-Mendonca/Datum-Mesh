@@ -527,6 +527,71 @@ pub fn nodal_stress_d(xyz: &[[f64; 3]], dm: &[[f64; 6]; 6], modes: Option<&[f64]
     extrapolate(xyz.len(), &at)
 }
 
+/// The columns of the strain–movement matrix of a node with gradient `g`: engineering strains
+/// (xx, yy, zz, xy, yz, zx) of a unit movement along x, y and z.
+pub fn columns(g: [f64; 3]) -> [[f64; 6]; 3] {
+    [[g[0], 0.0, 0.0, g[1], 0.0, g[2]], [0.0, g[1], 0.0, g[0], g[2], 0.0], [0.0, 0.0, g[2], 0.0, g[1], g[0]]]
+}
+
+/// 0.11.11: the pressure's shape functions of a mixed brick at natural point `x`: a constant for
+/// the 8-node brick (8/1), and 1, (x − x̄)/h, (y − ȳ)/h, (z − z̄)/h for the 20-node one (20/4, a
+/// linear pressure in the element's own global coordinates, x̄ its centre, h its size).
+pub fn up_np(xyz: &[[f64; 3]], x: [f64; 3]) -> Vec<f64> {
+    if xyz.len() == 8 {
+        return vec![1.0];
+    }
+    let (n0, _) = shape(xyz.len(), [0.0; 3]);
+    let (n, _) = shape(xyz.len(), x);
+    let at = |n: &[f64]| [0, 1, 2].map(|k| n.iter().zip(xyz).map(|(a, p)| a * p[k]).sum::<f64>());
+    let (c, p) = (at(&n0), at(&n));
+    let h = volume(xyz).abs().cbrt().max(1e-300);
+    vec![1.0, (p[0] - c[0]) / h, (p[1] - c[1]) / h, (p[2] - c[2]) / h]
+}
+
+/// 0.11.11: a mixed brick's integration points for `mixed::element`: the full rule, the nodes'
+/// strain columns and, for the 8-node brick with incompatible modes (`modes`), the nine modes'
+/// columns after them (condensed as `nc` = 9); `ev0`: the free volume strain 3αΔT at the nodes.
+pub fn up_points(xyz: &[[f64; 3]], modes: bool, ev0: Option<&[f64]>) -> Result<Vec<super::mixed::Point>, String> {
+    let nd = xyz.len();
+    let modes = modes && nd == 8;
+    let (inv0, det0) = {
+        let (_, d) = shape(nd, [0.0; 3]);
+        let (_, det, inv) = jac(xyz, &d);
+        (inv, det)
+    };
+    let mut out = vec![];
+    for (x, w) in rule(nd) {
+        let (g, n, det) = grads(xyz, x);
+        if !(det > 0.0) {
+            return Err(inside_out());
+        }
+        let mut b: Vec<[f64; 6]> = g.iter().flat_map(|gi| columns(*gi)).collect();
+        if modes {
+            for gm in mode_grads(&inv0, det0, det, x) {
+                b.extend(columns(gm));
+            }
+        }
+        let e0 = ev0.map_or(0.0, |v| n.iter().zip(v).map(|(a, b)| a * b).sum());
+        out.push(super::mixed::Point { b, np: up_np(xyz, x), w: w * det, ev0: e0 });
+    }
+    Ok(out)
+}
+
+/// 0.11.11: a mixed brick's stresses at its nodes, from its 2 × 2 × 2 Gauss points as
+/// `nodal_stress`: 2G e′ − p m with the pressure of its own field there.
+pub fn nodal_stress_up(xyz: &[[f64; 3]], g: f64, el: &super::mixed::UpEl, d: &[f64]) -> Vec<[f64; 6]> {
+    let pc = el.pressure(d);
+    let a0: Option<[f64; 9]> = el.a0.as_ref().map(|a| std::array::from_fn(|i| a[i]));
+    let at: Vec<[f64; 6]> = gauss(2)
+        .into_iter()
+        .map(|(x, _)| {
+            let p: f64 = up_np(xyz, x).iter().zip(&pc).map(|(a, b)| a * b).sum();
+            super::mixed::stress(g, strain_a0(xyz, el.x.as_deref(), d, x, a0.as_ref()), p)
+        })
+        .collect();
+    extrapolate(xyz.len(), &at)
+}
+
 /// The consistent mass per direction (nd × nd, kg): ∫ ρ N_i N_j dV by the full rule (exact for
 /// parallelepipeds).
 pub fn mass(xyz: &[[f64; 3]], rho: f64) -> Vec<f64> {

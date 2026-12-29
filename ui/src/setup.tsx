@@ -9,6 +9,7 @@ import { NumField, targetName, defaultLoad, defaultSupport } from "./panels";
 import { fmt } from "./units";
 import { faceLabel } from "./study";
 import { toD, fromD, AX, V3 } from "./axes";
+import { BeamCard } from "./joints";
 
 const put = (kind: string, item: object) => act({ Set: { item: { [kind]: item } } });
 const add = async (kind: string, item: object) => { const o = await act({ Add: { item: { [kind]: { id: 0, ...item } } } }); if (o?.created.length) setSel(o.created); return o; };
@@ -45,8 +46,8 @@ const RefCard = (p: { r: RefPoint; m: Model }) => {
   const res = () => { const r = solidRes(); return r && "points" in r ? r.points?.find(x => x.id === p.r.id) : undefined; };
   return <>
     <Name v={p.r.name} set={name => put("Ref", { ...p.r, name })} />
-    <div class="iprow"><label>Tied to</label><span>{targetName(p.m, p.r.on)}</span></div>
-    <div class="iprow"><label>Coupling</label><select value={p.r.coupling} onChange={e => put("Ref", { ...p.r, coupling: e.currentTarget.value })}><option value="rigid">Rigid: the faces move with the point</option><option value="distributing">Distributing: its load spread, the faces free</option></select></div>
+    <div class="iprow"><label>Tied to</label><span>{p.r.on.on === "body" ? "Nothing: a free point (a beam's end)" : targetName(p.m, p.r.on)}</span></div>
+    <Show when={p.r.on.on !== "body"}><div class="iprow"><label>Coupling</label><select value={p.r.coupling} onChange={e => put("Ref", { ...p.r, coupling: e.currentTarget.value })}><option value="rigid">Rigid: the faces move with the point</option><option value="distributing">Distributing: its load spread, the faces free</option></select></div></Show>
     <Vec pre="" q="coord" v={p.r.at} set={at => put("Ref", { ...p.r, at })} />
     <p class="muted small">{p.r.coupling === "rigid" ? "Every node of the faces moves with the point as one rigid body: a stiff flange, a clamp, a shaft's end." : "The point moves as the faces do on average; its force and moment reach the faces as a spread whose resultant and moment are exact, and the faces stay free to deform: a bolt's load, a bearing, a load on an arm."}</p>
     <Show when={here().length}><div class="iprow"><label>On it</label><span>{here().join(", ")}</span></div></Show>
@@ -82,6 +83,7 @@ export const SetupInsp = (p: { id: number; m: Model }) => <>
   <Show when={(p.m.sets ?? []).find(x => x.id === p.id)}>{s => <SetCard s={s()} m={p.m} />}</Show>
   <Show when={(p.m.refs ?? []).find(x => x.id === p.id)}>{r => <RefCard r={r()} m={p.m} />}</Show>
   <Show when={(p.m.springs ?? []).find(x => x.id === p.id)}>{s => <SpringCard s={s()} m={p.m} />}</Show>
+  <Show when={(p.m.beams ?? []).find(x => x.id === p.id)}>{b => <BeamCard b={b()} m={p.m} />}</Show>
 </>;
 
 /** Mesh › Sets: the model's named sets, and a new one. */

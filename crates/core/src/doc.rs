@@ -32,6 +32,8 @@ pub enum Item {
     Set(crate::model::NamedSet),
     Ref(crate::model::RefPoint),
     Spring(crate::model::Spring),
+    /// 0.11.11: a beam between two reference points.
+    Beam(crate::model::Beam),
 }
 
 /// The model-wide settings, edited together.
@@ -429,6 +431,13 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                     }
                     m.springs.push(x);
                 }
+                Item::Beam(mut x) => {
+                    x.id = id;
+                    if x.name.trim().is_empty() {
+                        x.name = format!("Beam {}", m.beams.len() + 1);
+                    }
+                    m.beams.push(x);
+                }
                 Item::Part(mut x) => {
                     x.id = id;
                     if x.name.trim().is_empty() {
@@ -472,6 +481,7 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
                 Item::Set(x) => put(&mut m.sets, |y| y.id, x)?,
                 Item::Ref(x) => put(&mut m.refs, |y| y.id, x)?,
                 Item::Spring(x) => put(&mut m.springs, |y| y.id, x)?,
+                Item::Beam(x) => put(&mut m.beams, |y| y.id, x)?,
             }
         }
         Op::AddMember { from, to, kind, section, material, z } => {
@@ -868,6 +878,7 @@ fn exec(m: &mut Model, op: Op, created: &mut Vec<u32>) -> Result<(), String> {
             m.sets.retain(|x| !set.contains(&x.id));
             m.refs.retain(|x| !set.contains(&x.id));
             m.springs.retain(|x| !set.contains(&x.id));
+            m.beams.retain(|x| !set.contains(&x.id));
             // A deleted load case takes its loads with it, and leaves the combinations.
             let gone: Vec<u32> = m.cases.iter().filter(|c| set.contains(&c.id)).map(|c| c.id).collect();
             if !gone.is_empty() {
@@ -1720,6 +1731,7 @@ fn prune(m: &mut Model) {
     });
     let refs: HashSet<u32> = m.refs.iter().map(|x| x.id).collect();
     m.springs.retain(|s| refs.contains(&s.a) && (s.b == 0 || refs.contains(&s.b)));
+    m.beams.retain(|b| refs.contains(&b.a) && refs.contains(&b.b));
     let alive = |t: &Target| match t {
         Target::Node { id } => nodes.contains(id),
         Target::Member { id } => members.contains(id),

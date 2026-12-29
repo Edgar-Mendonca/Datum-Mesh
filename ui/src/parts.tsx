@@ -42,6 +42,8 @@ export const FIELDS: FieldDef[] = [
   { key: "qz", name: "Heat flux in z", short: "qz", q: "flux", heat: true },
   // 0.11.9: each element's estimated error (%): the error the whole result would have if every element were like it.
   { key: "err", name: "Estimated error (%)", short: "err %", q: "ratio" },
+  // 0.11.11: mixed u–p elements' pressure, −(σx + σy + σz)/3.
+  { key: "p", name: "Pressure (mixed elements)", short: "p", q: "stress" },
 ];
 const SOLID = ["vm", "s1", "s3", "sx", "sy", "sz", "txy", "tyz", "tzx", "umag", "ux", "uy", "uz", "sf"];
 /** In a turned (axisymmetric) solid x is the radius and y the axis: the results are named so. */
@@ -52,10 +54,10 @@ export const fieldDef = (key: string): FieldDef => named(FIELDS.find(x => x.key 
 /** The results an analysis has; a part solved with thermal stress also has its temperatures. */
 export const fieldsFor = (a: string) => {
   if (a === "solidheat") return ["t", "qmag", "qx", "qy", "qz"].map(k => FIELDS.find(f => f.key === k)!);
-  if (a === "solid") { const s = solidRes(); return [...SOLID, ...["peeq", "cp", "t"].filter(k => s?.kind === "solid" && s.fields.some(f => f.key === k)), ...(s?.kind === "solid" && s.accuracy ? ["err"] : [])].map(k => FIELDS.find(f => f.key === k)!).map(f => f.key === "sz" ? { ...f, name: "Stress σz" } : f); }
+  if (a === "solid") { const s = solidRes(); return [...SOLID, ...["peeq", "cp", "t", "p"].filter(k => s?.kind === "solid" && s.fields.some(f => f.key === k)), ...(s?.kind === "solid" && s.accuracy ? ["err"] : [])].map(k => FIELDS.find(f => f.key === k)!).map(f => f.key === "sz" ? { ...f, name: "Stress σz" } : f); }
   const r = partRes(), warm = a !== "heat" && r?.kind === "plane" && r.fields.some(f => f.key === "t");
-  const plastic = r?.kind === "plane" && r.fields.some(f => f.key === "peeq"), err = r?.kind === "plane" && !!r.accuracy;
-  return FIELDS.filter(f => !["s3", "tyz", "tzx", "uz", "qz", "cp"].includes(f.key) && (f.key !== "peeq" || plastic) && (f.key !== "err" || err) && (a === "heat" ? f.heat : (!f.heat || (warm && f.key === "t")) && (!f.strain || a === "strain" || a === "axi"))).map(f => named(f, a));
+  const has = (k: string) => r?.kind === "plane" && r.fields.some(f => f.key === k), plastic = has("peeq"), err = r?.kind === "plane" && !!r.accuracy;
+  return FIELDS.filter(f => !["s3", "tyz", "tzx", "uz", "qz", "cp"].includes(f.key) && (f.key !== "peeq" || plastic) && (f.key !== "p" || has("p")) && (f.key !== "err" || err) && (a === "heat" ? f.heat : (!f.heat || (warm && f.key === "t")) && (!f.strain || a === "strain" || a === "axi"))).map(f => named(f, a));
 };
 /** The field being shown: the one picked, if the analysis has it, else the first. */
 export const curField = (): FieldDef => { const list = fieldsFor(partRes()?.kind === "heat" ? "heat" : model()?.analysis ?? "stress"); return list.find(f => f.key === show().field) ?? list[0]; };

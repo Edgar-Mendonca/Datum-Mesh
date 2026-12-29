@@ -72,6 +72,10 @@ pub struct PlaneResults {
     /// 0.11.10, heat and stress together: how the heat was stepped in time.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time: Option<Box<crate::solids::transient::TimeInfo>>,
+    /// 0.11.11: the mixed u–p elements used (None: displacement elements); their pressure is
+    /// the field `p`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mixed: Option<&'static str>,
 }
 
 /// An elastic-plastic solve's record (0.5.0).
@@ -455,6 +459,9 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
     // The free thermal strain (x, y, xy, hoop); in plane strain the held length along the body
     // adds (1 + ν); a turned solid grows round its circumference too.
     let eps0 = |mt: &crate::model::Material, dt: f64| { let e = mt.alpha * dt * if m.analysis == Analysis::Strain { 1.0 + mt.nu } else { 1.0 }; [e, e, 0.0, if axi { e } else { 0.0 }] };
+    // 0.11.11: mixed u–p elements (6/1) for a nearly incompressible material, in linear solves.
+    let mixed = super::mixed::choose(m, ord, false, 0, plastic.is_some(), &mut warnings)?;
+    let mut upels: Vec<super::mixed::UpEl> = Vec::with_capacity(if mixed.is_some() { ms.tris.len() } else { 0 });
     for (k, tri) in ms.tris.iter().enumerate() {
         let mt = mats.get(&ms.mat[k]).ok_or("A shape's material is missing.")?;
         let d = dmat_of(m.analysis, mt);
@@ -462,7 +469,35 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
         let nd = 2 * xy.len();
         let mut ke = vec![0.0; nd * nd];
         let mut fe = vec![0.0; nd];
-        for &(xi, eta, w) in gauss(ord) {
+        if mixed.is_some() {
+            let (gm, kappa) = super::mixed::moduli(mt.e, mt.nu);
+            let mut pts = vec![];
+            for &(xi, eta, w) in gauss(ord) {
+                let (b, n, det) = bmat(&xy, ord, xi, eta, axi);
+                if det <= 0.0 {
+                    return Err("The mesh has a folded element; try a different element size.".into());
+                }
+                let pt = [n.iter().zip(&xy).map(|(ni, p)| ni * p[0]).sum::<f64>(), 0.0];
+                let f = w * det * area_w(pt);
+                let ev0 = dt.as_ref().map_or(0.0, |dt| 3.0 * mt.alpha * n.iter().zip(tri.iter()).map(|(ni, &i)| ni * dt[i as usize]).sum::<f64>());
+                pts.push(super::mixed::Point { b: b.iter().map(|c| super::mixed::from_plane(*c)).collect(), np: vec![1.0], w: f, ev0 });
+                if g != [0.0, 0.0] && mt.rho > 0.0 {
+                    for (q, ni) in n.iter().enumerate() {
+                        fe[2 * q] += ni * mt.rho * g[0] * f;
+                        fe[2 * q + 1] += ni * mt.rho * g[1] * f;
+                    }
+                }
+            }
+            let el = super::mixed::element(&pts, gm, kappa, 0)?;
+            for i in 0..nd {
+                fe[i] += el.f[i];
+                for j in i..nd {
+                    ke[i * nd + j] = el.k[i * nd + j];
+                }
+            }
+            upels.push(el);
+        }
+        for &(xi, eta, w) in gauss(ord).iter().filter(|_| mixed.is_none()) {
             let (b, n, det) = bmat(&xy, ord, xi, eta, axi);
             if det <= 0.0 {
                 return Err("The mesh has a folded element; try a different element size.".into());
@@ -734,7 +769,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
     } else {
         sys.solve(&held, &vec![0.0; 2 * nn])?
     };
-    if let Some(res) = stats.residual.filter(|r| *r > 1e-8) {
+    if let Some(res) = stats.residual.filter(|r| *r > super::mixed::residual_limit(m)) {
         // Rollers on curved or sloping edges are stiff springs, so a part they hold only nearly
         // (a roller on one arc lets it turn about the arc's centre) is not caught as a mechanism.
         warnings.push(format!("The supports barely hold the part (the equations were solved only to {:.0e}): it can probably turn or slide. Add a fixed or pinned support, or rollers on edges at an angle to each other.", res));
@@ -813,6 +848,12 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
                     eps[r] += c[r] * ui;
                 }
             }
+            // 0.11.11, mixed: 2G e′ − p m from the whole strain (an even thermal expansion has
+            // no deviatoric part; it enters through the pressure).
+            let mix6 = upels.get(k).map(|el| {
+                let de: Vec<f64> = tri.iter().flat_map(|&i| [u[2 * i as usize], u[2 * i as usize + 1]]).collect();
+                super::mixed::stress(mt.e / (2.0 * (1.0 + mt.nu)), super::mixed::from_plane(eps), el.pressure(&de)[0])
+            });
             // Stress comes from the strain beyond the free thermal strain.
             let dtn = dt.as_ref().map(|v| v[tri[q] as usize]).unwrap_or(0.0);
             let e0 = eps0(mt, dtn);
@@ -832,6 +873,10 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
                 Analysis::Axi => s4[3],
                 _ => 0.0,
             };
+            if let Some(s6) = mix6 {
+                s = [s6[0], s6[1], s6[3]];
+                sz = s6[2];
+            }
             // Elastic-plastic: the element's own stress (the mean of its points').
             if let Some(g) = &gauss_out {
                 let (sg, _) = g[k];
@@ -877,10 +922,27 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
             cols[k].1.push(*v);
         }
     }
+    // 0.11.11: the mixed elements' pressure (positive in compression, −(σx + σy + σz)/3), each
+    // element's own and averaged at the nodes by area within one material.
+    let pe: Option<Vec<f64>> = (!upels.is_empty()).then(|| upels.iter().zip(&ms.tris).map(|(el, tri)| el.pressure(&tri.iter().flat_map(|&i| [u[2 * i as usize], u[2 * i as usize + 1]]).collect::<Vec<f64>>())[0]).collect());
+    if let Some(pe) = &pe {
+        let mut acc = vec![0.0; nd];
+        let mut w = vec![0.0; nd];
+        for (k, tri) in ms.tris.iter().enumerate() {
+            let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
+            let a = bmat(&xy, ord, 1.0 / 3.0, 1.0 / 3.0, axi).2.abs();
+            for q in 0..tri.len() {
+                acc[did(k, q)] += pe[k] * a;
+                w[did(k, q)] += a;
+            }
+        }
+        cols.push(("p", acc.iter().zip(&w).map(|(a, w)| a / w.max(1e-300)).collect()));
+        ecols.push(("p", pe.clone()));
+    }
     // 0.11.9: the accuracy card of an elastic result, and each element's estimated error.
     let mut accuracy = None;
     if gauss_out.is_none() {
-        let (card, err) = estimate(m, &ms, &split, &u, dt.as_deref(), &area_w, imbalance);
+        let (card, err) = estimate(m, &ms, &split, &u, dt.as_deref(), &area_w, imbalance, pe.as_deref());
         let mut node_err = vec![0.0; nd];
         let mut cnt = vec![0.0; nd];
         for (k, tri) in ms.tris.iter().enumerate() {
@@ -930,7 +992,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
     if umax > 0.1 * size {
         warnings.push(format!("The largest movement is {:.0} % of the part's size: far beyond small deflections, so this linear answer is not reliable. Check the supports, loads and units.", umax / size * 100.0));
     }
-    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false, accuracy, time: None })))
+    Ok(Out::Static(Box::new(PlaneResults { unchecked: None, mesh: ms, draw, disp, fields, elem, reactions, applied: applied.sum, reacted: reacted.sum, scale: applied.scale, imbalance, stats, warnings, path, frames, large: false, accuracy, time: None, mixed })))
 }
 
 /// The 3-point rule on the triangle (exact to degree 2): the sampling points of 6-node triangles
@@ -938,7 +1000,7 @@ fn run(m: &Model, ms: Mesh, modes_wanted: Option<usize>, plastic: Option<usize>,
 const G3T: [(f64, f64); 3] = [(1.0 / 6.0, 1.0 / 6.0), (2.0 / 3.0, 1.0 / 6.0), (1.0 / 6.0, 2.0 / 3.0)];
 
 /// The stress (x, y, xy, and the hoop or across-the-plane one) of element `k` at a point.
-fn stress_at(m: &Model, ms: &Mesh, k: usize, d: &[[f64; 4]; 4], mt: &crate::model::Material, u: &[f64], dt: Option<&[f64]>, xi: f64, eta: f64) -> ([f64; 2], [f64; 6], f64, Vec<f64>) {
+fn stress_at(m: &Model, ms: &Mesh, k: usize, d: &[[f64; 4]; 4], mt: &crate::model::Material, u: &[f64], dt: Option<&[f64]>, xi: f64, eta: f64, pe: Option<&[f64]>) -> ([f64; 2], [f64; 6], f64, Vec<f64>) {
     let axi = m.analysis == Analysis::Axi;
     let tri = &ms.tris[k];
     let xy: Vec<[f64; 2]> = tri.iter().map(|&i| ms.nodes[i as usize]).collect();
@@ -950,6 +1012,12 @@ fn stress_at(m: &Model, ms: &Mesh, k: usize, d: &[[f64; 4]; 4], mt: &crate::mode
             eps[r] += c[r] * ui;
         }
     }
+    let p = [n.iter().zip(&xy).map(|(ni, q)| ni * q[0]).sum(), n.iter().zip(&xy).map(|(ni, q)| ni * q[1]).sum()];
+    if let Some(pe) = pe {
+        // 0.11.11, mixed: 2G e′ − p m (the hoop stress in the fourth place of a turned solid).
+        let s6 = super::mixed::stress(mt.e / (2.0 * (1.0 + mt.nu)), super::mixed::from_plane(eps), pe[k]);
+        return (p, [s6[0], s6[1], s6[3], if axi { s6[2] } else { 0.0 }, 0.0, 0.0], det, n);
+    }
     if let Some(dt) = dt {
         let t: f64 = n.iter().zip(tri).map(|(ni, &i)| ni * dt[i as usize]).sum();
         let e = mt.alpha * t * if m.analysis == Analysis::Strain { 1.0 + mt.nu } else { 1.0 };
@@ -958,7 +1026,6 @@ fn stress_at(m: &Model, ms: &Mesh, k: usize, d: &[[f64; 4]; 4], mt: &crate::mode
         }
     }
     let s4 = dot4(d, eps);
-    let p = [n.iter().zip(&xy).map(|(ni, q)| ni * q[0]).sum(), n.iter().zip(&xy).map(|(ni, q)| ni * q[1]).sum()];
     (p, [s4[0], s4[1], s4[2], s4[3], 0.0, 0.0], det, n)
 }
 
@@ -966,7 +1033,7 @@ fn stress_at(m: &Model, ms: &Mesh, k: usize, d: &[[f64; 4]; 4], mt: &crate::mode
 /// recovery within each material, then each element's ‖e‖² = ∫ (σ* − σh)ᵀ D⁻¹ (σ* − σh) dV and
 /// ‖u‖² = ∫ σhᵀ D⁻¹ σh dV by the 6-point rule (exact for the 6-node triangle's degree-4 integrand).
 /// Returns the card and each element's error (%); the card's `error` and `energy` give ‖e‖ₑ² back.
-fn estimate(m: &Model, ms: &Mesh, split: &super::accuracy::Split, u: &[f64], dt: Option<&[f64]>, area_w: &dyn Fn([f64; 2]) -> f64, imbalance: f64) -> (super::accuracy::Accuracy, Vec<f64>) {
+fn estimate(m: &Model, ms: &Mesh, split: &super::accuracy::Split, u: &[f64], dt: Option<&[f64]>, area_w: &dyn Fn([f64; 2]) -> f64, imbalance: f64, pe: Option<&[f64]>) -> (super::accuracy::Accuracy, Vec<f64>) {
     use super::accuracy as acc;
     let mats: std::collections::HashMap<u32, &crate::model::Material> = m.materials.iter().map(|x| (x.id, x)).collect();
     // In plane stress and strain the in-plane stresses carry all the energy (σz does no work in
@@ -976,7 +1043,7 @@ fn estimate(m: &Model, ms: &Mesh, split: &super::accuracy::Split, u: &[f64], dt:
     let dm: Vec<[[f64; 4]; 4]> = (0..ne).map(|k| dmat_of(m.analysis, mats[&ms.mat[k]])).collect();
     let sample_pts: &[(f64, f64)] = if ms.order == 2 { &G3T } else { &[(1.0 / 3.0, 1.0 / 3.0)] };
     let samples: acc::Samples = (0..ne)
-        .map(|k| sample_pts.iter().map(|&(xi, eta)| { let (p, s, _, _) = stress_at(m, ms, k, &dm[k], mats[&ms.mat[k]], u, dt, xi, eta); ([p[0], p[1], 0.0], s) }).collect())
+        .map(|k| sample_pts.iter().map(|&(xi, eta)| { let (p, s, _, _) = stress_at(m, ms, k, &dm[k], mats[&ms.mat[k]], u, dt, xi, eta, pe); ([p[0], p[1], 0.0], s) }).collect())
         .collect();
     let nodes3: Vec<[f64; 3]> = ms.nodes.iter().map(|p| [p[0], p[1], 0.0]).collect();
     let rm = acc::Mesh { dim: 2, nodes: &nodes3, els: &ms.tris, corners: 3, degree: ms.order as usize, mat: &ms.mat, comps: 4 };
@@ -994,7 +1061,7 @@ fn estimate(m: &Model, ms: &Mesh, split: &super::accuracy::Split, u: &[f64], dt:
         let c = acc::inverse(&d6, comps);
         let tri = &ms.tris[k];
         for &(xi, eta, w) in gauss(2) {
-            let (p, sh, det, n) = stress_at(m, ms, k, &dm[k], mats[&ms.mat[k]], u, dt, xi, eta);
+            let (p, sh, det, n) = stress_at(m, ms, k, &dm[k], mats[&ms.mat[k]], u, dt, xi, eta, pe);
             let mut ds = [0.0; 6];
             for (q, nq) in n.iter().enumerate() {
                 let s = &star[split.id(tri[q], ms.mat[k])];
@@ -1024,6 +1091,7 @@ pub(crate) fn error_against(m: &Model, r: &PlaneResults, exact: &dyn Fn([f64; 2]
     let t = if m.analysis == Analysis::Strain { 1.0 } else { m.thickness };
     let comps = if axi { 4 } else { 3 };
     let u: Vec<f64> = r.disp.iter().flat_map(|d| [d[0], d[1]]).collect();
+    let pe = r.elem.iter().find(|f| f.key == "p");
     let mut total = 0.0;
     for k in 0..ms.tris.len() {
         let mt = m.materials.iter().find(|x| x.id == ms.mat[k]).expect("material");
@@ -1036,7 +1104,7 @@ pub(crate) fn error_against(m: &Model, r: &PlaneResults, exact: &dyn Fn([f64; 2]
         }
         let c = super::accuracy::inverse(&d6, comps);
         for &(xi, eta, w) in gauss(2) {
-            let (p, sh, det, _) = stress_at(m, ms, k, &d, mt, &u, None, xi, eta);
+            let (p, sh, det, _) = stress_at(m, ms, k, &d, mt, &u, None, xi, eta, pe.map(|f| &f.v[..]));
             let ex = exact(p);
             let ds = [ex[0] - sh[0], ex[1] - sh[1], ex[2] - sh[2], ex[3] - sh[3], 0.0, 0.0];
             total += w * det.abs() * if axi { std::f64::consts::TAU * p[0] } else { t } * super::accuracy::energy(&c, &ds, comps);
