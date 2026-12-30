@@ -46,7 +46,7 @@ export const materials = (focus?: number, tab?: "general" | "elastic" | "yield" 
           <p class="muted small">The library: metals and plastics from Datum Atlas, each with its source.</p></div>
         {/* 0.10.2 (the mock-ups): the material manager: its tabs, and the curve the solver uses beside them. */}
         <Show when={m()}>{mm => <div class="mtabs">
-          <nav class="dtabs"><For each={[["general", "General"], ["elastic", "Elastic"], ["yield", "Yielding"], ["heat", "Heat"]] as const}>{([k, l]) => <button classList={{ on: mtab() === k }} data-mtab={k} onClick={() => setMtab(k)}>{l}</button>}</For>
+          <nav class="dtabs"><For each={[["general", "General"], ["elastic", "Elastic"], ["yield", "Yielding"], ["heat", "Heat, Electric"]] as const}>{([k, l]) => <button classList={{ on: mtab() === k }} data-mtab={k} onClick={() => setMtab(k)}>{l}</button>}</For>
             <Show when={showPlanned()}><For each={[["damage", "Damage"], ["rate", "Rate"]] as const}>{([k, l]) => <button class="soon" title={`${l}: planned for 0.12. Click to see what it will ask.`} onClick={() => import("./planned").then(p => p.openPlanned(k))}>{l}<i>soon</i></button>}</For></Show></nav>
           <div class="mbody"><div class="form">
             <Show when={mtab() === "general"}>
@@ -70,6 +70,8 @@ export const materials = (focus?: number, tab?: "general" | "elastic" | "yield" 
               <F l="Conductivity" q="cond" v={mm().k} set={k => put({ k })} />
               <F l="Thermal expansion" q="expansion" v={mm().alpha} set={alpha => put({ alpha })} />
               <F l="Specific heat" q="cp" v={mm().cp ?? 0} set={cp => put({ cp })} />
+              <F l="Electrical conductivity" q="sig" v={mm().sigma ?? 0} set={sigma => put({ sigma })} />
+              <F l="Relative permittivity εr" q="ratio" v={mm().eps_r ?? 0} set={eps_r => put({ eps_r })} />
             </Show>
           </div>
           <Show when={!hasMetal(mm()) && !mm().elastic} fallback={<p class="muted small sscurve">{mm().elastic ? `${ELASTIC_WORD[mm().elastic!.model]}: the curve is the solver's own (Help › Verification, benchmark 52).` : "Johnson–Cook or back stresses: the curve is the solver's own (Help › Verification, benchmark 51)."}</p>}><SsCurve e={mm().e} fy={mm().fy} h={mm().hardening ?? 0} /></Show></div>

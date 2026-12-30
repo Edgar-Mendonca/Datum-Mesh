@@ -8,7 +8,7 @@ import { For, Show, JSX } from "solid-js";
 import { Model, num, isFrame, isBuckle, Results } from "./api";
 import { results, stale, show, setShow, setView, solidRes, partRes, solvedFor, frameRes, spaceRes, rawResults, modes, modeSel, setModeSel, modeOn, setModeOn, setPlayerShown, openMenu, active, setActive, Item } from "./store";
 import { toD } from "./axes";
-import { fieldsFor, curField, allShown, shownSet } from "./parts";
+import { fieldsFor, curField, allShown, shownSet, flowWord } from "./parts";
 import { fmt, Q } from "./units";
 import { dur } from "./console";
 import { Q3S, q3, setQ3, vals, Q3 } from "./space3";
@@ -98,7 +98,7 @@ export const ResultsInsp = (p: { m: Model }) => {
         <Row icon={x.k === "util" ? "util" : x.k === "d" ? "deform" : x.k === "n" ? "daxial" : x.k.startsWith("v") ? "dshear" : "dmoment"} label={x.l.split(" (")[0]} value={x.k === "util" ? `${num(x.v * 100, 3)} %` : fmt(x.q, x.v, 3)} on={q3() === x.k} run={() => setQ3(x.k)} title={`Colour the members by ${x.l.toLowerCase()}`} />}</For></Br>
     </Show>
     <Show when={fields().length}>
-      <Br t={heat() ? "Temperatures and flux" : isFrame(p.m.analysis) ? "Results" : "Contours"} icon="contour" n={fields().length}><For each={fields()}>{x => <>
+      <Br t={heat() ? (flowWord(r()) === "Heat" ? "Temperatures and flux" : "Electric fields") : isFrame(p.m.analysis) ? "Results" : "Contours"} icon="contour" n={fields().length}><For each={fields()}>{x => <>
         <Row icon="contour" label={x.d.name} value={fmt(x.d.q, Math.abs(x.f!.max) >= Math.abs(x.f!.min) ? x.f!.max : x.f!.min, 3)} on={curField().key === x.d.key} run={() => setShow({ ...show(), field: x.d.key })} title={`Show ${x.d.name}: from ${fmt(x.d.q, x.f!.min, 3)} to ${fmt(x.d.q, x.f!.max, 3)}. Right-click for more.`} menu={() => fieldMenu(x.d.key)} />
         <Show when={curField().key === x.d.key && extremes(x.d.key)}>{e => <p class="rwhere small"><span>max {fmt(x.d.q, e().max, 4)} at {e().maxAt}</span><span>min {fmt(x.d.q, e().min, 4)} at {e().minAt}</span></p>}</Show></>}</For></Br>
     </Show>
@@ -120,7 +120,7 @@ export const ResultsInsp = (p: { m: Model }) => {
     </Show>
     <Br t="Checks" icon="check">
       <Show when={!unchecked()} fallback={<Row icon="info" label="Equilibrium · not checked" title={unchecked()} />}>
-      <Row icon={bad() ? "info" : "check"} cls={bad() ? "badline" : "okline"} label={heat() ? (bad() ? "Heat does not balance" : "Heat balance") : bad() ? "Equilibrium · out of balance" : "Equilibrium · balanced"} value={imb() < 5e-4 ? "0.0 %" : `${num(imb() * 100, 2)} %`} title="The reactions against the loads (heat in against heat out): see Tables and equilibrium" run={() => setView("results")} /></Show>
+      <Row icon={bad() ? "info" : "check"} cls={bad() ? "badline" : "okline"} label={heat() ? flowWord(r()) + (bad() ? " does not balance" : " balance") : bad() ? "Equilibrium · out of balance" : "Equilibrium · balanced"} value={imb() < 5e-4 ? "0.0 %" : `${num(imb() * 100, 2)} %`} title="The reactions against the loads (heat in against heat out): see Tables and equilibrium" run={() => setView("results")} /></Show>
       <Show when={(r() as { time?: { energy: number; steps: number; dt: number } }).time}>{t => <Row icon="heat" label="Heat stored since the start" value={`${num(t().energy / 1e3, 4)} kJ`} title={`Heat in time: ${t().steps} time steps of ${fmt("time", t().dt)}; the flows in Tables are over the last one, with the heat going into storage`} />}</Show>
       <Show when={sf() !== null}><Row icon="verify" cls={sf()! < 1 ? "badline" : ""} label={`Safety factor against yield${sf()! < 1 ? " · it yields" : ""}`} value={num(sf()!, 3)} /></Show>
     </Br>

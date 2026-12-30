@@ -22,7 +22,7 @@ export type SectionShape =
   | { kind: "i"; h: number; b: number; tw: number; tf: number; r?: number } | { kind: "channel"; h: number; b: number; tw: number; tf: number }
   | { kind: "angle"; h: number; b: number; t: number } | { kind: "custom"; a: number; i: number; c: number; iy?: number; j?: number };
 export interface Section { id: number; name: string; shape: SectionShape }
-export interface Material { id: number; name: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; cp?: number; source: string; hardening?: number; elastic?: Elastic }
+export interface Material { id: number; name: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; cp?: number; sigma?: number; eps_r?: number; source: string; hardening?: number; elastic?: Elastic }
 /** A material's elastic model (0.11.7, `solids/elastic.rs`); none: isotropic with E and ν. SI. */
 export type Elastic =
   | { model: "orthotropic"; e1: number; e2: number; e3: number; nu12: number; nu13: number; nu23: number; g12: number; g13: number; g23: number }
@@ -37,13 +37,13 @@ export interface Part { id: number; name: string; depth: number; angle: number; 
 export type Target = { on: "face"; face: number } | { on: "node"; id: number } | { on: "member"; id: number } | { on: "edge"; shape: number; edge: number } | { on: "point"; x: number; y: number } | { on: "body" } | { on: "end"; front: boolean } | { on: "line"; shape: number; edge: number; at: number } | { on: "plate"; shape: number } | { on: "partend"; part: number; front: boolean } | { on: "missing"; name: string } | { on: "set"; id: number } | { on: "ref"; id: number };
 export type SupportKind =
   | { kind: "fixed" } | { kind: "pinned" } | { kind: "rollerx" } | { kind: "rollery" } | { kind: "roller" } | { kind: "symmetry" }
-  | { kind: "spring"; kx: number; ky: number; kr: number; kz?: number; krx?: number; kry?: number } | { kind: "temperature"; t: number } | { kind: "hold"; x: boolean; y: boolean; z: boolean; rx?: boolean; ry?: boolean; rz?: boolean };
+  | { kind: "spring"; kx: number; ky: number; kr: number; kz?: number; krx?: number; kry?: number } | { kind: "temperature"; t: number } | { kind: "voltage"; v: number } | { kind: "hold"; x: boolean; y: boolean; z: boolean; rx?: boolean; ry?: boolean; rz?: boolean };
 export interface Support { id: number; at: Target; kind: SupportKind }
 export type LoadKind =
   | { kind: "force"; fx: number; fy: number; fz?: number } | { kind: "moment"; m: number; mx?: number; my?: number } | { kind: "dist"; w1: number; w2: number; dir: "y" | "x" | "z" | "local" }
   | { kind: "patch"; w1: number; w2: number; dir: "y" | "x" | "z" | "local"; from: number; to: number; projected?: boolean } | { kind: "concentrated"; f: number; dir: "y" | "x" | "z" | "local"; at: number }
   | { kind: "pressure"; p: number } | { kind: "traction"; fx: number; fy: number; total: boolean; fz?: number } | { kind: "bearing"; fx: number; fy: number } | { kind: "gravity"; gx: number; gy: number; gz?: number }
-  | { kind: "warming"; dt: number } | { kind: "flux"; q: number } | { kind: "convection"; h: number; t_inf: number } | { kind: "heat"; q: number } | { kind: "mass"; m: number; inertia?: P3; offset?: P3 } | { kind: "settlement"; dx: number; dy: number; dz?: number } | { kind: "remote"; at: [number, number, number]; f: [number, number, number]; m: [number, number, number] } | { kind: "velocity"; v: [number, number, number] };
+  | { kind: "warming"; dt: number } | { kind: "flux"; q: number } | { kind: "convection"; h: number; t_inf: number } | { kind: "heat"; q: number } | { kind: "current"; i: number } | { kind: "charge"; q: number } | { kind: "mass"; m: number; inertia?: P3; offset?: P3 } | { kind: "settlement"; dx: number; dy: number; dz?: number } | { kind: "remote"; at: [number, number, number]; f: [number, number, number]; m: [number, number, number] } | { kind: "velocity"; v: [number, number, number] };
 export interface Load { id: number; at: Target; kind: LoadKind; case?: number }
 /** 0.11.1: a named set (faces by their lasting names; a frame's nodes and members), a reference
  * point tied to faces, and a spring and dashpot from a point to the ground (b = 0) or another point. */
@@ -69,7 +69,7 @@ export interface ComboRule { g_unfav: number; g_fav: number; q: number; strength
 export interface Combo { id: number; name: string; parts: { case: number; f: number }[]; auto?: boolean }
 export type Which = { on: "case"; id: number } | { on: "combo"; id: number };
 /** An analysis step (0.4.0). */
-export type StepKind = "linear" | "newton" | "arc" | "spectrum" | "history" | "large" | "largeplastic" | "explicit" | "heattime" | "coupled";
+export type StepKind = "linear" | "newton" | "arc" | "spectrum" | "history" | "large" | "largeplastic" | "explicit" | "heattime" | "coupled" | "current" | "electrostatic" | "joule";
 /** A nonlinear step's solver settings (0.10.3). */
 export interface SolverSettings { tol: number; max_iter: number; max_increments: number; min_step: number; grow: boolean }
 export interface Step { solver?: SolverSettings | null; id: number; name: string; kind: StepKind; load: Which | null; factor: number; increments: number; pieces: number; monitor: number | null; along: [number, number, number]; spectrum: [number, number][]; damping: number; modes: number; cqc: boolean; time: [number, number][]; ground: boolean; dt: number; duration: number; theta?: number; start?: number | null }
@@ -150,8 +150,10 @@ export interface PlaneResults { kind: "plane"; /** 0.10.22: why the balance was 
 export interface PartPath { load: number[]; umax: number[]; peeq: number[]; first_yield: number | null; reached: boolean; iterations: number; /** Faces moved by set amounts (0.7.4): the force they take (N). */ force?: number[] }
 export interface Flow { id: number; q: number }
 /** 0.11.10: how heat in time was stepped; `stored` is the heat going into storage over the last time step (W). */
+/** 0.11.13: an electric step's summary (`solids/electric.rs`): power (W) or energy (J) inside and from the boundary; between two voltages [ΔV, current or charge, resistance or capacitance]; Joule heating's terminal currents. */
+export interface Elec { kind: "current" | "electrostatic"; power: number; boundary: number; between?: [number, number, number]; terminals?: Flow[] }
 export interface TimeInfo { steps: number; dt: number; theta: number; start: number; duration: number; energy: number; stored: number }
-export interface HeatResults { kind: "heat"; mesh: Mesh; draw: [number, number, number][]; fields: Field[]; elem: Field[]; supports: Flow[]; loads: Flow[]; imbalance: number; stats: SolveStats; warnings: string[]; time?: TimeInfo }
+export interface HeatResults { kind: "heat"; mesh: Mesh; draw: [number, number, number][]; fields: Field[]; elem: Field[]; supports: Flow[]; loads: Flow[]; imbalance: number; stats: SolveStats; warnings: string[]; time?: TimeInfo; elec?: Elec }
 /** 3D frames (0.2.4): six movements per node, forces along and moments about both section axes. */
 export type P3 = [number, number, number];
 export interface SpaceMember { id: number; length: number; x: number[]; n: number[]; vy: number[]; vz: number[]; t: number[]; my: number[]; mz: number[]; d: P3[]; stress: number; util: number; axes: [P3, P3, P3] }
@@ -165,7 +167,7 @@ export interface SolidHeatResults {
   kind: "solidheat"; surface: { nodes: P3[]; tris: [number, number, number][]; lines: [number, number][]; edges?: [number, number][] }; fields: Field3[];
   supports: { id: number; q: number }[]; loads: { id: number; q: number }[]; imbalance: number; stats: SolveStats; warnings: string[];
   elements: number; nodes: number; layers: number; order: number; size: number; quality: Quality;
-  volume?: { nodes: P3[]; disp: P3[]; tets: [number, number, number, number][]; v: number[][] };
+  volume?: { nodes: P3[]; disp: P3[]; tets: [number, number, number, number][]; v: number[][] }; elec?: Elec;
 }
 /** A solid result's surface movements (none for heat). */
 export const solidDisp = (r: SolidResults | SolidHeatResults): P3[] => r.kind === "solid" ? r.disp : r.surface.nodes.map(() => [0, 0, 0] as P3);
@@ -182,7 +184,7 @@ export interface SolidResults {
 }
 export type Results = (FrameResults & { kind: "frame" }) | PlaneResults | HeatResults | SpaceResults | SolidResults | SolidHeatResults;
 export type PartResults = PlaneResults | HeatResults;
-export interface LibMaterial { id: string; name: string; family: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; cp: number; source: string }
+export interface LibMaterial { id: string; name: string; family: string; e: number; nu: number; rho: number; fy: number; k: number; alpha: number; cp: number; sigma?: number; eps_r?: number; source: string }
 
 // ---------- results on the wire ----------
 /** Long arrays arrive packed as base64 (`crates/core/src/wire.rs`): `{$f32 | $u32, w}`; this

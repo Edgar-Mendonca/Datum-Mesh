@@ -22,7 +22,7 @@ fn group_of(id: &str) -> &'static str {
     match id {
         "portal" | "truss" | "braced" | "xbrace" => "Frames and trusses",
         "platform" | "slab" | "bend45" => "3D frames",
-        "lug" | "bracket" | "flange" | "fin" | "vessel" | "hotplate" => "Plane parts and heat",
+        "lug" | "bracket" | "flange" | "fin" | "vessel" | "hotplate" | "busbar" => "Plane parts and heat",
         "bracket3d" | "fin3d" | "vessel3d" | "elbow" | "elbowhex" | "elbowheat" | "tubeplates" => "3D solids and assemblies",
         "lee" | "tube" | "crushtube" | "rubberpipe" | "yield3d" | "rubber" => "Nonlinear: large deflection, yielding, rubber",
         "quake" | "building" => "Dynamics",
@@ -68,6 +68,7 @@ pub fn list() -> Vec<Example> {
         e("bend45", "Curved cantilever bent out of its plane", "A 45° curved bar of radius 2.54 m, 25.4 mm square, fixed at one end and pushed 2.67 kN down at the other, out of the bend's plane: a large-deflection step follows it as it bends and twists far in 3D, drawn true to size (Results › Load–Deflection).", Analysis::Space),
         e("slab", "Floor slab", "A 6 × 4 m floor slab 200 mm thick on four columns with edge beams, carrying 5 kPa and its own weight: a plate joined to a 3D frame.", Analysis::Space),
         e("hotplate", "Heated plate", "A steel plate with a hole, fixed at its cool edge and heated at the other: thermal stress.", Analysis::Stress),
+        e("busbar", "Bus bar heated by its current", "A copper bus bar carrying 2000 A past its bolt holes: the voltage, the current crowding round the holes, the heat it makes (Joule heating) and the temperatures it reaches.", Analysis::Heat),
     ];
     v.sort_by_key(|x| if x.group == "Blank" { 0 } else { 1 + GROUPS.iter().position(|g| *g == x.group).unwrap_or(GROUPS.len()) });
     v
@@ -660,6 +661,26 @@ fn build(id: &str, d: &mut Doc) -> Result<(), String> {
                 sup(edge(s, 3), SupportKind::Temperature { t: 293.15 }),
                 sup(edge(s, 1), SupportKind::Temperature { t: 493.15 }),
             ]))?;
+        }
+        "busbar" => {
+            d.m.notes = "A copper bus bar 300 × 40 mm, 10 mm thick, with a 13 mm bolt hole near each end, carrying 2000 A in at the left end and out at the right (0 V). Both ends are bolted to terminals held at 40 °C; its edges lose heat to air at 25 °C (h = 10 W/m²·K). A Joule Heating step solves the current first, then the heat it makes, σ|E|², in steady heat conduction. Its resistance is about L/σA = 13 µΩ, so it makes about I²R = 52 W.".into();
+            d.m.thickness = 10.0 * mm;
+            d.m.grid = 5.0 * mm;
+            d.m.mesh.size = 4.0 * mm;
+            d.m.mesh.order = 2;
+            let s = d.apply(shape(poly(&[[0.0, 0.0], [300.0, 0.0], [300.0, 40.0], [0.0, 40.0]], &[]), false))?[0];
+            d.apply(shape(circle(20.0, 20.0, 6.5), true))?;
+            d.apply(shape(circle(280.0, 20.0, 6.5), true))?;
+            let cu = crate::materials::get("cu-c11000").expect("library").to_material(d.m.materials[0].id);
+            let mut ops = vec![Op::Set { item: Item::Material(cu) }, load(edge(s, 3), LoadKind::Current { i: 2000.0 }), sup(edge(s, 1), SupportKind::Voltage { v: 0.0 })];
+            for e in [1, 3] {
+                ops.push(sup(edge(s, e), SupportKind::Temperature { t: 313.15 }));
+            }
+            for e in [0, 2] {
+                ops.push(load(edge(s, e), LoadKind::Convection { h: 10.0, t_inf: 298.15 }));
+            }
+            ops.push(Op::Add { item: Item::Step(crate::model::Step { name: "Joule heating".into(), kind: crate::model::StepKind::Joule, ..Default::default() }) });
+            d.apply(Op::Batch(ops))?;
         }
         "fin" | "fin3d" => {
             d.m.notes = if id == "fin3d" { "The aluminium heat sink as a 3D solid 30 mm deep: a 60 × 6 mm base held at 80 °C on its underside, four 3 mm fins 40 mm tall, cooled by air at 25 °C (h = 25 W/m²·K) on every other face, the ends of the fins and base too." } else { "An aluminium heat sink: a 60 × 6 mm base held at 80 °C, four 3 mm fins 40 mm tall, cooled by air at 25 °C (h = 25 W/m²·K)." }.into();

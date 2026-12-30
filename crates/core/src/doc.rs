@@ -1450,8 +1450,13 @@ fn turn_load(k: LoadKind, ang: f64) -> LoadKind {
     }
 }
 
-fn is_heat(k: &crate::model::SupportKind) -> bool {
-    matches!(k, crate::model::SupportKind::Temperature { .. })
+/// What a support holds (0.11.13): movement, temperature or voltage; one of each can share a target.
+fn is_heat(k: &crate::model::SupportKind) -> u8 {
+    match k {
+        crate::model::SupportKind::Temperature { .. } => 1,
+        crate::model::SupportKind::Voltage { .. } => 2,
+        _ => 0,
+    }
 }
 
 /// Remove what hangs on deleted items: members on missing nodes, supports and loads on missing
@@ -1590,8 +1595,7 @@ fn merge_nodes(m: &mut Model, nodes: &[u32]) {
         }
     }
     let mut seen = HashSet::new();
-    let heat = |k: &crate::model::SupportKind| matches!(k, crate::model::SupportKind::Temperature { .. });
-    m.supports.retain(|s| !matches!(s.at, Target::Node { .. }) || seen.insert((format!("{:?}", s.at), heat(&s.kind))));
+    m.supports.retain(|s| !matches!(s.at, Target::Node { .. }) || seen.insert((format!("{:?}", s.at), is_heat(&s.kind))));
     m.nodes.retain(|n| !into.contains_key(&n.id));
 }
 

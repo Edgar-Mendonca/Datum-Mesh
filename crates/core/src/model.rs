@@ -193,6 +193,12 @@ pub struct Material {
     /// in time); 0 = not known (heat in time refuses the material).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub cp: f64,
+    /// Electrical conductivity (S/m, 0.11.13): current flow and Joule heating; 0 = not known.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sigma: f64,
+    /// Relative permittivity ε/ε₀ (0.11.13): electrostatics; 0 = not known.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub eps_r: f64,
     /// Where the values come from.
     pub source: String,
     /// Plasticity (0.5.0): the slope of stress against plastic strain past yield (Pa); 0 for
@@ -225,7 +231,7 @@ impl Default for Material {
 
 impl Material {
     pub fn steel(id: u32) -> Material {
-        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, cp: 440.0, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield); EN 1993-1-2 §3.4.1.2 (specific heat at 20 °C, 439.8 J/kg·K)".into(), hardening: 0.0, metal: None, elastic: None }
+        Material { id, name: "Structural steel S355".into(), e: 210e9, nu: 0.3, rho: 7850.0, fy: 355e6, k: 50.0, alpha: 12e-6, cp: 440.0, sigma: 0.0, eps_r: 0.0, source: "EN 1993-1-1 §3.2 (E, ν, α, density); EN 10025-2 (yield); EN 1993-1-2 §3.4.1.2 (specific heat at 20 °C, 439.8 J/kg·K)".into(), hardening: 0.0, metal: None, elastic: None }
     }
 }
 
@@ -519,6 +525,9 @@ pub enum SupportKind {
     },
     /// Heat: a fixed temperature (K).
     Temperature { t: f64 },
+    /// Current flow and electrostatics (0.11.13): a fixed voltage (V); 0 V is ground. Acts only in
+    /// an electric step (current flow, electrostatics, Joule heating).
+    Voltage { v: f64 },
     /// 3D solids (0.3.2): hold the movements along the chosen global directions, the others free.
     /// 0.11.1: on a reference point also its turns about x, y and z.
     Hold {
@@ -628,6 +637,12 @@ pub enum LoadKind {
     Convection { h: f64, t_inf: f64 },
     /// Body: heat generated per volume (W/m³).
     Heat { q: f64 },
+    /// Edges and faces (0.11.13): an electric current (A) into the body, the whole current,
+    /// spread evenly over the area. Acts only in current flow (and Joule heating).
+    Current { i: f64 },
+    /// Electrostatics (0.11.13): a surface charge on edges and faces (C/m²), or a charge density
+    /// through the body (C/m³).
+    Charge { q: f64 },
     /// Frames (0.4.2): a mass at a node (kg), for natural frequencies and dynamics. It is in
     /// every load case and is not scaled by combinations; it adds no weight to a static solve.
     /// 0.11.1: on a reference point of a meshed solid, a point mass whose centre is `offset` (m)
@@ -875,9 +890,23 @@ pub enum StepKind {
     /// temperatures drive a linear static stress solve (sequential, one way: the movements do not
     /// change the heat). Plane, axisymmetric parts and meshed solids.
     Coupled,
+    /// Current flow (0.11.13): steady conduction of electricity, ∇·(σ∇V) = 0, with fixed voltages
+    /// and currents into faces; voltage, current density, field, power, terminal currents and the
+    /// resistance between two terminals. 2D and axisymmetric parts, meshed solids.
+    Current,
+    /// Electrostatics (0.11.13): ∇·(ε∇V) = −ρ with fixed voltages and charges; potential, field,
+    /// flux density, energy and the capacitance between two conductors.
+    Electrostatic,
+    /// Joule heating (0.11.13, one way): current flow, then its power σ|∇V|² as the heat made
+    /// in steady heat conduction, then (in a part or solid in stress) the thermal stress.
+    Joule,
 }
 
 impl StepKind {
+    /// The electric steps (0.11.13).
+    pub fn is_electric(self) -> bool {
+        matches!(self, StepKind::Current | StepKind::Electrostatic | StepKind::Joule)
+    }
     /// Steps solved in time from a starting temperature (0.11.10).
     pub fn in_heat_time(self) -> bool {
         matches!(self, StepKind::HeatTime | StepKind::Coupled)
@@ -1640,7 +1669,7 @@ impl Model {
             if !(mt.nu > -1.0 && mt.nu < 0.5) {
                 return Err(format!("{}: Poisson's ratio must be between −1 and 0.5.", mt.name));
             }
-            for (v, w) in [(mt.rho, "density"), (mt.fy, "yield strength"), (mt.k, "conductivity"), (mt.cp, "specific heat"), (mt.hardening, "hardening")] {
+            for (v, w) in [(mt.rho, "density"), (mt.fy, "yield strength"), (mt.k, "conductivity"), (mt.cp, "specific heat"), (mt.hardening, "hardening"), (mt.sigma, "electrical conductivity"), (mt.eps_r, "relative permittivity")] {
                 if !(v.is_finite() && v >= 0.0) {
                     return Err(format!("{}: the {w} must be zero or more.", mt.name));
                 }
@@ -1722,6 +1751,7 @@ impl Model {
                     }
                 }
                 (SupportKind::Temperature { t }, _) => fin(*t, "A temperature")?,
+                (SupportKind::Voltage { v }, _) => fin(*v, "A voltage")?,
                 (SupportKind::Roller | SupportKind::Symmetry, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => {}
                 (SupportKind::Roller | SupportKind::Symmetry, Target::Set { .. }) if self.analysis.is_solid() => {}
                 (SupportKind::Hold { x, y, z, rx, ry, rz }, at) => {
@@ -1787,6 +1817,9 @@ impl Model {
                 (LoadKind::Flux { q }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => q.is_finite(),
                 (LoadKind::Convection { h, t_inf }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => h.is_finite() && *h >= 0.0 && t_inf.is_finite(),
                 (LoadKind::Heat { q }, Target::Body) => q.is_finite(),
+                (LoadKind::Current { i: q } | LoadKind::Charge { q }, Target::Edge { .. } | Target::End { .. } | Target::PartEnd { .. } | Target::Face { .. } | Target::Missing { .. }) => q.is_finite(),
+                (LoadKind::Current { i: q } | LoadKind::Charge { q }, Target::Set { .. }) if self.analysis.is_solid() => q.is_finite(),
+                (LoadKind::Charge { q }, Target::Body) => q.is_finite(),
                 (LoadKind::Mass { m, inertia, offset }, Target::Node { .. }) => m.is_finite() && *m >= 0.0 && is_zero3(inertia) && is_zero3(offset),
                 (LoadKind::Settlement { dx, dy, dz }, Target::Node { .. } | Target::Face { .. } | Target::Missing { .. } | Target::Edge { .. }) => dx.is_finite() && dy.is_finite() && dz.is_finite(),
                 (LoadKind::Warming { dt }, Target::Body) => dt.is_finite(),

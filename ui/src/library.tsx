@@ -19,7 +19,7 @@ export const library = (added?: (id: number) => void) => openDialog(() => {
     const have = mm.materials.find(y => y.name === x.name);
     let id = have?.id;
     if (!have) {
-      const o = await act({ Add: { item: { Material: { id: 0, name: x.name, e: x.e, nu: x.nu, rho: x.rho, fy: x.fy, k: x.k, alpha: x.alpha, cp: x.cp, source: x.source } } } });
+      const o = await act({ Add: { item: { Material: { id: 0, name: x.name, e: x.e, nu: x.nu, rho: x.rho, fy: x.fy, k: x.k, alpha: x.alpha, cp: x.cp, sigma: x.sigma, eps_r: x.eps_r, source: x.source } } } });
       id = o?.created[0];
     }
     if (id === undefined) return;

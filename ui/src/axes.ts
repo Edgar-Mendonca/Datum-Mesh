@@ -25,6 +25,7 @@ export const FIELD_MAP: Record<string, [string, number]> = {
   ux: ["ux", 1], uy: ["uz", -1], uz: ["uy", 1],
   sx: ["sx", 1], sy: ["sz", 1], sz: ["sy", 1], txy: ["tzx", -1], tyz: ["tyz", -1], tzx: ["txy", 1],
   qx: ["qx", 1], qy: ["qz", -1], qz: ["qy", 1],
+  jy: ["jz", -1], jz: ["jy", 1], ey: ["ez", -1], ez: ["ey", 1],
 };
 
 /** A 3D solid's results as shown: component fields remapped (the deformed shape, drawn from the
