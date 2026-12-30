@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 60;
-pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174 + 10 + 85;
+pub const BENCHMARKS: u32 = 62;
+pub const ROWS_AT_LEAST: usize = 1217 + 131;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3569,6 +3569,7 @@ pub fn run() -> Vec<Check> {
     v.extend(geometry_brep());
     v.extend(jobs_and_python());
     v.extend(geometry_features());
+    v.extend(geometry_booleans());
     v
 }
 
@@ -3882,6 +3883,17 @@ pub fn geometry_brep() -> Vec<Check> {
 /// (`datum_geo::feature_verification`).
 pub fn geometry_features() -> Vec<Check> {
     datum_geo::feature_verification().into_iter().map(|r| check(60, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
+}
+
+/// Benchmark 62 (0.11.13): geometry G5, the Booleans. A corpus of overlapping solids (cubes
+/// offset, a plate less a cylinder through, blind and over its edge, the Steinmetz solid, a
+/// sphere less a box, a cone with a cylinder, an L-bracket with cross holes, a slot over an
+/// edge, a tube with a radial hole, a box split by a plane, a bolt) against exact volumes,
+/// areas, centroids and inertias; every result valid; a random sweep of overlapping pairs
+/// (valid or refused, never invalid; the volumes adding up); names through a rebuild; what is
+/// refused. The rows are the engine's own (`datum_geo::boolean_verification`).
+pub fn geometry_booleans() -> Vec<Check> {
+    datum_geo::boolean_verification().into_iter().map(|r| check(62, r.name, r.quantity, r.kind, r.expected, r.got, r.tolerance, r.source)).collect()
 }
 
 /// Benchmark 52 (0.11.7): rubber models and orthotropic elasticity. Rubber: each model's

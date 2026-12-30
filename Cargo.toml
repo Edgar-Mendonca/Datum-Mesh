@@ -23,3 +23,7 @@ codegen-units = 1
 
 [profile.dev.package.datum-core]
 opt-level = 2
+
+# The Booleans' sweep and the geometry benchmarks (0.11.13) likewise.
+[profile.dev.package.datum-geo]
+opt-level = 2

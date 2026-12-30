@@ -3,8 +3,9 @@
 //! volumes, areas, centroids and moments of inertia against closed forms (boxes and cylinders
 //! added and taken away, by the parallel-axis theorem; Pappus for a turn); every result valid;
 //! the timeline's edit, suppress, rollback and undo coming back to the same solid; the lasting
-//! names the same after a rebuild; and the cuts that need a general Boolean refused, not built
-//! wrong. Lengths in metres in the rows (the commands are in mm).
+//! names the same after a rebuild; the cuts the exact path cannot prove made by the general
+//! Boolean (stage G5) instead, and what is still refused. Lengths in metres in the rows (the
+//! commands are in mm).
 
 use super::session::Session;
 use crate::basics::{v3, Vec3};
@@ -18,7 +19,8 @@ const PAP: &str = "Pappus's centroid theorems; the annular sector's centroid by 
 const VAL: &str = "Mäntylä (1988), §§2.2, 10.3: closed, oriented, manifold, V − E + F − R = 2(S − H)";
 const TL: &str = "The feature timeline: the same history replayed gives the same solid";
 const NM: &str = "Lasting names: (feature, role), the same after a rebuild with other sizes";
-const REF: &str = "Refused with the reason, not built wrong (the general Boolean is stage G5)";
+const REF: &str = "Refused with the reason, not built wrong";
+const BOOL: &str = "The general Boolean (stage G5) where the exact cut cannot be proven";
 const HAND: &str = "Counted by hand";
 
 /// Mass properties by closed form: volume, centroid, inertia about the centroid (unit density;
@@ -156,14 +158,16 @@ pub fn feature_verification() -> Vec<Row> {
     row("Timeline: undo the roll forward, then redo it", "Volume after redo (m³)", "vol", plate.v, vol(&s), 1e-12, TL);
     let _ = s.run("timeline.rename", &json!({"feature": 2, "name": "Plate"}));
     row("Timeline: the extrusion renamed", "Names of faces and edges unchanged (1 = yes)", "ratio", 1.0, yes(names(&s) == names0), 0.0, NM);
-    // Refused: a hole across the plate's edge, a pocket deeper than the plate, a Boolean.
+    // Since G5 by the Boolean: a hole across the plate's edge, a blind hole deeper than the
+    // plate; still refused: Combine with nothing to combine.
+    let valid_all = |s: &Session| s.bodies().iter().all(|b| b.solid.check().is_empty());
+    let across = s.run("solid.hole", &json!({"position": [79, 25, 10], "diameter": 6})).is_ok() && valid_all(&s);
+    let deep = s.run("solid.hole", &json!({"position": [40, 40, 10], "diameter": 6, "depth": 20})).is_ok() && valid_all(&s);
     let (n0, v0) = (s.tl.features.len(), vol(&s));
-    let across = s.run("solid.hole", &json!({"position": [79, 25, 10], "diameter": 6})).is_err();
-    let deep = s.run("solid.hole", &json!({"position": [40, 40, 10], "diameter": 6, "depth": 20})).err().is_some_and(|e| e.contains("Booleans"));
-    let combine = s.run("solid.combine", &json!({"target": "Body1", "tools": [], "operation": "cut"})).err().is_some_and(|e| e.contains("Booleans"));
-    row("Refused: a hole across the plate's edge", "Refused, the design unchanged (1 = yes)", "ratio", 1.0, yes(across && s.tl.features.len() == n0 && vol(&s) == v0), 0.0, REF);
-    row("Refused: a blind hole deeper than the plate", "Refused, saying it needs Booleans (1 = yes)", "ratio", 1.0, yes(deep), 0.0, REF);
-    row("Refused: Combine (a general Boolean)", "Refused, saying it needs Booleans (1 = yes)", "ratio", 1.0, yes(combine), 0.0, REF);
+    let combine = s.run("solid.combine", &json!({"target": "Body1", "tools": [], "operation": "cut"})).is_err() && s.tl.features.len() == n0 && vol(&s) == v0;
+    row("Since G5: a hole across the plate's edge", "Made by the Boolean, valid (1 = yes)", "ratio", 1.0, yes(across), 0.0, BOOL);
+    row("Since G5: a blind hole 20 mm deep in the 10 mm plate", "Made by the Boolean (out through the far face), valid (1 = yes)", "ratio", 1.0, yes(deep), 0.0, BOOL);
+    row("Refused: Combine with no other solid", "Refused with the reason, the design unchanged (1 = yes)", "ratio", 1.0, yes(combine), 0.0, REF);
 
     // 3. A revolved shaft with a step, the full turn and half a turn.
     let shaft = vec![("sketch.create", json!({"plane": "XZ"})), ("sketch.line", json!({"points": [[0, 0], [20, 0], [20, -60], [12.5, -60], [12.5, -120], [0, -120], [0, 0]]})), ("sketch.finish", json!({}))];

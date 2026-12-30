@@ -80,7 +80,7 @@ fn holes_and_pockets_by_euler_operators() {
     // Refused: across an edge, too deep for a pocket, an island.
     let off = circle_profile(&f, v3(0.078, 0.025, 0.01), r, "wall");
     assert!(cut(&plate, top, &off, Depth::Through, "h", "floor").is_err());
-    assert!(cut(&plate, top, &p, Depth::Blind(0.02), "h", "floor").unwrap_err().contains("Booleans"));
+    assert!(cut(&plate, top, &p, Depth::Blind(0.02), "h", "floor").unwrap_err().contains("Boolean"));
     assert!(cut(&through, through.face_named("+Z").unwrap(), &circle_profile(&f, v3(0.06, 0.025, 0.01), 0.004, "w"), Depth::Through, "h", "floor").is_err());
 }
 

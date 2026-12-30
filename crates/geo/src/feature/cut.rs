@@ -7,11 +7,13 @@
 //! (a strut from each vertex, a wall between neighbours) and ends as the pocket's floor, or, for
 //! a through cut, is put into the far face as a ring (kfmrh), which makes the hole through.
 //!
-//! What is refused, with the reason, rather than built wrong: a profile that is not inside the
-//! face (it would cut its edges), one with an island (it would leave a separate piece or a
+//! What is refused here, with the reason, rather than built wrong: a profile that is not inside
+//! the face (it would cut its edges), one with an island (it would leave a separate piece or a
 //! floating top), a pocket that would break into another face on the way down, and a through
-//! cut that does not come out through one flat face parallel to where it went in. Each of those
-//! needs the general Boolean of G5. Every result passes the validity checks.
+//! cut that does not come out through one flat face parallel to where it went in. The timeline
+//! makes each of those by the general Boolean instead (`crate::boolean`, stage G5); this exact
+//! path stays first where it applies, being faster and its names proven. Every result passes
+//! the validity checks.
 
 use super::sweep::{flipped, ring_in, sweep_loop};
 use crate::basics::{v2, Frame, Point3, Vec2, Vec3};
@@ -30,7 +32,7 @@ pub enum Depth {
     Blind(f64),
 }
 
-pub const NEEDS_BOOLEANS: &str = "needs Booleans, coming in 0.11.13";
+pub const NEEDS_BOOLEANS: &str = "needs the general Boolean";
 
 /// The points of a face's loops, sampled, in the 2D coordinates of `fr` (its xy plane).
 fn loop_polys(s: &Solid, f: FId, fr: &Frame, n: usize) -> Vec<Vec<Vec2>> {

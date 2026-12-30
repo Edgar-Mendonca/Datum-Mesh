@@ -8,11 +8,12 @@
 //! Lengths in the parameters are the window's millimetres and angles its degrees; the solids
 //! are built in metres.
 
-use super::cut::{cut, face_under, Depth, NEEDS_BOOLEANS};
+use super::cut::{cut, face_under, Depth};
+use crate::boolean::{self, boolean, Op};
 use super::place::{copy_named, glue, mirrored, reflection, rename};
 use super::profile::region_profile;
 use super::sweep::{moved, sweep, Path};
-use crate::basics::{v2, v3, Frame, Point3, Transform, Vec3};
+use crate::basics::{v2, v3, Bbox, Frame, Point3, Transform, Vec3};
 use crate::brep::build::{revolve, Profile, ProfilePiece};
 use crate::brep::{CurveGeom, FId, Name, Solid, SurfGeom};
 use crate::curve::Circle;
@@ -29,7 +30,8 @@ pub struct Feature {
     pub id: u64,
     pub name: String,
     /// What it is, as the window lists it: Sketch, Extrude, Revolve, Hole, Box, Cylinder,
-    /// Move, Mirror, RectangularPattern, CircularPattern, ConstructionPlane, ConstructionAxis.
+    /// Move, Mirror, RectangularPattern, CircularPattern, ConstructionPlane, ConstructionAxis,
+    /// and (G5) Sphere, Cone, Combine, SplitBody, SplitFace.
     pub kind: String,
     /// Its parameters (mm, degrees; numbers or the text of a number).
     pub def: Value,
@@ -60,6 +62,10 @@ impl Built {
     }
     fn fresh_name(&self, taken: &[String]) -> String {
         (1..).map(|k| format!("Body{k}")).find(|n| self.body(n).is_none() && !taken.contains(n)).unwrap()
+    }
+    /// The name a further piece of `base` gets: "base (1)", "base (2)", … the first not taken.
+    fn lump_name(&self, base: &str, taken: &[String]) -> String {
+        (1..).map(|k| format!("{base} ({k})")).find(|n| self.body(n).is_none() && !taken.contains(n)).unwrap()
     }
     /// The name a copy of `base` gets: "base (2)", "base (3)", … the first not taken.
     fn copy_name(&self, base: &str, taken: &[String]) -> String {
@@ -220,6 +226,90 @@ impl Timeline {
         self.built.errors.iter().find(|e| e.0 == id).map(|e| e.1.as_str())
     }
 
+    /// An extrusion or a turn (as a new solid, joined, intersected or cut), its profiles moved
+    /// by `t` and the names of its faces followed by `sfx` (a copy in a pattern).
+    #[allow(clippy::too_many_arguments)]
+    fn extrude(&self, b: &mut Built, kind: &str, def: &Value, fname: &str, sfx: &str, t: &Transform, made: &mut Vec<String>, given: &[String], mut tools: Option<&mut Vec<Solid>>) -> Result<(), String> {
+        let add = |b: &mut Built, s: Solid, made: &mut Vec<String>| {
+            let name = given.get(made.len()).filter(|n| b.body(n).is_none()).cloned().unwrap_or_else(|| b.fresh_name(made));
+            made.push(name.clone());
+            b.bodies.push(Body { name, solid: s });
+        };
+        let d = self.doc(get(def, "sketch").as_u64().ok_or("`sketch` must be a sketch id")?)?;
+        let ps: Vec<Profile> = profiles(d, &def["profiles"])?.iter().map(|p| tagged(&moved(p, t), sfx)).collect();
+        let n = t.vector(sketch_frame(d).z);
+        let op = get(def, "operation").as_str().unwrap_or("new_body");
+        let cutting = op == "cut";
+        for p in ps {
+            let s = if kind == "Extrude" {
+                let dir = get(def, "extent.direction").as_str().unwrap_or("positive");
+                if cutting {
+                    let depth = if get(def, "extent.type").as_str() == Some("through_all") { Depth::Through } else { Depth::Blind(need(def, "extent.distance")? * MM) };
+                    // Exactly by Euler operators where that is proven; else by the Boolean.
+                    let under = b.bodies.iter().enumerate().find_map(|(i, bd)| face_under(&bd.solid, &p).map(|f| (i, f)));
+                    if let Some(ts) = tools.as_deref_mut() {
+                        ts.push(cut_tool(b, &p, under, depth, dir, fname, sfx)?);
+                        continue;
+                    }
+                    if let Some((bi, face)) = under {
+                        if let Ok(s) = cut(&b.bodies[bi].solid, face, &p, depth, fname, &format!("floor{sfx}")) {
+                            b.bodies[bi].solid = s;
+                            continue;
+                        }
+                    }
+                    let tool = cut_tool(b, &p, under, depth, dir, fname, sfx)?;
+                    subtract_tool(b, &tool, fname)?;
+                    continue;
+                }
+                let h = need(def, "extent.distance")? * MM;
+                if h.is_nan() || h <= 0.0 {
+                    return Err("the distance must be a positive length".into());
+                }
+                match dir {
+                    "negative" => sweep(&p, &Path::Line(-n * h), fname, &format!("start{sfx}"), &format!("bottom{sfx}"))?,
+                    "symmetric" => sweep(&moved(&p, &Transform::translation(-n * (h / 2.0))), &Path::Line(n * h), fname, &format!("bottom{sfx}"), &format!("top{sfx}"))?,
+                    "two_sided" => {
+                        let h2 = need(def, "extent.distance2")? * MM;
+                        sweep(&moved(&p, &Transform::translation(-n * h2)), &Path::Line(n * (h + h2)), fname, &format!("bottom{sfx}"), &format!("top{sfx}"))?
+                    }
+                    _ => sweep(&p, &Path::Line(n * h), fname, &format!("start{sfx}"), &format!("top{sfx}"))?,
+                }
+            } else {
+                let sf = sketch_frame(d).transformed(t);
+                let ax = match get(def, "axis.axis").as_str() {
+                    Some("x") => sf.x,
+                    _ => sf.y,
+                };
+                let a = need(def, "angle")?;
+                if !(a > 0.0 && a <= 360.0) {
+                    return Err("the angle must be more than 0° and at most 360°".into());
+                }
+                let s = if (a - 360.0).abs() < 1e-9 {
+                    revolve(&p, sf.o, ax, fname)?
+                } else {
+                    // Turned so the profile sets off along the sketch's normal.
+                    let q = p.loops[0].iter().map(|x| x.curve.point(0.5 * (x.curve.range().0 + x.curve.range().1))).max_by(|u, v| (*u - sf.o).cross(ax).norm().total_cmp(&(*v - sf.o).cross(ax).norm())).unwrap_or(sf.o);
+                    let z = if ax.cross(q - sf.o).dot(n) >= 0.0 { ax } else { -ax };
+                    let axis = Frame::with_z(sf.o, z).ok_or("the axis has no direction")?;
+                    sweep(&p, &Path::Turn { axis, angle: a * PI / 180.0 }, fname, &format!("start{sfx}"), &format!("end{sfx}"))?
+                };
+                if cutting {
+                    match tools.as_deref_mut() {
+                        Some(ts) => ts.push(s),
+                        None => subtract_tool(b, &s, fname)?,
+                    }
+                    continue;
+                }
+                s
+            };
+            match op {
+                "join" | "intersect" => combine_into(b, s, op, fname, made, given)?,
+                _ => add(b, s, made),
+            }
+        }
+        Ok(())
+    }
+
     /// Builds one feature into `b`; the names of the bodies it made.
     fn apply(&self, b: &mut Built, f: &Feature) -> Result<Vec<String>, String> {
         let fname = format!("F{}", f.id);
@@ -257,92 +347,80 @@ impl Timeline {
                 let fr = Frame { o: c, ..Frame::WORLD };
                 add(b, sweep(&circle(&fr, c, r, "side"), &Path::Line(Vec3::Z * h), &fname, "bottom", "top")?, &mut made);
             }
-            "Extrude" | "Revolve" => {
-                let d = self.doc(get(def, "sketch").as_u64().ok_or("`sketch` must be a sketch id")?)?;
-                let ps = profiles(d, &def["profiles"])?;
-                let n = sketch_frame(d).z;
-                let cutting = get(def, "operation").as_str() == Some("cut");
-                for p in ps {
-                    let s = if f.kind == "Extrude" {
-                        let dir = get(def, "extent.direction").as_str().unwrap_or("positive");
-                        if cutting {
-                            let depth = if get(def, "extent.type").as_str() == Some("through_all") { Depth::Through } else { Depth::Blind(need(def, "extent.distance")? * MM) };
-                            let (bi, face) = b.bodies.iter().enumerate().find_map(|(i, bd)| face_under(&bd.solid, &p).map(|f| (i, f))).ok_or(format!("the cut's profile does not lie inside a flat face of a solid ({NEEDS_BOOLEANS} for other cuts)"))?;
-                            let s = cut(&b.bodies[bi].solid, face, &p, depth, &fname, "floor")?;
-                            b.bodies[bi].solid = s;
-                            continue;
-                        }
-                        let h = need(def, "extent.distance")? * MM;
-                        if h.is_nan() || h <= 0.0 {
-                            return Err("the distance must be a positive length".into());
-                        }
-                        match dir {
-                            "negative" => sweep(&p, &Path::Line(-n * h), &fname, "start", "bottom")?,
-                            "symmetric" => sweep(&moved(&p, &Transform::translation(-n * (h / 2.0))), &Path::Line(n * h), &fname, "bottom", "top")?,
-                            "two_sided" => {
-                                let h2 = need(def, "extent.distance2")? * MM;
-                                sweep(&moved(&p, &Transform::translation(-n * h2)), &Path::Line(n * (h + h2)), &fname, "bottom", "top")?
-                            }
-                            _ => sweep(&p, &Path::Line(n * h), &fname, "start", "top")?,
-                        }
-                    } else {
-                        if cutting {
-                            return Err(format!("a revolved cut {NEEDS_BOOLEANS}"));
-                        }
-                        let sf = sketch_frame(d);
-                        let ax = match get(def, "axis.axis").as_str() {
-                            Some("x") => sf.x,
-                            _ => sf.y,
-                        };
-                        let a = need(def, "angle")?;
-                        if !(a > 0.0 && a <= 360.0) {
-                            return Err("the angle must be more than 0° and at most 360°".into());
-                        }
-                        if (a - 360.0).abs() < 1e-9 {
-                            revolve(&p, sf.o, ax, &fname)?
-                        } else {
-                            // Turned so the profile sets off along the sketch's normal.
-                            let q = p.loops[0].iter().map(|x| x.curve.point(0.5 * (x.curve.range().0 + x.curve.range().1))).max_by(|u, v| (*u - sf.o).cross(ax).norm().total_cmp(&(*v - sf.o).cross(ax).norm())).unwrap_or(sf.o);
-                            let z = if ax.cross(q - sf.o).dot(n) >= 0.0 { ax } else { -ax };
-                            let axis = Frame::with_z(sf.o, z).ok_or("the axis has no direction")?;
-                            sweep(&p, &Path::Turn { axis, angle: a * PI / 180.0 }, &fname, "start", "end")?
-                        }
-                    };
-                    add(b, s, &mut made);
-                }
+            "Extrude" | "Revolve" => self.extrude(b, &f.kind, def, &fname, "", &Transform::IDENTITY, &mut made, &given, None)?,
+            "Sphere" => {
+                let c = p3(&def["center"]).unwrap_or(Vec3::ZERO) * MM;
+                let r = need(def, "radius")? * MM;
+                let mut s = crate::brep::build::sphere(&Frame { o: c, ..Frame::WORLD }, r, &fname)?;
+                rename_roles(&mut s, &[("surface", "face:0")], &fname);
+                add(b, s, &mut made);
             }
-            "Hole" => {
-                let at = p3(&def["position"]).ok_or("`position` must be [x, y, z]")? * MM;
-                let dia = need(def, "diameter")? * MM;
-                if dia.is_nan() || dia <= 0.0 {
-                    return Err("the diameter must be a positive length".into());
+            "Cone" => {
+                let c = p3(&def["base"]).unwrap_or(Vec3::ZERO) * MM;
+                let (r, rt, h) = (need(def, "radius")? * MM, num(&def["top_radius"]).unwrap_or(0.0) * MM, need(def, "height")? * MM);
+                let mut s = crate::brep::build::cone(&Frame { o: c, ..Frame::WORLD }, r, rt, h, &fname)?;
+                rename_roles(&mut s, &[("side", "face:0"), ("bottom", "face:1"), ("top", "face:2")], &fname);
+                add(b, s, &mut made);
+            }
+            "Combine" => {
+                let target = def["target"].as_str().ok_or("`target` must be a solid's name")?;
+                let tools = strs(&def["tools"]);
+                if tools.is_empty() {
+                    return Err("pick at least one other solid to combine with".into());
                 }
-                // The face it was drilled into, by its lasting name if it is still there, else
-                // the flat face at the point.
-                let hit = def["face"].as_str().and_then(|nm| {
-                    b.bodies.iter().enumerate().find_map(|(i, bd)| face_by_name(&bd.solid, nm).map(|f| (i, f)))
-                }).and_then(|(i, f)| {
-                    let s = &b.bodies[i].solid;
-                    let Some(SurfGeom::Plane(pl)) = &s.f(f).surface else { return None };
-                    let z = if s.f(f).sense { pl.frame.z } else { -pl.frame.z };
-                    Some((i, f, Frame { o: pl.frame.o, x: pl.frame.x, y: z.cross(pl.frame.x), z }))
-                }).or_else(|| flat_face_at(b, at, None));
-                let (bi, face, fr) = hit.ok_or("the hole's place is not on a flat face of a solid")?;
-                let c = at - fr.z * fr.local(at).z;
-                let mut s = b.bodies[bi].solid.clone();
-                let (mut fc, mut c0) = (face, c);
-                if let (Some(cd), Some(cdp)) = (num(get(def, "hole.cb_diameter")), num(get(def, "hole.cb_depth"))) {
-                    s = cut(&s, fc, &circle(&fr, c0, cd * MM / 2.0, "cbore:side:0"), Depth::Blind(cdp * MM), &fname, "cbore:base")?;
-                    fc = s.face_ids().find(|&x| s.f(x).name == Name::new(&fname, "cbore:base")).ok_or("the counterbore has no floor")?;
-                    c0 = c - fr.z * (cdp * MM);
-                }
-                let depth = match num(get(def, "depth")) {
-                    Some(d) => Depth::Blind(d * MM),
-                    None => Depth::Through,
+                let op = match def["operation"].as_str().unwrap_or("join") {
+                    "join" => Op::Union,
+                    "cut" => Op::Subtract,
+                    "intersect" => Op::Intersect,
+                    o => return Err(format!("there is no operation {o}: join, cut or intersect")),
                 };
-                s = cut(&s, fc, &circle(&fr, c0, dia / 2.0, "bore:side:0"), depth, &fname, "bore:base")?;
-                b.bodies[bi].solid = s;
+                let ti = b.bodies.iter().position(|x| x.name == target).ok_or(format!("there is no solid {target}"))?;
+                let before = b.bodies[ti].solid.clone();
+                let mut s = before.clone();
+                let others: Vec<&Solid> = tools.iter().filter(|t| *t != target).map(|t| b.body(t).map(|x| &x.solid).ok_or(format!("there is no solid {t}"))).collect::<Result<_, _>>()?;
+                if op == Op::Intersect {
+                    // What all of them share.
+                    for t in others {
+                        s = boolean(&s, t, op, &fname)?;
+                    }
+                } else if let Some((first, rest)) = others.split_first() {
+                    // The tools as one solid, then one Boolean with the target.
+                    let mut tool = (*first).clone();
+                    for t in rest {
+                        tool = boolean(&tool, t, Op::Union, &fname)?;
+                    }
+                    s = boolean(&s, &tool, op, &fname)?;
+                }
+                b.bodies.retain(|x| x.name == target || !tools.contains(&x.name));
+                // A result in pieces: each a solid, "Body1", "Body1 (1)", …
+                let ls = boolean::lumps(&s, &before);
+                let ti = b.bodies.iter().position(|x| x.name == target).unwrap();
+                b.bodies[ti].solid = ls[0].clone();
+                for (k, l) in ls.into_iter().enumerate().skip(1) {
+                    let nm = given.get(made.len()).cloned().filter(|n| b.body(n).is_none()).unwrap_or_else(|| b.lump_name(target, &made));
+                    made.push(nm.clone());
+                    b.bodies.insert(ti + k, Body { name: nm, solid: l });
+                }
             }
+            "SplitBody" => {
+                let name = def["body"].as_str().ok_or("`body` must be a solid's name")?;
+                let (o, nrm) = split_plane(b, &def["plane"])?;
+                let i = b.bodies.iter().position(|x| x.name == name).ok_or(format!("there is no solid {name}"))?;
+                // The piece the normal points to keeps the name, the other is "… (1)".
+                let (lo, hi) = boolean::split_by_plane(&b.bodies[i].solid, o, nrm, &fname)?;
+                b.bodies[i].solid = hi;
+                let nm = given.first().cloned().filter(|n| b.body(n).is_none()).unwrap_or_else(|| b.lump_name(name, &made));
+                made.push(nm.clone());
+                b.bodies.insert(i + 1, Body { name: nm, solid: lo });
+            }
+            "SplitFace" => {
+                let name = def["body"].as_str();
+                let (o, nrm) = split_plane(b, &def["plane"])?;
+                let at = def["faces"].as_array().and_then(|a| a.first()).and_then(p3).ok_or("`faces` must list a point on the face")? * MM;
+                let (i, face) = b.bodies.iter().enumerate().filter(|(_, x)| name.is_none_or(|n| n == x.name)).find_map(|(i, x)| boolean::face_at(&x.solid, at).map(|f| (i, f.0))).ok_or("there is no face at the point picked")?;
+                b.bodies[i].solid = boolean::split_face(&b.bodies[i].solid, face, o, nrm, &fname)?;
+            }
+            "Hole" => hole(b, def, &fname, "")?,
             "Move" => {
                 let t = move_of(def)?;
                 for n in strs(&def["bodies"]) {
@@ -370,7 +448,8 @@ impl Timeline {
                     let mut s = mirrored(&b.bodies[i].solid, &m);
                     if def["combine"].as_bool().unwrap_or(false) {
                         rename(&mut s, &format!("@{fname}.1"));
-                        b.bodies[i].solid = glue(&b.bodies[i].solid, &s, pl.o, pl.z).map_err(|e| format!("{e} (joining a mirror image that does not meet the original in one flat face {NEEDS_BOOLEANS})"))?;
+                        let joined = glue(&b.bodies[i].solid, &s, pl.o, pl.z).or_else(|_| boolean(&b.bodies[i].solid, &s, Op::Union, &fname))?;
+                        b.bodies[i].solid = joined;
                     } else {
                         rename(&mut s, &format!("@{fname}.1"));
                         let name = given.get(made.len()).cloned().unwrap_or_else(|| b.copy_name(&n, &made));
@@ -390,44 +469,40 @@ impl Timeline {
                         b.bodies.push(Body { name, solid: s });
                     }
                 }
-                // Features patterned: each hole again where the pattern moves it.
+                // Features patterned: each hole, cut or boss again where the pattern moves it,
+                // its new faces named after the pattern ("@F5.1").
                 for id in def["features"].as_array().into_iter().flatten().filter_map(Value::as_u64) {
                     let src = self.features.iter().find(|x| x.id == id).ok_or(format!("feature {id} does not exist"))?;
-                    if src.kind != "Hole" {
-                        return Err(format!("a pattern of a {} {NEEDS_BOOLEANS}; holes can be patterned", src.kind));
-                    }
-                    let at = p3(&src.def["position"]).ok_or("the hole has no position")?;
-                    for (k, t) in moves.iter().enumerate() {
-                        let mut d2 = src.def.clone();
-                        let q = t.point(at * MM) / MM;
-                        d2["position"] = json!([q.x, q.y, q.z]);
-                        d2.as_object_mut().unwrap().remove("face");
-                        let inst = Feature { id: src.id, name: src.name.clone(), kind: "Hole".into(), def: d2, suppressed: false };
-                        let before: Vec<(String, Solid)> = b.bodies.iter().map(|x| (x.name.clone(), x.solid.clone())).collect();
-                        self.apply(b, &inst).map_err(|e| format!("copy {} of {}: {e}", k + 1, src.name))?;
-                        // The copy's faces and edges named after the pattern.
-                        let tag = format!("@{fname}.{}", k + 1);
-                        for bd in b.bodies.iter_mut() {
-                            let old = before.iter().find(|x| x.0 == bd.name).map(|x| &x.1);
-                            if old == Some(&bd.solid) {
-                                continue;
-                            }
-                            let fid = format!("F{}", src.id);
-                            for (fi, fc) in bd.solid.faces.iter_mut().enumerate() {
-                                let Some(fc) = fc else { continue };
-                                let was = old.and_then(|o| o.faces.get(fi)).and_then(|x| x.as_ref()).is_some();
-                                if fc.name.feature == fid && !was {
-                                    fc.name.role = format!("{}{tag}", fc.name.role);
-                                }
-                            }
-                            for (ei, ed) in bd.solid.edges.iter_mut().enumerate() {
-                                let Some(ed) = ed else { continue };
-                                let was = old.and_then(|o| o.edges.get(ei)).and_then(|x| x.as_ref()).is_some();
-                                if ed.name.feature == fid && !was {
-                                    ed.name.role = format!("{}{tag}", ed.name.role);
-                                }
-                            }
+                    let sname = format!("F{}", src.id);
+                    // The copies of a cut taken away together, as one solid.
+                    if matches!(src.kind.as_str(), "Extrude" | "Revolve") && get(&src.def, "operation").as_str() == Some("cut") {
+                        let mut ts = vec![];
+                        for (k, t) in moves.iter().enumerate() {
+                            self.extrude(b, &src.kind, &src.def, &sname, &format!("@{fname}.{}", k + 1), t, &mut made, &given, Some(&mut ts)).map_err(|e| format!("copy {} of {}: {e}", k + 1, src.name))?;
                         }
+                        let Some((first, rest)) = ts.split_first() else { continue };
+                        let mut tool = first.clone();
+                        for x in rest {
+                            tool = boolean(&tool, x, Op::Union, &fname)?;
+                        }
+                        subtract_tool(b, &tool, &fname)?;
+                        continue;
+                    }
+                    for (k, t) in moves.iter().enumerate() {
+                        let tag = format!("@{fname}.{}", k + 1);
+                        let r = match src.kind.as_str() {
+                            "Hole" => {
+                                let at = p3(&src.def["position"]).ok_or("the hole has no position")?;
+                                let mut d2 = src.def.clone();
+                                let q = t.point(at * MM) / MM;
+                                d2["position"] = json!([q.x, q.y, q.z]);
+                                d2.as_object_mut().unwrap().remove("face");
+                                hole(b, &d2, &sname, &tag)
+                            }
+                            "Extrude" | "Revolve" if get(&src.def, "operation").as_str() == Some("join") => self.extrude(b, &src.kind, &src.def, &sname, &tag, t, &mut made, &given, None),
+                            other => return Err(format!("a pattern of a {other} feature is not built by this engine yet; holes, cuts, joined extrusions and solids can be patterned")),
+                        };
+                        r.map_err(|e| format!("copy {} of {}: {e}", k + 1, src.name))?;
                     }
                 }
             }
@@ -440,6 +515,206 @@ impl Timeline {
             }
         }
         Ok(made)
+    }
+}
+
+/// A hole of radius r at c (on face `face`, flat), drilled square to the face to `depth`, with a
+/// counterbore (radius, depth) first: exactly by Euler operators, or refused (the caller then
+/// uses the Boolean).
+#[allow(clippy::too_many_arguments)]
+fn exact_hole(s: &Solid, face: FId, at: Point3, r: f64, depth: Depth, cb: Option<(f64, f64)>, fname: &str, sfx: &str) -> Result<Solid, String> {
+    let nm = |r: &str| format!("{r}{sfx}");
+    let Some(SurfGeom::Plane(pl)) = &s.f(face).surface else { return Err("a curved face".into()) };
+    let z = if s.f(face).sense { pl.frame.z } else { -pl.frame.z };
+    let fr = Frame { o: pl.frame.o, x: pl.frame.x, y: z.cross(pl.frame.x), z };
+    let c = at - fr.z * fr.local(at).z;
+    let mut s = s.clone();
+    let (mut fc, mut c0) = (face, c);
+    if let Some((cr, cdp)) = cb {
+        s = cut(&s, fc, &circle(&fr, c0, cr, &nm("cbore:side:0")), Depth::Blind(cdp), fname, &nm("cbore:base"))?;
+        fc = s.face_ids().find(|&x| s.f(x).name == Name::new(fname, &nm("cbore:base"))).ok_or("the counterbore has no floor")?;
+        c0 = c - fr.z * cdp;
+    }
+    cut(&s, fc, &circle(&fr, c0, r, &nm("bore:side:0")), depth, fname, &nm("bore:base"))
+}
+
+/// The solid a hole takes away: a cylinder of radius r from `lift` outside the face at c (its
+/// outward normal n) down to `depth` below c, or right through the solid; its wall named
+/// `side`, its floor `base`.
+#[allow(clippy::too_many_arguments)]
+fn hole_tool(c: Point3, n: Vec3, r: f64, depth: Depth, lift: f64, s: &Solid, fname: &str, side: &str, base: &str) -> Result<Solid, String> {
+    let fr = Frame::with_z(c + n * lift, n).ok_or("the face has no normal")?;
+    let len = match depth {
+        Depth::Blind(d) if d > 0.0 && d.is_finite() => d + lift,
+        Depth::Blind(_) => return Err("the depth must be a positive length".into()),
+        Depth::Through => lift + 2.0 * s.bbox().diagonal() + (c - s.bbox().centre()).norm(),
+    };
+    sweep(&circle(&fr, fr.o, r, side), &Path::Line(-n * len), fname, "bore:top", base)
+}
+
+/// The solid an extruded cut takes away: the profile swept into the solid square to the flat
+/// face it lies on, or (on no face) the way the extent says, to the depth or right through.
+fn cut_tool(b: &Built, p: &Profile, under: Option<(usize, FId)>, depth: Depth, dir: &str, fname: &str, sfx: &str) -> Result<Solid, String> {
+    let mut all = Bbox::default();
+    for bd in &b.bodies {
+        all = all.union(&bd.solid.bbox());
+    }
+    if all.is_empty() {
+        return Err("there is no solid to cut".into());
+    }
+    let reach = 2.0 * all.diagonal() + (p.frame.o - all.centre()).norm();
+    let n = p.frame.z;
+    let (from, len, along) = match under {
+        Some((bi, f)) => {
+            let s = &b.bodies[bi].solid;
+            let Some(SurfGeom::Plane(pl)) = &s.f(f).surface else { return Err("the face is not flat".into()) };
+            let out = if s.f(f).sense { pl.frame.z } else { -pl.frame.z };
+            let l = match depth {
+                Depth::Blind(d) => d,
+                Depth::Through => reach,
+            };
+            (0.0, l, -out)
+        }
+        None => match (depth, dir) {
+            (Depth::Through, _) | (_, "symmetric") => {
+                let l = match depth {
+                    Depth::Blind(d) => d,
+                    Depth::Through => 2.0 * reach,
+                };
+                (-l / 2.0, l, n)
+            }
+            (Depth::Blind(d), "negative") => (0.0, d, -n),
+            (Depth::Blind(d), _) => (0.0, d, n),
+        },
+    };
+    if !(len > 0.0 && len.is_finite()) {
+        return Err("the depth must be a positive length".into());
+    }
+    let q = moved(p, &Transform::translation(along * from));
+    sweep(&q, &Path::Line(along * len), fname, &format!("start{sfx}"), &format!("floor{sfx}"))
+}
+
+/// A profile with `sfx` after each piece's tag.
+fn tagged(p: &Profile, sfx: &str) -> Profile {
+    if sfx.is_empty() {
+        return p.clone();
+    }
+    Profile { frame: p.frame, loops: p.loops.iter().map(|l| l.iter().map(|q| ProfilePiece { curve: q.curve.clone(), tag: format!("{}{sfx}", q.tag) }).collect()).collect() }
+}
+
+/// A hole (`def` as the Hole feature has it) into the face at its place, by its lasting name if
+/// it is still there, else the face at the point: exactly by Euler operators on a flat face where
+/// that is proven, else by the Boolean (a curved face, across an edge, breaking into other
+/// faces). Its faces are named "bore:side:0", "bore:base" (and "cbore:…") followed by `sfx`.
+fn hole(b: &mut Built, def: &Value, fname: &str, sfx: &str) -> Result<(), String> {
+    let at = p3(&def["position"]).ok_or("`position` must be [x, y, z]")? * MM;
+    let dia = need(def, "diameter")? * MM;
+    if dia.is_nan() || dia <= 0.0 {
+        return Err("the diameter must be a positive length".into());
+    }
+    let hit = def["face"].as_str().and_then(|nm| b.bodies.iter().enumerate().find_map(|(i, bd)| face_by_name(&bd.solid, nm).map(|f| (i, f)))).or_else(|| b.bodies.iter().enumerate().find_map(|(i, bd)| boolean::face_at(&bd.solid, at).map(|f| (i, f.0))));
+    let (bi, face) = hit.ok_or("the hole's place is not on a face of a solid")?;
+    let depth = match num(get(def, "depth")) {
+        Some(d) => Depth::Blind(d * MM),
+        None => Depth::Through,
+    };
+    let cb = match (num(get(def, "hole.cb_diameter")), num(get(def, "hole.cb_depth"))) {
+        (Some(cd), Some(cdp)) => Some((cd * MM / 2.0, cdp * MM)),
+        _ => None,
+    };
+    let nm = |r: &str| format!("{r}{sfx}");
+    if let Ok(s) = exact_hole(&b.bodies[bi].solid, face, at, dia / 2.0, depth, cb, fname, sfx) {
+        b.bodies[bi].solid = s;
+        return Ok(());
+    }
+    let s = &b.bodies[bi].solid;
+    let (c, nout) = boolean::face_point(s, face, at).ok_or("the hole's place is not on its face")?;
+    let mut s = s.clone();
+    let lift = dia + s.bbox().diagonal() * 1e-3;
+    let (mut c0, mut extra) = (c, 0.0);
+    if let Some((cr, cdp)) = cb {
+        let t = hole_tool(c, nout, cr, Depth::Blind(cdp), lift, &s, fname, &nm("cbore:side:0"), &nm("cbore:base"))?;
+        s = boolean(&s, &t, Op::Subtract, fname)?;
+        c0 = c - nout * cdp;
+        extra = cdp;
+    }
+    let t = hole_tool(c0, nout, dia / 2.0, depth, lift + extra, &s, fname, &nm("bore:side:0"), &nm("bore:base"))?;
+    b.bodies[bi].solid = boolean(&s, &t, Op::Subtract, fname)?;
+    Ok(())
+}
+
+/// Takes `tool` away from every solid it overlaps; refused if it meets none.
+fn subtract_tool(b: &mut Built, tool: &Solid, fname: &str) -> Result<(), String> {
+    let tb = tool.bbox();
+    let mut hit = false;
+    for bd in b.bodies.iter_mut() {
+        if !bd.solid.bbox().overlaps(&tb, 0.0) {
+            continue;
+        }
+        let v0 = bd.solid.mass().map_or(0.0, |m| m.volume);
+        let s = boolean(&bd.solid, tool, Op::Subtract, fname)?;
+        if s.mass().is_some_and(|m| m.volume < v0 * (1.0 - 1e-12)) {
+            bd.solid = s;
+            hit = true;
+        }
+    }
+    if hit { Ok(()) } else { Err("the cut does not meet any solid".into()) }
+}
+
+/// A new solid joined to (or intersected with) the solids it overlaps; a new body if it meets
+/// none (join) .
+fn combine_into(b: &mut Built, s: Solid, op: &str, fname: &str, made: &mut Vec<String>, given: &[String]) -> Result<(), String> {
+    let sb = s.bbox();
+    let tol = crate::tol::Tolerance::for_size(sb.diagonal()).linear * 64.0;
+    let hits: Vec<usize> = (0..b.bodies.len()).filter(|&i| b.bodies[i].solid.bbox().overlaps(&sb, tol)).collect();
+    if hits.is_empty() {
+        if op == "intersect" {
+            return Err("the extrusion does not meet any solid: nothing would be left".into());
+        }
+        let name = given.get(made.len()).filter(|n| b.body(n).is_none()).cloned().unwrap_or_else(|| b.fresh_name(made));
+        made.push(name.clone());
+        b.bodies.push(Body { name, solid: s });
+        return Ok(());
+    }
+    let first = hits[0];
+    let mut acc = b.bodies[first].solid.clone();
+    if op == "intersect" {
+        acc = boolean(&acc, &s, Op::Intersect, fname)?;
+        b.bodies[first].solid = acc;
+        return Ok(());
+    }
+    acc = boolean(&acc, &s, Op::Union, fname)?;
+    for &i in &hits[1..] {
+        acc = boolean(&acc, &b.bodies[i].solid, Op::Union, fname)?;
+    }
+    b.bodies[first].solid = acc;
+    let gone: Vec<String> = hits[1..].iter().map(|&i| b.bodies[i].name.clone()).collect();
+    b.bodies.retain(|x| !gone.contains(&x.name));
+    Ok(())
+}
+
+/// Faces renamed (the primitives' roles as the window names them), the edges after them.
+fn rename_roles(s: &mut Solid, map: &[(&str, &str)], fname: &str) {
+    for f in s.faces.iter_mut().flatten() {
+        if let Some((_, to)) = map.iter().find(|(from, _)| *from == f.name.role) {
+            f.name.role = to.to_string();
+        }
+    }
+    s.name_edges(fname);
+}
+
+/// A splitting plane: `{"origin", "normal"}` (mm) or a plane's name; (a point, the normal), m.
+fn split_plane(b: &Built, v: &Value) -> Result<(Point3, Vec3), String> {
+    match v {
+        Value::String(n) => named_plane(b, n).map(|f| (f.o, f.z)).ok_or(format!("there is no plane {n}")),
+        v => {
+            if let Some(n) = v["name"].as_str() {
+                return named_plane(b, n).map(|f| (f.o, f.z)).ok_or(format!("there is no plane {n}"));
+            }
+            let o = p3(&v["origin"]).unwrap_or(Vec3::ZERO) * MM;
+            let n = p3(&v["normal"]).and_then(|n| n.unit()).ok_or("the plane's normal must be a direction")?;
+            Ok((o, n))
+        }
     }
 }
 

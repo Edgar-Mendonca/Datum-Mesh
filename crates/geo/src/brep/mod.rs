@@ -1,7 +1,8 @@
 //! The boundary representation (stage G3): a solid as its bounding faces, their loops of
 //! half-edges, edges and vertices, in the half-edge structure of M. Mäntylä, *An Introduction to
-//! Solid Modeling* (1988), ch. 10, built and changed only by Euler operators (ch. 9, 11; `euler`),
-//! so that V − E + F − R = 2(S − H) holds at every step; checked for validity (closed, oriented,
+//! Solid Modeling* (1988), ch. 10, built and changed by Euler operators (ch. 9, 11; `euler`),
+//! so that V − E + F − R = 2(S − H) holds at every step (a Boolean's result is joined from its
+//! faces directly and then checked, `crate::boolean`); checked for validity (closed, oriented,
 //! manifold, loops closed, geometry on its topology; `check`); with lasting names on faces and
 //! edges (the feature that made them and their role in it); exact geometry (faces on G1
 //! surfaces, edges on G1 curves); mass properties by the divergence theorem (`mass`); display
@@ -132,10 +133,18 @@ impl CurveGeom {
                 (0..=n).map(|i| a + (b - a) * i as f64 / n as f64).collect()
             }
             CurveGeom::Nurbs(c) => {
+                // Four pieces a span on a curve of few spans; one on a curve of many short ones
+                // (a traced intersection), whose spans are each nearly straight.
+                let knots = c.distinct_knots();
+                let per = match knots.len().saturating_sub(1) {
+                    n if n >= 32 => 1,
+                    n if n >= 8 => 2,
+                    _ => 4,
+                };
                 let mut k = vec![];
-                for w in c.distinct_knots().windows(2) {
-                    for i in 0..4 {
-                        k.push(w[0] + (w[1] - w[0]) * i as f64 / 4.0);
+                for w in knots.windows(2) {
+                    for i in 0..per {
+                        k.push(w[0] + (w[1] - w[0]) * i as f64 / per as f64);
                     }
                 }
                 k.push(b);

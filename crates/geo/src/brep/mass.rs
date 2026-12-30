@@ -95,6 +95,29 @@ pub(crate) fn uv_face(s: &Solid, f: FId, tol: &Tolerance) -> Option<UvFace> {
             let (a, b) = curve.range();
             let (ta, tb) = if s.along(h) { (a, b) } else { (b, a) };
             let mut cuts = curve.pieces();
+            // More cuts where the curve runs fast through the parameter plane (near a pole,
+            // or across a sphere): no window turns more than π/16 in u or v.
+            if !matches!(out.surf, SurfGeom::Plane(_)) {
+                let uv = |t: f64| out.surf.uv(curve.point(t), tol);
+                for _ in 0..6 {
+                    let mut more = vec![cuts[0]];
+                    let mut any = false;
+                    for w in cuts.windows(2) {
+                        let (a, b) = (uv(w[0]), uv(w[1]));
+                        let du = wrap_near(b.0, a.0, periods[0]) - a.0;
+                        let dv = wrap_near(b.1, a.1, periods[1]) - a.1;
+                        if du.abs() > PI / 16.0 || dv.abs() > PI / 16.0 {
+                            more.push(0.5 * (w[0] + w[1]));
+                            any = true;
+                        }
+                        more.push(w[1]);
+                    }
+                    cuts = more;
+                    if !any || cuts.len() > 4096 {
+                        break;
+                    }
+                }
+            }
             if ta > tb {
                 cuts.reverse();
             }

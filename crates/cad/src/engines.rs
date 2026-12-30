@@ -3,7 +3,9 @@
 //! Mesh's own (`Ours`, `datum_geo::feature`), chosen by the setting `DATUM_GEOMETRY_ENGINE`
 //! (`ours`; anything else, or nothing, is the default). The same command scripts run through
 //! either; what comes back is the window's JSON replies, the solids' volumes and face names, and
-//! a mesh of quadratic tetrahedra for the solver. The window does not use `Ours` yet.
+//! a mesh of quadratic tetrahedra for the solver. The window does not use `Ours` yet. Since
+//! 0.11.13 ours also answers Combine, Split a solid and Split a face, and the cuts and holes the
+//! first features refused, by its Booleans (`datum_geo::boolean`).
 
 use crate::Cad;
 use datum_core::solids::tet::TetMesh;

@@ -1,7 +1,8 @@
 # datum-geo
 
 Datum Mesh's own geometry engine, written by us: stages G1 (foundations), G2 (the sketcher),
-G3 (the boundary representation) and G4 (the first features) of `docs/PLAN-GEOMETRY.md`.
+G3 (the boundary representation), G4 (the first features) and G5 (the Booleans) of
+`docs/PLAN-GEOMETRY.md`.
 
 ## G1, foundations
 
@@ -125,9 +126,54 @@ G3 (the boundary representation) and G4 (the first features) of `docs/PLAN-GEOME
   (with Gmsh) the solved results.
 - `feature_verification()`: its rows of the verification report (benchmark 60).
 
-Not built yet: Booleans (G5), blends (G6), reading other programs' STEP files beyond our own
-entities (G7); a profile with holes cannot be revolved a full turn yet (it would leave a hollow
-inside); revolved cuts; expressions over parameters as sizes.
+## G5, the Booleans (`boolean`)
+
+- **Union, subtraction, intersection** of two valid solids by boundary evaluation (Mäntylä
+  ch. 14, Hoffmann ch. 4–5), face by face: one pool of points for both solids (merged within
+  the snapping distance, 64 × the linear tolerance); each edge cut where it pierces a face of the
+  other (the roots of the face's implicit distance along the edge: sampled, bisected, and
+  every near-zero minimum searched so a touch or two close roots are not missed); the surfaces
+  of every pair of faces intersected and the curves kept where they lie on both faces; each
+  face's boundary and the curves inside it traced into its pieces (the next edge at a vertex the
+  first clockwise about the outward normal; holes put in the smallest piece round them by their
+  areas in the face's parameter plane); a point well inside each piece classified against the
+  other solid (on a face of it, the same or the opposite way out; else inside or outside by the
+  parity of a ray's crossings, the ray replaced if it grazes or meets an edge); the regularised
+  set operations (Requicha 1980) choosing the pieces; the pieces joined along shared edges into
+  a half-edge solid (directly, not by Euler operators) and checked: a result that fails is
+  refused with the reason, never returned.
+- **Surface intersections** (`ssi`): in closed form plane–plane, plane–cylinder, plane–sphere,
+  plane and cone square to its axis, plane–torus square to or along its axis, parallel
+  cylinders, two cylinders of one radius whose axes cross (two ellipses: the Steinmetz solid),
+  sphere–sphere, and sphere, cone and cylinder on one axis; every other pair of analytic surfaces
+  traced by marching (Patrikalakis and Maekawa §5.8: a step along ∇f × ∇g, Newton's least change
+  back onto both) from the points the faces' edges give and a grid search, fitted by cubic
+  Hermite pieces with the exact tangents until each piece is within a quarter of the tolerance
+  of both surfaces. Faces on NURBS surfaces are refused.
+- **Merging**: faces on one surface facing one way either side of an edge made one (kef, or the
+  ring round a disc taken away; kemr on a plane), a merge that would not keep the area undone;
+  a vertex between two pieces of one line or circle taken away (kev).
+- **Splits**: a solid split by a plane (the intersection and the difference with a box on the
+  plane; the cut face `section`), a face split by a plane (its edges cut, the section traced in
+  it, every piece kept).
+- **Lasting names**: a face left in one piece keeps its name; pieces of one face are named by the
+  faces beside them that are not beside every piece, `F1:+z#[F1:+x,F2:+x]`, or numbered
+  `F1:side#1`, `#2`, … (by their middles) when those do not tell them apart; faces from the other
+  solid keep its names; a result in pieces is several solids, `Body1`, `Body1 (1)`, ….
+- **In the timeline**: Combine (join, cut, intersect; the tools joined first), Split a solid,
+  Split a face, Sphere and Cone; and every cut or hole the exact path of G4 refuses, made by the
+  Boolean instead: across a face's edge, breaking into other faces, into a curved face, with
+  islands, revolved, patterned; extrusions joined to or intersected with the solids they meet; a
+  mirror image joined where it meets its original in more than one face.
+  `crates/cad/tests/boolean_engines.rs` runs the same command scripts through both engines and
+  compares volumes, solids, names and places, and (with Gmsh) a solved result.
+- `boolean_verification()`: its rows of the verification report (benchmark 62).
+
+Not built yet: blends (G6), reading other programs' STEP files beyond our own entities (G7);
+Booleans of faces on NURBS surfaces (an extruded ellipse or spline) and through the pole of a
+sphere or the apex of a cone; a profile with holes cannot be revolved a full turn yet (it would
+leave a hollow inside); expressions over parameters as sizes. The display mesh of a frustum's
+side runs a little (up to about 2 %) over its area.
 
 It is not used by the window yet. Units are SI
 (metres, radians) for the engine; the adapter works in the window's millimetres and degrees.
@@ -149,6 +195,12 @@ Baumgart, "A polyhedron representation for computer vision" (1975), the winged e
 of polyhedral mass properties", *Journal of Graphics Tools* 1 (1996); G. H. Meisters, "Polygons
 have ears" (1975) and D. Eberly, "Triangulation by ear clipping" (2008); M.-C. Rivara on
 longest-edge bisection (1984); ISO 10303-21 and the AP214 schema.
+
+For the Booleans: Mäntylä (1988) ch. 14 (splitting and Boolean set operations); C. M. Hoffmann,
+*Geometric and Solid Modeling* (1989), ch. 4–5 (robust Booleans, tolerances) and §§7.2–7.3
+(quadric intersections); A. A. G. Requicha, "Representations for rigid solids", *ACM Computing
+Surveys* 12 (1980) (regularised set operations); N. M. Patrikalakis and T. Maekawa (2002) §5.4
+(plane sections) and §5.8 (marching); Piegl and Tiller §9.3.5 (cubic Hermite pieces).
 
 For the features: Mäntylä (1988) §12.2 (sweeps of a lamina, holes as rings), §12.4 (gluing);
 T. Möller and B. Trumbore, "Fast, minimum storage ray–triangle intersection", *Journal of

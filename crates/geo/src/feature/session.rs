@@ -1,13 +1,13 @@
 //! Answers the window's modelling commands with this engine: the sketch commands (through the
 //! sketcher's adapter), the features (`solid.extrude`, `solid.revolve`, `solid.box`,
-//! `solid.cylinder`, `solid.hole`, `solid.move`, `solid.mirror`, `solid.pattern.*`), the
+//! `solid.cylinder`, `solid.sphere`, `solid.cone`, `solid.hole`, `solid.move`, `solid.mirror`,
+//! `solid.pattern.*`, and since G5 `solid.combine`, `solid.split_body`, `solid.split_face`), the
 //! construction planes and axes (`construct.*`), the timeline (`timeline.*`), undo and redo,
 //! and `inspect.measure`; and describes the design the way the window draws it (`scene`). The
 //! window's millimetres and degrees in, the same out. Commands this engine cannot answer yet are
 //! refused with the stage that brings them. Not used by the window by default
 //! (docs/PLAN-GEOMETRY.md, rule 3).
 
-use super::cut::NEEDS_BOOLEANS;
 use super::timeline::{flat_face_at, num, p3, shown, Body, Feature, Timeline, MM};
 use crate::basics::Vec3;
 use serde_json::{json, Map, Value};
@@ -205,9 +205,13 @@ impl Session {
             }
             "solid.hole" => {
                 let at = p3(&p["position"]).ok_or("`position` must be [x, y, z]")?;
-                let (bi, f, fr) = flat_face_at(&self.tl.built, at * MM, p.get("body").and_then(Value::as_str)).ok_or("Click a flat face of a solid for the hole (a round face needs Booleans, coming in 0.11.13).")?;
+                let body = p.get("body").and_then(Value::as_str);
+                let (bi, f, nz) = match flat_face_at(&self.tl.built, at * MM, body) {
+                    Some((bi, f, fr)) => (bi, f, fr.z),
+                    None => self.tl.built.bodies.iter().enumerate().filter(|(_, b)| body.is_none_or(|n| n == b.name)).find_map(|(i, b)| crate::boolean::face_at(&b.solid, at * MM).map(|(f, n)| (i, f, n))).ok_or("Click a face of a solid for the hole.")?,
+                };
                 let b = &self.tl.built.bodies[bi];
-                let mut def = json!({"position": p["position"], "diameter": text(&p["diameter"]), "direction": [-fr.z.x, -fr.z.y, -fr.z.z], "hole": {"type": "simple"}, "face": shown(&b.solid.f(f).name), "body": b.name});
+                let mut def = json!({"position": p["position"], "diameter": text(&p["diameter"]), "direction": [-nz.x, -nz.y, -nz.z], "hole": {"type": "simple"}, "face": shown(&b.solid.f(f).name), "body": b.name});
                 if let Some(d) = p.get("depth").filter(|v| !v.is_null()) {
                     def["depth"] = text(d);
                 }
@@ -338,7 +342,31 @@ impl Session {
             }
             "inspect.measure" => Ok(self.measure()),
             "parameters.list" => Ok(json!({"parameters": self.tl.features.iter().flat_map(|f| inputs(f).as_array().cloned().unwrap_or_default().into_iter().map(move |x| json!({"name": x["param"], "expression": x["expression"], "feature": f.name, "input": x["label"], "unit": x["unit"]}))).collect::<Vec<_>>()})),
-            "solid.combine" | "solid.split_body" | "solid.split_face" => Err(format!("{id} {NEEDS_BOOLEANS}")),
+            "solid.sphere" => {
+                let def = json!({"center": p.get("center").cloned().unwrap_or(json!([0, 0, 0])), "radius": text(&p["radius"]), "operation": "new_body"});
+                self.add("Sphere", None, def)
+            }
+            "solid.cone" => {
+                let def = json!({"base": p.get("base").cloned().unwrap_or(json!([0, 0, 0])), "radius": text(&p["radius"]), "top_radius": text(p.get("top_radius").unwrap_or(&json!(0))), "height": text(&p["height"]), "operation": "new_body"});
+                self.add("Cone", None, def)
+            }
+            "solid.combine" => {
+                let def = json!({"keep_tools": false, "operation": p.get("operation").and_then(Value::as_str).unwrap_or("join"), "target": p["target"], "tools": p.get("tools").cloned().unwrap_or(json!([]))});
+                let r = self.add("Combine", None, def)?;
+                let gone: Vec<Value> = p.get("tools").and_then(Value::as_array).cloned().unwrap_or_default();
+                let mut r = r;
+                r["removed_bodies"] = json!(gone);
+                r["changed_bodies"] = json!([p["target"]]);
+                Ok(r)
+            }
+            "solid.split_body" => {
+                let def = json!({"body": p["body"], "plane": p["plane"]});
+                self.add("SplitBody", None, def)
+            }
+            "solid.split_face" => {
+                let def = json!({"body": p["body"], "faces": p["faces"], "plane": p["plane"]});
+                self.add("SplitFace", None, def)
+            }
             "solid.fillet" | "solid.chamfer" | "solid.shell" | "solid.draft" | "solid.press_pull" | "solid.replace_face" => Err(format!("{id} needs blends, coming in 0.11.14")),
             "solid.sweep" | "solid.loft" => Err(format!("{id} comes with the rest of the commands in 0.11.16")),
             _ => Err(format!("{id} is not answered by this engine yet")),
