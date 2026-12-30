@@ -369,6 +369,10 @@ fn march(a: &SurfGeom, b: &SurfGeom, ask: &Ask) -> Result<Vec<CurveGeom>, String
 /// The points joined by cubic Hermite pieces with the surfaces' exact tangents, each piece
 /// split until its middle is within `fit` of both surfaces.
 fn fit(a: &SurfGeom, b: &SurfGeom, mut pts: Vec<Point3>, fit: f64, size: f64) -> Result<NurbsCurve, String> {
+    pts.dedup_by(|x, y| x.dist(*y) <= 1e-12 * size);
+    if pts.len() < 2 {
+        return Err("the curve where the surfaces meet is a point".into());
+    }
     let bezier = |p0: Point3, t0: Vec3, p1: Point3, t1: Vec3| -> [Point3; 4] {
         let d = p0.dist(p1);
         [p0, p0 + t0 * (d / 3.0), p1 - t1 * (d / 3.0), p1]
