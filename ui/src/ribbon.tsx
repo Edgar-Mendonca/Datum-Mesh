@@ -7,7 +7,7 @@ import { hasSolids, meshSolids } from "./study";
 import { For, Show, JSX, createSignal, createMemo, onMount, lazy, Suspense } from "solid-js";
 const AsmGroups = lazy(() => import("./asmtools"));
 import { holeD, setHoleD, edgeSize, setEdgeSize, sketch, solidRes, modes, modeOn, setModeOn, toast, call, out, model, tab, setTab, setBackstage, openMenu, openDialog, closeDialog, theme, setTheme, sel, opts, setOpts, tool, act, results, show, solving, partRes, setSel, setEdgeSel, view, setView, frameRes, spaceRes } from "./store";
-import { fieldsFor, curField } from "./parts";
+import { fieldsFor, curField, flowWord } from "./parts";
 import { C, ALL_CMDS, offered } from "./cmds";
 import * as D from "./dialogs";
 import * as K from "./sketch";
@@ -318,7 +318,7 @@ export const TitleBar = (p: { update: string | null }) => (
         <button title="Print (Ctrl+P)" onClick={C.print}><Icon n="print" /></button>
       </div>
       {/* 0.10.2 (the mock-ups): the file, then what it is: its analysis, whether nonlinear, its units. */}
-      <div class="title"><Show when={out()} fallback="Datum Mesh">{o => <><b>{fileName(o())}{o().dirty ? " •" : ""}</b><span class="tsub"> · {ANALYSIS_NAMES[o().m.analysis] ?? o().m.analysis} · {(o().m as { steps?: { kind: string }[] }).steps?.some(s => /heattime|coupled/.test(s.kind)) ? "in time" : (o().m as { steps?: { kind: string }[] }).steps?.some(s => s.kind !== "linear") ? "nonlinear" : "linear"} · {o().m.units === "US" ? "US" : "SI"}</span></>}</Show></div>
+      <div class="title"><Show when={out()} fallback="Datum Mesh">{o => <><b>{fileName(o())}{o().dirty ? " •" : ""}</b><span class="tsub"> · {ANALYSIS_NAMES[o().m.analysis] ?? o().m.analysis} · {(o().m as { steps?: { kind: string }[] }).steps?.some(s => /heattime|coupled/.test(s.kind)) ? "in time" : (o().m as { steps?: { kind: string }[] }).steps?.some(s => !/^(linear|current|electrostatic|joule)/.test(s.kind)) ? "nonlinear" : "linear"} · {o().m.units === "US" ? "US" : "SI"}</span></>}</Show></div>
       <button class="search" onClick={palette} title="Search commands, models and help (Ctrl+K)"><Icon n="search" /><span>Search commands, models, help</span><kbd>Ctrl+K</kbd></button>
       <Show when={p.update}><button class="upd" onClick={() => setBackstage("about")}>Update {p.update} available</button></Show>
       <button class="theme" title="Theme: Auto follows Windows" onClick={() => setTheme(theme() === "auto" ? "light" : theme() === "light" ? "dark" : "auto")}>Theme · {theme()}</button>
@@ -520,6 +520,7 @@ export const Ribbon = () => {
         <Show when={heat()}>
           <G l="Heat" h="heat"><T big i="temp" l="Temperature" t="sup:temperature" /><S><T i="flux" l="Heat Flux" t="load:flux" /><T i="convection" l="Convection" t="load:convection" /><B i="heatgen" l="Heat Generation" run={() => C.body("heat")} /></S></G>
         </Show>
+        <Show when={!frame()}><G l="Electric" h="electric"><T big i="volt" l="Voltage" t="sup:voltage" /><S><T i="volt" l="Current" t="load:current" /><T i="volt" l="Charge" t="load:charge" /><B i="volt" l="Charge Density" run={() => C.body("charge")} /></S></G></Show>
         <Show when={!heat() && !isSwept(m())}><G l="Thermal" h="thermal"><B big i="tchange" l="Temperature Change" run={() => C.body("warming")} title="A uniform change of temperature: thermal stress" />
           <Show when={!frame()}><S><T i="tedge" l={solid3() ? "Face Temperature" : "Edge Temperature"} t="sup:temperature" title="Hold an edge at a temperature; the temperatures inside are solved first, then the thermal stress" /><T i="convection" l="Convection" t="load:convection" /></S></Show></G></Show>
         <G l="Load Cases" h="cases"><S><CasePicker /><B i="table" l="Cases and Combinations…" run={casesDialog} title="Name the load cases and give each combination its factors" /><B i="combogen" l="Combinations by Rule…" off={!m()?.cases?.length} run={() => import("./cases").then(k => k.combosByRule())} title="Make the combinations from the load cases: each variable case leading in turn, with your factors" /></S></G>
@@ -540,7 +541,7 @@ export const Ribbon = () => {
       </Show>
       <Show when={tab() === "results"}>
         <Show when={frame()} fallback={<>
-          <G l="Contours" h="contours"><Show when={!heat()} fallback={<><F big k="t" l="Temperature" /><S><F k="qmag" l="Heat Flux" /><F k="qx" l="Flux in x" /><F k="qy" l="Flux in y" /></S></>}>
+          <G l="Contours" h="contours"><Show when={!heat()} fallback={flowWord(partRes() ?? solidRes() ?? {}) === "Heat" ? <><F big k="t" l="Temperature" /><S><F k="qmag" l="Heat Flux" /><F k="qx" l="Flux in x" /><F k="qy" l="Flux in y" /></S></> : <><F big k="v" l="Voltage" /><S><F k="emag" l="Electric Field" /></S></>}>
             <F big k="vm" l="Von Mises" /><S><F k="umag" l="Displacement" /><F k="s1" l="Principal σ1" /><F k="sf" l="Safety Factor" /></S></Show>
             <S><B i="contour" l="More Results" dd={e => openMenu(e, fieldsFor(m()!.analysis).map(f => ({ label: f.name, on: curField().key === f.key, run: () => C.show({ field: f.key }) })))} off={!pres()} /><B i="contour" l="Colour Bands" run={() => import("./bands").then(k => k.bandsDialog())} off={!pres()} title="How many bands, smooth or banded, the colours and a fixed range" /><B i="view" l="Display Groups" run={() => import("./groups").then(k => k.groupsDialog())} off={!pres()} title="Show some pieces only, or what lies inside a box; save groups with the model" /></S></G>
           <G l="Show" h="contours"><S><Show when={!heat()}><B i="deform" l="Deformed Shape" on={show().deformed} run={() => C.show({ deformed: !show().deformed })} off={!pres()} /></Show><B i="meshlines" l="Mesh Lines" on={show().mesh} run={() => C.show({ mesh: !show().mesh })} off={!pres()} /><Show when={!solid3()}><B i="tri3" l="Per Element" on={show().elem} run={() => C.show({ elem: !show().elem })} off={!partRes()} /></Show></S></G>

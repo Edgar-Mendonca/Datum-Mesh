@@ -6,7 +6,7 @@ import { numIn } from "./panels";
 import { Dialog } from "./ui";
 import { Help } from "./help";
 import { fmt, unit, toU, fromU } from "./units";
-import { KINDS, isDyn, toTable, fromTable, key, unkey, stepOf, dynOf, METHOD, METHOD_TIP } from "./steps";
+import { KINDS, isDyn, toTable, fromTable, key, unkey, stepOf, dynOf, METHOD, METHOD_TIP, ELEC } from "./steps";
 
 /** Results › Dynamics: a spectrum's modes, or a time history's record of a node. */
 export const dynDialog = () => openDialog(() => {
@@ -64,7 +64,7 @@ export const stepsDialog = () => openDialog(() => {
   /** 0.11.10: heat models (2D and 3D) step in time; parts and solids take heat and stress together. */
   const heat = () => ["heat", "solidheat"].includes(m().analysis);
   const timed = (k: StepKind) => k === "heattime" || k === "coupled";
-  const kinds = (): [StepKind, string][] => heat() ? [["linear", "Steady (linear)"], ["heattime", "Heat in time"]] : part() ? [["linear", "Linear (elastic)"], ["newton", "Elastic-plastic (yielding, in increments)"], ...(crushes() ? [["large", "Large deformation (rubber, in increments)"] as [StepKind, string], ["explicit", "Crushing in time (folds, contact)"] as [StepKind, string]] : []), ...(solid() ? [["largeplastic", "Crushing and collapse (yielding with large movements)"] as [StepKind, string], ["large", "Large deformation (rubber, large movements)"] as [StepKind, string], ["explicit", "Explicit dynamics (elastic)"] as [StepKind, string]] : []), ["coupled", "Heat and stress together (in time, elastic)"]] : KINDS;
+  const kinds = (): [StepKind, string][] => heat() ? [["linear", "Steady (linear)"], ["heattime", "Heat in time"], ...ELEC as any] : part() ? [["linear", "Linear (elastic)"], ["newton", "Elastic-plastic (yielding, in increments)"], ...(crushes() ? [["large", "Large deformation (rubber, in increments)"] as [StepKind, string], ["explicit", "Crushing in time (folds, contact)"] as [StepKind, string]] : []), ...(solid() ? [["largeplastic", "Crushing and collapse (yielding with large movements)"] as [StepKind, string], ["large", "Large deformation (rubber, large movements)"] as [StepKind, string], ["explicit", "Explicit dynamics (elastic)"] as [StepKind, string]] : []), ["coupled", "Heat and stress together (in time, elastic)"], ...ELEC as any] : KINDS;
   return <Dialog title="Analysis steps" wide help="steps">
     <Show when={sts().length} fallback={<p class="muted small">No steps: the model is solved as one linear step, small deflections, for the load case or combination picked on the Loads tab. Add a large-deflection step to take second-order (P-delta) effects, large rotations and snap-through into account.</p>}>
       {/* 0.10.2 (the mock-ups): the step manager: the starting state, then each step in order with its status; every cell typed into in place. */}

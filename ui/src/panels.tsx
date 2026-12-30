@@ -48,6 +48,7 @@ export const ANALYSES: [string, string][] = [["frame", "Frame or truss"], ["spac
 export const defaultSupport = (k: string): SupportKind => {
   if (k === "spring") return { kind: "spring", kx: 1e7, ky: 1e7, kr: 0 };
   if (k === "temperature") return { kind: "temperature", t: 293.15 };
+  if (k === "voltage") return { kind: "voltage", v: 0 };
   if (k === "hold") return { kind: "hold", x: true, y: true, z: false };
   return { kind: k } as SupportKind;
 };
@@ -85,13 +86,15 @@ export const defaultLoad = (k: string, frame: boolean): LoadKind => {
     case "flux": return { kind: "flux", q: 1000 };
     case "convection": return { kind: "convection", h: 25, t_inf: 293.15 };
     case "heat": return { kind: "heat", q: 1e5 };
+    case "current": return { kind: "current", i: 100 };
+    case "charge": return { kind: "charge", q: 1e-6 };
     case "warming": return { kind: "warming", dt: 50 };
     default: return { kind: "force", fx: 0, fy: frame ? -10e3 : -1e3 };
   }
 };
 
-export const SUPPORT_NAMES: Record<string, string> = { fixed: "Fixed", pinned: "Pinned", rollerx: "Roller (moves along x)", rollery: "Roller (moves along y)", roller: "Roller (slides along the edge)", symmetry: "Symmetry", spring: "Spring", temperature: "Temperature", hold: "Held directions" };
-export const LOAD_NAMES: Record<string, string> = { force: "Force", moment: "Moment", dist: "Distributed load", patch: "Load over part of a member", concentrated: "Point load on a member", pressure: "Pressure", traction: "Edge force", bearing: "Pin load", gravity: "Gravity (self-weight)", flux: "Heat flux", convection: "Convection", heat: "Heat generation", warming: "Temperature change", mass: "Mass", settlement: "Settlement", remote: "Remote force", velocity: "Starting velocity" };
+export const SUPPORT_NAMES: Record<string, string> = { fixed: "Fixed", pinned: "Pinned", rollerx: "Roller (moves along x)", rollery: "Roller (moves along y)", roller: "Roller (slides along the edge)", symmetry: "Symmetry", spring: "Spring", temperature: "Temperature", voltage: "Voltage", hold: "Held directions" };
+export const LOAD_NAMES: Record<string, string> = { force: "Force", moment: "Moment", dist: "Distributed load", patch: "Load over part of a member", concentrated: "Point load on a member", pressure: "Pressure", traction: "Edge force", bearing: "Pin load", gravity: "Gravity (self-weight)", flux: "Heat flux", convection: "Convection", heat: "Heat generation", current: "Current", charge: "Charge", warming: "Temperature change", mass: "Mass", settlement: "Settlement", remote: "Remote force", velocity: "Starting velocity" };
 /** On a solid, a settlement is a face moved by a set amount (0.7.4). */
 const MOVED = "Moved face";
 /** A load's name: a force spread over a solid's face is a face force (0.7.3). */
@@ -123,6 +126,7 @@ export const itemName = (m: Model, id: number): string => {
   const l = m.loads.find(x => x.id === id); if (l) return `${loadName(l)} · ${targetName(m, l.at)}`;
   const c = (m.contacts ?? []).find(x => x.id === id); if (c) return `Contact · ${targetName(m, c.a)} on ${targetName(m, c.b)}`;
   const dm = (m.design_members ?? []).find(x => x.id === id); if (dm) return `Design member ${dm.name}`;
+  const jo = m.steps?.find(x => x.id === id); if (jo) return jo.name || "Joule heat";
   const st = (m.sets ?? []).find(x => x.id === id); if (st) return `Set ${st.name}`;
   const rp = (m.refs ?? []).find(x => x.id === id); if (rp) return `Reference point ${rp.name} · ${targetName(m, rp.on)}`;
   const bm = (m.beams ?? []).find(x => x.id === id); if (bm) return `${bm.name} · ${m.refs?.find(r => r.id === bm.a)?.name ?? ""} to ${m.refs?.find(r => r.id === bm.b)?.name ?? ""}`;
@@ -164,9 +168,9 @@ const Leaf = (p: { id: number; label: string; sub?: string; icon: string; menu?:
 const Row2 = (p: { icon: string; label: string; sub?: string; run?: () => void; on?: boolean; title?: string }) => (
   <button class="ti" classList={{ on: !!p.on }} title={p.title} onClick={() => p.run?.()}><Ic n={p.icon} /><span>{p.label}</span>{p.sub && <small>{p.sub}</small>}</button>
 );
-const SUP_ICON: Record<string, string> = { fixed: "fixed", pinned: "pinned", rollerx: "roller", rollery: "roller", roller: "roller", symmetry: "symmetry", spring: "spring", temperature: "temp", hold: "roller" };
-const LOAD_ICON: Record<string, string> = { force: "force", moment: "moment", dist: "dist", patch: "memberpart", concentrated: "memberpoint", pressure: "pressure", traction: "edgeforce", bearing: "pin", gravity: "gravity", flux: "flux", convection: "convection", heat: "heatgen", warming: "temp", mass: "mass", settlement: "settle", remote: "force", velocity: "up" };
-const STEP_NAME: Record<string, string> = { linear: "Linear (small deflections)", newton: "Large deflection", arc: "Past limit loads", spectrum: "Response spectrum", history: "Time history", large: "Large deformation", largeplastic: "Crushing and collapse", explicit: "Explicit dynamics (elastic)" };
+const SUP_ICON: Record<string, string> = { fixed: "fixed", pinned: "pinned", rollerx: "roller", rollery: "roller", roller: "roller", symmetry: "symmetry", spring: "spring", temperature: "temp", voltage: "volt", hold: "roller" };
+const LOAD_ICON: Record<string, string> = { force: "force", moment: "moment", dist: "dist", patch: "memberpart", concentrated: "memberpoint", pressure: "pressure", traction: "edgeforce", bearing: "pin", gravity: "gravity", flux: "flux", convection: "convection", heat: "heatgen", current: "volt", charge: "volt", warming: "temp", mass: "mass", settlement: "settle", remote: "force", velocity: "up" };
+const STEP_NAME: Record<string, string> = { linear: "Linear (small deflections)", newton: "Large deflection", arc: "Past limit loads", spectrum: "Response spectrum", history: "Time history", large: "Large deformation", largeplastic: "Crushing and collapse", explicit: "Explicit dynamics (elastic)", heattime: "Heat in time", current: "Current flow", electrostatic: "Electrostatics", joule: "Joule heating" };
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 // 0.7.1: the tree is laid out in numbered steps, in the order a model is made; each step's
@@ -180,7 +184,7 @@ export const flowSteps = (): FlowStep[] => {
   const plastic = part && (mm.steps ?? []).some(s => s.kind === "newton");
   const parts = mm.shapes.filter(s => !s.plate);
   const drawn = frame ? mm.members.length > 0 : parts.some(s => !s.hole);
-  const sups = mm.supports.filter(s => heat ? s.kind.kind === "temperature" : s.kind.kind !== "temperature");
+  const sups = mm.supports.filter(s => heat ? /temp|volt/.test(s.kind.kind) : s.kind.kind !== "temperature");
   const noYield = plastic ? mm.materials.filter(x => !(x.fy > 0) && (frame ? mm.members.some(b => b.material === x.id) : parts.some(s => s.material === x.id))) : [];
   return [
     { n: 1, t: "Geometry", short: "Geometry", icon: "model", done: drawn || !!mm.volume || (mm.parts?.length ?? 0) > 0 || (isSolidA(mm.analysis) && !!cad()?.bodies.length), why: frame ? "Draw the members" : "New Sketch, then Extrude" },
@@ -251,7 +255,7 @@ export const Tree = () => {
   const parts = () => (m()?.shapes ?? []).filter(s => !s.plate);
   const plates = () => (m()?.shapes ?? []).filter(s => s.plate);
   const drawn = () => frame() ? (m()?.members.length ?? 0) > 0 : parts().some(s => !s.hole);
-  const sups = () => (m()?.supports ?? []).filter(s => heat() ? s.kind.kind === "temperature" : s.kind.kind !== "temperature");
+  const sups = () => (m()?.supports ?? []).filter(s => heat() ? /temp|volt/.test(s.kind.kind) : s.kind.kind !== "temperature");
   const fs = flowSteps;
   const mesh = () => solidRes() && !solidRes()!.layers ? `${solidRes()!.elements.toLocaleString()} ${m()?.volume?.kind ?? "tetrahedra"}` : m()?.assembly ? `${m()!.assembly!.elements.toLocaleString()} tetrahedra in ${m()!.parts!.length} parts` : solidRes() ? `${solidRes()!.elements.toLocaleString()} wedges, ${solidRes()!.layers} ${solidRes()!.layers === 1 ? "layer" : "layers"}` : (meshed() ?? partRes()?.mesh) ? `${(meshed() ?? partRes()!.mesh).tris.length.toLocaleString()} ${isSolidA(m()!.analysis) ? "triangles in the section" : "elements"}` : "Not meshed yet: made when you solve";
   const noYield = () => plastic() ? (m()?.materials ?? []).filter(x => !(x.fy > 0) && (frame() ? m()!.members.some(b => b.material === x.id) : parts().some(s => s.material === x.id))) : [];
@@ -330,7 +334,7 @@ export const Tree = () => {
           </Branch></Show>
           </Step>
           <Step n={5} t={fs()[4].t} done={fs()[4].done} why={fs()[4].why}>
-          <Show when={heat()}><Row2 icon="solve" label="Steady heat conduction" sub="one solve" /></Show>
+          <Show when={heat()}><Row2 icon="solve" label={STEP_NAME[mm().steps?.[0]?.kind ?? ""] ?? "Steady heat conduction"} sub="one solve" run={stepsDialog} /></Show>
           <Show when={!heat()}><Branch t="Steps" icon="list" n={(mm().steps ?? []).length || undefined} help="steps">
             <Show when={(mm().steps ?? []).length} fallback={<Row2 icon="solve" label="Static, linear" sub="one solve" run={stepsDialog} />}>
               <For each={mm().steps!}>{(s, i) => <Row2 icon={({ linear: "st-linear", newton: "st-newton", arc: "st-arc", spectrum: "st-spectrum", history: "st-history", large: "st-newton", largeplastic: "st-arc", explicit: "st-history" } as Record<string, string>)[s.kind] ?? "curve"} label={s.name || `Step ${i() + 1}`} sub={`${STEP_NAME[s.kind] ?? s.kind} · ${METHOD[s.kind] ?? "implicit"}${s.kind === "newton" || s.kind === "arc" || s.kind === "large" || s.kind === "largeplastic" ? ` · ${plural(s.increments, "increment")}` : ""}`} run={stepsDialog} />}</For></Show></Branch></Show>
@@ -519,7 +523,7 @@ const EdgeInsp = (p: { m: Model; e: { shape: number; edge: number } }) => {
 const SupportInsp = (p: { s: Support; m: Model }) => {
   const k = () => p.s.kind;
   const sol = () => isSolidA(p.m.analysis);
-  const kinds = (): string[] => p.s.at.on === "ref" ? ["fixed", "pinned", "hold"] : p.m.analysis === "solidheat" ? ["temperature"] : p.s.at.on === "line" ? ["fixed", "hold"] : p.s.at.on === "end" ? ["fixed", "roller", "symmetry", "hold"] : p.s.at.on === "edge" ? (p.m.analysis === "heat" ? ["temperature"] : sol() ? ["fixed", "pinned", "roller", "symmetry", "hold"] : ["fixed", "pinned", "roller", "symmetry", "temperature"]) : p.m.analysis === "heat" ? ["temperature"] : isFrame(p.m.analysis) ? ["fixed", "pinned", "rollerx", "rollery", "spring"] : ["fixed", "pinned", "rollerx", "rollery"];
+  const kinds = (): string[] => p.s.at.on === "ref" ? ["fixed", "pinned", "hold"] : p.m.analysis === "solidheat" ? ["temperature", "voltage"] : p.s.at.on === "line" ? ["fixed", "hold"] : p.s.at.on === "end" ? ["fixed", "roller", "symmetry", "hold"] : p.s.at.on === "edge" ? (p.m.analysis === "heat" ? ["temperature", "voltage"] : sol() ? ["fixed", "pinned", "roller", "symmetry", "hold", "voltage"] : ["fixed", "pinned", "roller", "symmetry", "temperature", "voltage"]) : p.m.analysis === "heat" ? ["temperature"] : isFrame(p.m.analysis) ? ["fixed", "pinned", "rollerx", "rollery", "spring"] : ["fixed", "pinned", "rollerx", "rollery"];
   const put = (kind: SupportKind) => set("Support", { ...p.s, kind });
   return <>
     <Row label="On"><span>{targetName(p.m, p.s.at)}</span></Row>
@@ -532,13 +536,14 @@ const SupportInsp = (p: { s: Support; m: Model }) => {
       <NumField label={p.m.analysis === "space" ? "Turning about z" : "Rotation"} q="rspring" v={sp.kr} min={0} set={kr => put({ ...sp, kr })} />
     </>; }}</Show>
     <Show when={k().kind === "temperature"}><NumField label="Temperature" q="temp" v={(k() as any).t} set={t => put({ kind: "temperature", t })} /></Show>
+    <Show when={k().kind === "voltage"}><NumField label="Voltage" q="volt" v={(k() as any).v} set={v => put({ kind: "voltage", v })} /></Show>
     <Show when={k().kind === "hold"}>{_ => { const h = k() as Extract<SupportKind, { kind: "hold" }>; return <div class="cks">
       {[0, 1, 2, ...(p.s.at.on === "ref" ? [3, 4, 5] : [])].map(k => { const a = (["x", "y", "z", "rx", "ry", "rz"] as const)[engineAxis(k % 3)[0] + (k > 2 ? 3 : 0)]; return <label class="chk"><input type="checkbox" checked={!!h[a]} onChange={e => { const v = { ...h, [a]: e.currentTarget.checked }; if (v.x || v.y || v.z || v.rx || v.ry || v.rz) put(v); else e.currentTarget.checked = true; }} />{k > 2 ? `Turn about ${AX[k % 3]}` : `Hold ${AX[k]}`}</label>; })}</div>; }}</Show>
     <Show when={sol() && (p.s.at.on === "edge" || p.s.at.on === "line")}>{_ => { const at = p.s.at as any; return <>
       <Row label="Where"><Choice v={at.on} set={v => set("Support", { ...p.s, at: v === "line" ? { on: "line", shape: at.shape, edge: at.edge, at: 0.5 } : { on: "edge", shape: at.shape, edge: at.edge }, kind: v === "line" && !["fixed", "hold"].includes(k().kind) ? defaultSupport("hold") : k() })} opts={[["edge", "The whole side face"], ["line", "A line along it"]]} /></Row>
       <Show when={at.on === "line"}><div class="iprow"><label>Line at<span class="unit">%</span></label><input class="mono" value={num(at.at * 100, 4)} onChange={numIn(v => v >= 0 && v <= 100 && set("Support", { ...p.s, at: { ...at, at: v / 100 } }), () => num(at.at * 100, 4))} /><span class="hint">of the way {p.m.revolve ? "round the turn" : "through the thickness"} (50 % is the middle; it goes to the nearest layer of nodes).</span></div></Show>
     </>; }}</Show>
-    <p class="muted small">{({ fixed: "Holds the point still; beams cannot turn there either.", pinned: "Holds the point still but lets it turn.", rollerx: "Free to slide along x; held in y.", rollery: "Free to slide along y; held in x.", roller: "Free to slide along the edge; held across it.", symmetry: "A plane of symmetry: model half the part and hold the cut edge across.", hold: "Holds only the ticked directions (global x, y, z); the others are free.", spring: p.m.analysis === "space" ? "Springs to the ground along x, y and z and turning about each." : "Springs to the ground in x, y and rotation.", temperature: "Holds the edge at this temperature." } as Record<string, string>)[k().kind]}</p>
+    <p class="muted small">{({ fixed: "Holds the point still; beams cannot turn there either.", pinned: "Holds the point still but lets it turn.", rollerx: "Free to slide along x; held in y.", rollery: "Free to slide along y; held in x.", roller: "Free to slide along the edge; held across it.", symmetry: "A plane of symmetry: model half the part and hold the cut edge across.", hold: "Holds only the ticked directions (global x, y, z); the others are free.", spring: p.m.analysis === "space" ? "Springs to the ground along x, y and z and turning about each." : "Springs to the ground in x, y and rotation.", temperature: "Holds the edge at this temperature.", voltage: "Holds it at this voltage (0 V: ground), in an electric step (Solve › Analysis)." } as Record<string, string>)[k().kind]}</p>
   </>;
 };
 
@@ -598,6 +603,8 @@ const LoadInsp = (p: { l: Load; m: Model }) => {
     <Show when={k().kind === "convection"}><NumField label="Film coefficient h" q="film" v={f("convection").h} min={0} set={h => put({ ...f("convection"), h })} /><NumField label="Fluid temperature" q="temp" v={f("convection").t_inf} set={t_inf => put({ ...f("convection"), t_inf })} /></Show>
     <Show when={k().kind === "warming"}><NumField label="Change" q="dtemp" v={f("warming").dt} set={dt => put({ kind: "warming", dt })} hint={isFrame(p.m.analysis) ? "Every member grows by αΔT per length; where it cannot, it pushes on its supports." : "A uniform change from the stress-free temperature (Inspector, with nothing selected); added to any temperatures set on edges."} /></Show>
     <Show when={k().kind === "heat"}><NumField label="Heat generated" q="heatgen" v={f("heat").q} set={q => put({ kind: "heat", q })} /></Show>
+    <Show when={k().kind === "current"}><NumField label="Current" q="curr" v={f("current").i} set={i => put({ kind: "current", i })} hint="The whole current in, spread evenly; in a current-flow or Joule step." /></Show>
+    <Show when={k().kind === "charge"}><NumField label="Charge" q={p.l.at.on === "body" ? "qv" : "qs"} v={f("charge").q} set={q => put({ kind: "charge", q })} hint="In an electrostatics step." /></Show>
     <Show when={k().kind === "settlement"}>
       <Show when={p.m.analysis === "space"} fallback={<>
         <NumField label="Moves x" q="len" v={f("settlement").dx} set={dx => put({ ...f("settlement"), dx })} />

@@ -13,7 +13,7 @@ import { Q, fmt, unit } from "./units";
 import { Icon } from "./ui";
 
 // ---------- fields ----------
-export type FieldDef = { key: string; name: string; short: string; q: Q; heat?: boolean; strain?: boolean; reverse?: boolean; nodal?: boolean };
+export type FieldDef = { key: string; name: string; short: string; q: Q; heat?: boolean; el?: boolean; strain?: boolean; reverse?: boolean; nodal?: boolean };
 export const FIELDS: FieldDef[] = [
   { key: "vm", name: "Von Mises stress", short: "σvm", q: "stress" },
   { key: "s1", name: "Largest principal stress σ1", short: "σ1", q: "stress" },
@@ -44,6 +44,13 @@ export const FIELDS: FieldDef[] = [
   { key: "err", name: "Estimated error (%)", short: "err %", q: "ratio" },
   // 0.11.11: mixed u–p elements' pressure, −(σx + σy + σz)/3.
   { key: "p", name: "Pressure (mixed elements)", short: "p", q: "stress" },
+  // 0.11.13: electric steps, shown where the results have them.
+  { key: "v", name: "Voltage", short: "V", q: "volt", heat: true, el: true, nodal: true },
+  { key: "jmag", name: "Current density", short: "|J|", q: "jd", heat: true, el: true },
+  { key: "emag", name: "Electric field", short: "|E|", q: "ef", heat: true, el: true },
+  { key: "pd", name: "Joule heat", short: "σE²", q: "heatgen", heat: true, el: true },
+  { key: "dmag", name: "Flux density D", short: "|D|", q: "qs", heat: true, el: true },
+  ...["x", "y", "z"].flatMap(c => [{ key: "j" + c, name: "Current density in " + c, short: "J" + c, q: "jd" as Q, heat: true, el: true }, { key: "e" + c, name: "Electric field in " + c, short: "E" + c, q: "ef" as Q, heat: true, el: true }]),
 ];
 const SOLID = ["vm", "s1", "s3", "sx", "sy", "sz", "txy", "tyz", "tzx", "umag", "ux", "uy", "uz", "sf"];
 /** In a turned (axisymmetric) solid x is the radius and y the axis: the results are named so. */
@@ -53,12 +60,16 @@ const named = (f: FieldDef, a: string): FieldDef => (a === "axi" && AXI[f.key] ?
 export const fieldDef = (key: string): FieldDef => named(FIELDS.find(x => x.key === key)!, model()?.analysis ?? "stress");
 /** The results an analysis has; a part solved with thermal stress also has its temperatures. */
 export const fieldsFor = (a: string) => {
-  if (a === "solidheat") return ["t", "qmag", "qx", "qy", "qz"].map(k => FIELDS.find(f => f.key === k)!);
+  if (a === "solidheat") { const s = solidRes(); return FIELDS.filter(f => f.heat && (s ? s.fields.some(x => x.key === f.key) : !f.el)); }
   if (a === "solid") { const s = solidRes(); return [...SOLID, ...["peeq", "cp", "t", "p"].filter(k => s?.kind === "solid" && s.fields.some(f => f.key === k)), ...(s?.kind === "solid" && s.accuracy ? ["err"] : [])].map(k => FIELDS.find(f => f.key === k)!).map(f => f.key === "sz" ? { ...f, name: "Stress σz" } : f); }
   const r = partRes(), warm = a !== "heat" && r?.kind === "plane" && r.fields.some(f => f.key === "t");
   const has = (k: string) => r?.kind === "plane" && r.fields.some(f => f.key === k), plastic = has("peeq"), err = r?.kind === "plane" && !!r.accuracy;
-  return FIELDS.filter(f => !["s3", "tyz", "tzx", "uz", "qz", "cp"].includes(f.key) && (f.key !== "peeq" || plastic) && (f.key !== "p" || has("p")) && (f.key !== "err" || err) && (a === "heat" ? f.heat : (!f.heat || (warm && f.key === "t")) && (!f.strain || a === "strain" || a === "axi"))).map(f => named(f, a));
+  return FIELDS.filter(f => !["s3", "tyz", "tzx", "uz", "qz", "cp"].includes(f.key) && (f.key !== "peeq" || plastic) && (f.key !== "p" || has("p")) && (f.key !== "err" || err) && (a === "heat" ? f.heat && (r ? r.fields.some(x => x.key === f.key) : !f.el) : (!f.heat || (warm && f.key === "t")) && (!f.strain || a === "strain" || a === "axi"))).map(f => named(f, a));
 };
+/** What a heat result's flows are (0.11.13): heat, or an electric step's current or charge. */
+export const flowWord = (r: any) => r.elec && !r.elec.terminals ? (r.elec.kind === "current" ? "Current" : "Charge") : "Heat";
+/** And what they are measured in. */
+export const flowQ = (w: string): Q => w === "Heat" ? "power" : w === "Current" ? "curr" : "coul";
 /** The field being shown: the one picked, if the analysis has it, else the first. */
 export const curField = (): FieldDef => { const list = fieldsFor(partRes()?.kind === "heat" ? "heat" : model()?.analysis ?? "stress"); return list.find(f => f.key === show().field) ?? list[0]; };
 const fieldOf = (r: PartResults, key: string, elem: boolean): Field | undefined => (elem ? r.elem.find(f => f.key === key) : undefined) ?? r.fields.find(f => f.key === key);
@@ -365,7 +376,7 @@ export const partProbe = createMemo(() => {
     };
     // The point in the undeformed part (what a person measures on the drawing).
     const ms = r.mesh.nodes, at: Pt = [l1 * ms[t[0]][0] + l2 * ms[t[1]][0] + l3 * ms[t[2]][0], l1 * ms[t[0]][1] + l2 * ms[t[1]][1] + l3 * ms[t[2]][1]];
-    const keys = r.kind === "heat" ? ["t", "qmag"] : ["vm", "s1", "s2", "umag"];
+    const keys = r.kind === "heat" ? ["t", "qmag", "v", "jmag"].filter(k => r.fields.some(f => f.key === k)) : ["vm", "s1", "s2", "umag"];
     const cur = curField().key;
     return { at, el, rows: [cur, ...keys.filter(k => k !== cur)].map(k => [k, val(k)] as [string, number]) };
   }
@@ -422,7 +433,7 @@ export const PartLegend = () => {
           </Show>
           <span class="muted">{r()!.mesh.tris.length.toLocaleString()} elements · {(r()!.mesh.nodes.length - (r()!.mesh.split?.length ?? 0)).toLocaleString()} nodes</span>
         </div>
-        <div class="eqline" classList={{ bad: r()!.imbalance > 1e-6 }}><Icon n={r()!.imbalance > 1e-6 || (r() as PlaneResults).unchecked ? "info" : "check"} /><span>{(r() as PlaneResults).unchecked ? "Balance " + (r() as PlaneResults).unchecked : r()!.kind === "heat" ? (r()!.imbalance > 1e-6 ? "Heat in and out do not balance" : "Heat balance: what flows in flows out") : r()!.imbalance > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
+        <div class="eqline" classList={{ bad: r()!.imbalance > 1e-6 }}><Icon n={r()!.imbalance > 1e-6 || (r() as PlaneResults).unchecked ? "info" : "check"} /><span>{(r() as PlaneResults).unchecked ? "Balance " + (r() as PlaneResults).unchecked : r()!.kind === "heat" ? `${flowWord(r())} ${r()!.imbalance > 1e-6 ? "in and out do not balance" : "balance: what flows in flows out"}` : r()!.imbalance > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
         <Show when={(r() as PlaneResults).accuracy}>{a => <AccLine a={a()} />}</Show>
       </div>
     </Show>

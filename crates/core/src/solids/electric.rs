@@ -149,7 +149,7 @@ enum On {
     /// Plane (2D heat, plane stress or strain, with the thickness) or axisymmetric.
     Plane(Analysis),
     /// A meshed solid (or an assembly, as one mesh).
-    Solid(Model),
+    Solid(Box<Model>),
 }
 
 fn on(m: &Model, what: &str) -> Result<On, String> {
@@ -159,8 +159,8 @@ fn on(m: &Model, what: &str) -> Result<On, String> {
             crate::plane::check_part(m)?;
             On::Plane(Analysis::Axi)
         }
-        Analysis::Solid | Analysis::SolidHeat if !m.parts.is_empty() => On::Solid(super::assembly::as_tet(m)?),
-        Analysis::Solid | Analysis::SolidHeat if m.volume.is_some() => On::Solid(m.clone()),
+        Analysis::Solid | Analysis::SolidHeat if !m.parts.is_empty() => On::Solid(Box::new(super::assembly::as_tet(m)?)),
+        Analysis::Solid | Analysis::SolidHeat if m.volume.is_some() => On::Solid(Box::new(m.clone())),
         Analysis::Solid | Analysis::SolidHeat => return Err(format!("{what} is solved on meshed solids (tetrahedra and bricks) and assemblies, not yet on a swept solid (a section extruded or revolved): model the solid as a part and mesh it.")),
         _ => return Err(format!("{what} is for parts (2D, axisymmetric) and 3D solids, not frames.")),
     })

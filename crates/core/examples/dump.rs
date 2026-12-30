@@ -26,6 +26,30 @@ fn main() {
     let fintime = timed("fin", datum_core::model::StepKind::HeatTime, 600.0, 10.0);
     let hotcoupled = timed("hotplate", datum_core::model::StepKind::Coupled, 300.0, 10.0);
     let elbowtime = timed("elbowheat", datum_core::model::StepKind::HeatTime, 120.0, 10.0);
+    // 0.11.13: the bus bar (Joule heating), its current flow alone, and current through the
+    // elbow's wall from end to end (3D, 10-node tetrahedra).
+    let electric = |m: &datum_core::model::Model, kind| {
+        let mut m = m.clone();
+        m.steps.clear();
+        m.next += 1;
+        m.steps.push(datum_core::model::Step { id: m.next - 1, name: "Electric".into(), kind, ..Default::default() });
+        m
+    };
+    let busbar = examples::get("busbar").expect("example");
+    let buscurrent = electric(&busbar, datum_core::model::StepKind::Current);
+    let elbowvolt = {
+        let mut m = electric(&examples::get("elbowheat").expect("example"), datum_core::model::StepKind::Current);
+        let v = m.volume.as_ref().unwrap();
+        let ends = [v.face_where(|p| p[1].abs() < 1e-9).unwrap(), v.face_where(|p| p[0].abs() < 1e-9).unwrap()];
+        m.materials[0].sigma = 5.8e7;
+        m.supports.clear();
+        m.loads.clear();
+        for (k, face) in ends.into_iter().enumerate() {
+            m.supports.push(datum_core::model::Support { id: m.next, at: datum_core::model::Target::Face { face }, kind: datum_core::model::SupportKind::Voltage { v: if k == 0 { 0.001 } else { 0.0 } } });
+            m.next += 1;
+        }
+        m
+    };
     let outm = |m: &datum_core::model::Model| json!({ "m": datum_core::solids::tet::for_window(m), "path": null, "dirty": false, "undo": false, "redo": false, "created": [], "warnings": [] });
     // A fixed beam with no loads (0.1.1 drew a garbage deflected shape × 2e+299).
     let mut d = datum_core::doc::Doc::new(datum_core::model::Model::new(datum_core::model::Analysis::Frame));
@@ -182,6 +206,12 @@ fn main() {
         "tubeplates_results": sent(&datum_core::solve_for(&examples::get("tubeplates").unwrap(), None).unwrap()),
         "elbow_results": sent(&datum_core::solve_for(&examples::get("elbow").unwrap(), None).unwrap()),
         "elbowheat": out("elbowheat"),
+        "busbar": out("busbar"),
+        "busbar_results": sent(&datum_core::solve_for(&busbar, None).unwrap()),
+        "buscurrent": outm(&buscurrent),
+        "buscurrent_results": sent(&datum_core::solve_for(&buscurrent, None).unwrap()),
+        "elbowvolt": outm(&elbowvolt),
+        "elbowvolt_results": sent(&datum_core::solve_for(&elbowvolt, None).unwrap()),
         "elbowheat_results": sent(&datum_core::solve_for(&examples::get("elbowheat").unwrap(), None).unwrap()),
         "elbow_modes": sent(&datum_core::modes(&examples::get("elbow").unwrap(), 4).unwrap()),
         // 0.11.2: the elbow in 20-node bricks, and solved.

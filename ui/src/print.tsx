@@ -9,7 +9,7 @@ import { createStore } from "solid-js/store";
 import { Model, Pt, num, isFrame, isSolidA } from "./api";
 import { SolidResultsPage, SolidHeatResultsPage, EqTable, residualText } from "./resultspage";
 import { out, opts, call, toast, model, frameRes as results, partRes, spaceRes, solidRes, stale, setBackstage, modes, modesStale } from "./store";
-import { fieldDef, fieldsFor, curField, contourImage, palette, rangeOf, ColourBar, deformOf } from "./parts";
+import { fieldDef, fieldsFor, curField, flowWord, flowQ, contourImage, palette, rangeOf, ColourBar, deformOf } from "./parts";
 import { Help } from "./help";
 import { ModesTable } from "./modes";
 import { Pick, Check } from "./ui";
@@ -105,7 +105,7 @@ const Builder = () => {
   </div>;
 };
 /** The result pictures chosen (by default the shown result and the movement, or the temperature and the flux). */
-const picKeys = () => { if (rb.fields.length) return rb.fields; const rr = partRes(); if (!rr) return []; return rr.kind === "heat" ? ["t", "qmag"] : [...new Set([curField().key === "umag" ? "vm" : curField().key, "umag"])]; };
+const picKeys = () => { if (rb.fields.length) return rb.fields; const rr = partRes(); if (!rr) return []; return rr.kind === "heat" ? fieldsFor("heat").slice(0, 2).map(f => f.key) : [...new Set([curField().key === "umag" ? "vm" : curField().key, "umag"])]; };
 const on = (k: string) => !rb.off.includes(k);
 
 const body = (pg: Page, w: number, h: number): JSX.Element => {
@@ -215,10 +215,10 @@ const PartReport = (p: { m: Model; show: "results" | "pictures" }) => {
       <h4>Reactions</h4>
       <table class="tbl"><thead><tr><th>Support</th><th class="r">Fx</th><th class="r">Fy</th></tr></thead><tbody><For each={pr.reactions}>{(x: any) => <tr><td>{itemName(p.m, x.support)}</td><td class="r">{fmt("force", x.fx)}</td><td class="r">{fmt("force", x.fy)}</td></tr>}</For></tbody></table>
     </>; }}</Show>
-    <Show when={rr().kind === "heat"}>{_ => { const hr = rr() as any; return <>
-      <h4>Heat balance</h4>
-      <table class="tbl"><thead><tr><th>Where</th><th class="r">Heat into the part</th></tr></thead><tbody><For each={[...hr.supports, ...hr.loads]}>{(x: any) => <tr><td>{itemName(p.m, x.id)}</td><td class="r">{fmt("power", x.q)}</td></tr>}</For></tbody></table>
-      <p class={hr.imbalance > 1e-6 ? "badline" : "okline"}>{hr.imbalance > 1e-6 ? `Heat in and out differ by ${num(hr.imbalance * 100, 2)} %.` : `Heat flowing in equals heat flowing out (difference ${num(hr.imbalance * 100, 2)} %).`}</p>
+    <Show when={rr().kind === "heat"}>{_ => { const hr = rr() as any, w = flowWord(hr); return <>
+      <h4>{w} balance</h4>
+      <table class="tbl"><thead><tr><th>Where</th><th class="r">{w} into the part</th></tr></thead><tbody><For each={[...hr.supports, ...hr.loads]}>{(x: any) => <tr><td>{itemName(p.m, x.id)}</td><td class="r">{fmt(flowQ(w), x.q)}</td></tr>}</For></tbody></table>
+      <p class={hr.imbalance > 1e-6 ? "badline" : "okline"}>{hr.imbalance > 1e-6 ? `${w} in and out differ by ${num(hr.imbalance * 100, 2)} %.` : `${w} flowing in equals what flows out (difference ${num(hr.imbalance * 100, 2)} %).`}</p>
     </>; }}</Show>
     <p class="muted">Solved by Datum Mesh {version()}: {rr().stats.equations.toLocaleString()} equations, residual {residualText(rr().stats.residual)}. {rr().kind === "heat" ? "Steady heat conduction" : p.m.analysis === "strain" ? "Plane strain" : "Plane stress"} with {rr().mesh.order === 2 ? "6-node" : "3-node"} triangles; stresses averaged at nodes. Help › Verification lists the benchmarks this version passes.</p>
     </Show>

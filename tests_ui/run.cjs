@@ -1140,7 +1140,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("tube"); await p.waitForTimeout(300);
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const tsd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
-  check("a part's steps offer linear, elastic-plastic and (axisymmetric or plane strain) large deformation, heat and stress together (0.11.10) and crushing in time, not frame-only kinds", tsd.length === 5 && tsd[1].startsWith("Elastic-plastic") && tsd[2].startsWith("Large deformation") && tsd[3].startsWith("Heat and stress together") && tsd[4].startsWith("Crushing in time") && (await p.textContent(".dlg")).includes("Add an elastic-plastic step"), tsd.join("|"));
+  check("a part's steps offer linear, elastic-plastic and (axisymmetric or plane strain) large deformation, heat and stress together (0.11.10), the electric steps (0.11.13) and crushing in time, not frame-only kinds", tsd.length === 8 && tsd[1].startsWith("Elastic-plastic") && tsd[2].startsWith("Large deformation") && tsd[3].startsWith("Heat and stress together") && tsd.slice(4, 7).join() === "Current flow,Electrostatics,Joule heating" && tsd[7].startsWith("Crushing in time") && (await p.textContent(".dlg")).includes("Add an elastic-plastic step"), tsd.join("|"));
   check("one elastic-plastic step of a part says nothing about standing alone", !(await p.$(".dlg [data-t=step-alone]")));
   // 0.11.3: a second nonlinear step of a part replaced the first; the dialog says so.
   await p.evaluate(() => { const s = window.__cur.m.steps; window.__cur = { ...window.__cur, m: { ...window.__cur.m, steps: [...s, { ...s[0], id: 9001, name: "Unload" }] } }; });
@@ -1201,7 +1201,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("yield3d"); await p.waitForTimeout(400);
   await stepHead(5); await p.click('.ribbon button:has-text("Steps")'); await p.waitForTimeout(200);
   const ysd = await p.$$eval(".dlg table.steps select >> nth=0", ss => [...ss[0].options].map(o => o.textContent)).catch(() => []);
-  check("a 3D solid's steps offer linear, elastic-plastic, crushing and collapse (0.7.4), large deformation, explicit dynamics, elastic (0.9.0; no longer called impact, 0.11.3), or heat and stress together (0.11.10)", ysd.length === 6 && ysd[5].startsWith("Explicit dynamics (elastic)") && ysd[4].startsWith("Heat and stress together") && ysd[1].startsWith("Elastic-plastic") && ysd[2].startsWith("Crushing and collapse") && ysd[3].startsWith("Large deformation") && !(await p.textContent(".dlg")).includes("parts come later"), ysd.join("|"));
+  check("a 3D solid's steps offer linear, elastic-plastic, crushing and collapse (0.7.4), large deformation, explicit dynamics, elastic (0.9.0; no longer called impact, 0.11.3), or heat and stress together (0.11.10), and the electric steps (0.11.13)", ysd.length === 9 && ysd[8].startsWith("Explicit dynamics (elastic)") && ysd.slice(5, 8).join() === "Current flow,Electrostatics,Joule heating" && ysd[4].startsWith("Heat and stress together") && ysd[1].startsWith("Elastic-plastic") && ysd[2].startsWith("Crushing and collapse") && ysd[3].startsWith("Large deformation") && !(await p.textContent(".dlg")).includes("parts come later"), ysd.join("|"));
   {
     // 0.9.0: switching a step to Impact brings an impact's own time (milliseconds, the stable step).
     const before = await p.evaluate(() => window.__calls.length);
@@ -2684,6 +2684,89 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     // The planned list no longer has Heat in Time; two-way coupling stays planned.
     const ftxt = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^features-.*\.js$/.test(f))), "utf8");
     check("the planned features no longer list Heat in Time or Heat and Stress Together; Heat and Stress, Two-Way stays planned (0.11.10)", !ftxt.includes('"Heat in Time"') && !ftxt.includes('"Heat and Stress Together"') && ftxt.includes("Heat and Stress, Two-Way"));
+  }
+  // 0.11.13: current flow, electrostatics and Joule heating.
+  {
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    await p.evaluate(f => { window.__next = f.busbar; }, fix);
+    await open("blank-stress"); await p.waitForTimeout(400);
+    await p.click('.tabs > button:has-text("Temperatures & Heat")'); await p.waitForTimeout(200);
+    check("a heat model's Temperatures & Heat tab has Electric: Voltage, Current, Charge and Charge Density (0.11.13)", await p.$$eval(".ribbon button", bs => ["Voltage", "Current", "Charge", "Charge Density"].every(l => bs.some(x => x.textContent.trim() === l))));
+    const bt = await p.textContent(".tree").catch(() => "");
+    check("…the bus bar's tree lists its voltage, its current and its Joule Heating step (0.11.13)", bt.includes("Voltage") && bt.includes("Current") && bt.includes("Joule heating"), bt.slice(0, 500));
+    // The voltage drawn on its edge with its value; the current with its value.
+    const ct = await p.textContent(".canvas").catch(() => "");
+    check("…the canvas labels the voltage (0 V) and the current (2000 A) (0.11.13)", ct.includes("0 V") && ct.includes("2000 A"), ct.slice(0, 300));
+    // Bugs found in 0.11.13: the tree hid a heat model's voltages, called its step "Steady heat
+    // conduction", the title called an electric step nonlinear, and a voltage's label sat on the
+    // temperature's on a shared edge.
+    const boxes = await p.$$eval(".sup.heat text", ts => ts.map(t => { const r = t.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
+    const clash = boxes.some((a, i) => boxes.some((b, j) => j > i && a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3]));
+    check("…a voltage's label does not sit on the temperature's on the same edge (0.11.13 bug)", boxes.length === 3 && !clash, JSON.stringify(boxes));
+    check("…the tree names the step (Joule heating), not steady heat conduction, and the title does not call it nonlinear (0.11.13 bug)", !bt.includes("Steady heat conduction") && (await p.textContent(".title .tsub")).includes("· linear"), bt.slice(0, 300) + " | " + await p.textContent(".title .tsub"));
+    await p.evaluate(() => { window.__solveKey = "busbar_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(700);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const jr = await p.textContent(".tree .rtree").catch(() => "");
+    check("Joule heating: the temperatures, and the voltage, current density and Joule heat among the results (0.11.13)", ["Temperature", "Voltage", "Current density", "Joule heat"].every(k => jr.includes(k)), jr.slice(0, 500));
+    const jl = await p.textContent(".legend").catch(() => "");
+    check("…the legend shows the temperature with the heat balance (0.11.13)", jl.includes("Temperature") && jl.includes("Heat balance"), jl.slice(0, 200));
+    await p.selectOption(".legend .fpick", "jmag"); await p.waitForTimeout(200);
+    check("…picking Current density shows it in A/mm² (0.11.13)", (await p.textContent(".legend")).includes("A/mm²"));
+    await go(p, "Results"); await p.waitForTimeout(300);
+    const jp = await p.textContent(".respage, .page, main").catch(() => "");
+    check("…Tables: the Joule heat in the heat balance, the power both ways, the current into the grounded end (0.11.13)", jp.includes("Joule heating") && jp.includes("Power made into heat") && jp.includes("The same from the boundary") && jp.includes("Current into Voltage"), jp.slice(0, 600));
+    await go(p, "Model"); await p.waitForTimeout(200);
+    // Current flow alone.
+    await p.evaluate(f => { window.__next = f.buscurrent; }, fix);
+    await open("blank-stress"); await p.waitForTimeout(400);
+    await p.evaluate(() => { window.__solveKey = "buscurrent_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(700);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const cr = await p.textContent(".tree .rtree").catch(() => "");
+    const cl = await p.textContent(".legend").catch(() => "");
+    check("current flow: the voltage, field and current, no temperatures, and the current balance among the checks (0.11.13)", cr.includes("Voltage") && cr.includes("Electric field") && !cr.includes("Temperature") && cr.includes("Current balance") && !cr.includes("Heat balance") && cl.includes("A/mm²"), cr.slice(0, 300) + " | " + cl.slice(0, 200));
+    await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(200);
+    const rb = await p.$$eval(".ribbon button", bs => bs.map(b => b.textContent.trim()));
+    check("…the Results tab's contours are Voltage and Electric Field, not the heat flux (0.11.13 bug, the real app)", rb.includes("Voltage") && rb.includes("Electric Field") && !rb.includes("Heat Flux"), rb.join("|").slice(0, 300));
+    await go(p, "Results"); await p.waitForTimeout(300);
+    const cp = await p.textContent(".respage, .page, main").catch(() => "");
+    check("…Tables: the current balance in amperes, and the method (0.11.13)", cp.includes("Current balance") && cp.includes("Current into the part (A)") && cp.includes("Steady electric potential") && !cp.includes("Heat balance"), cp.slice(0, 600));
+    await go(p, "Model"); await p.waitForTimeout(200);
+    // 3D: current through the elbow's wall, end to end.
+    await p.evaluate(f => { window.__next = f.elbowvolt; }, fix);
+    await open("blank-stress"); await p.waitForTimeout(500);
+    await p.evaluate(() => { window.__solveKey = "elbowvolt_results"; document.activeElement?.blur?.(); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(900);
+    await p.evaluate(() => { window.__solveKey = null; });
+    const el3 = await p.textContent(".tree .rtree").catch(() => "");
+    check("3D current flow: the voltage among the results, with the current balance (0.11.13)", el3.includes("Voltage") && el3.includes("Current balance"), el3.slice(0, 300));
+    const opts3 = await p.$$eval(".legend .fpick option", os => os.map(o => o.value)).catch(() => []);
+    check("…its results: voltage, current density with its three components, field, Joule heat (0.11.13)", ["v", "jmag", "jx", "jy", "jz", "emag", "pd"].every(k => opts3.includes(k)) && !opts3.includes("t"), opts3.join(","));
+    await go(p, "Results"); await p.waitForTimeout(300);
+    const ep = await p.textContent(".respage, .page, main").catch(() => "");
+    const er = unpack(fix.elbowvolt_results).elec;
+    check("…Tables: the resistance between the two voltages and the fixed voltages named (0.11.13)", ep.includes("resistance") && ep.includes("Fixed voltage") && ep.includes("Current balance") && er.between.length === 3, ep.slice(0, 600));
+    await go(p, "Model"); await p.waitForTimeout(200);
+    // The analyses offered, and the material's electric values.
+    await p.keyboard.press("Control+n"); await p.waitForTimeout(250);
+    await p.click('.newstudy .kcard[data-kind="heat"]'); await p.waitForTimeout(120);
+    check("New study › Heat offers current flow, electrostatics and Joule heating (0.11.13)", (await p.$$('.newstudy .kcard[data-want="current"]')).length === 1 && (await p.$$('.newstudy .kcard[data-want="electrostatic"]')).length === 1 && (await p.$$('.newstudy .kcard[data-want="joule"]')).length === 1);
+    await p.click('.newstudy .kcard[data-kind="part"]'); await p.waitForTimeout(120);
+    check("…and a 2D part Joule heating, for its thermal stress (0.11.13)", (await p.$$('.newstudy .kcard[data-want="joule"]')).length === 1);
+    await p.evaluate(() => document.querySelector(".tabs .file")?.click()); await p.waitForTimeout(100);
+    if (await p.$(".bs")) await p.click(".bs aside .back").catch(() => {});
+    await p.waitForTimeout(200);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Materials"); await p.waitForTimeout(100);
+    await p.evaluate(() => [...document.querySelectorAll(".pal button")].find(b => b.textContent.trim() === "Materials")?.click()); await p.waitForTimeout(400);
+    await p.click('.dlg button[data-mtab="heat"]').catch(() => {}); await p.waitForTimeout(200);
+    const me = await p.textContent(".dlg").catch(() => "");
+    check("a material's Heat, Electric tab has the electrical conductivity in MS/m and the relative permittivity (0.11.13)", me.includes("Electrical conductivity") && me.includes("MS/m") && me.includes("Relative permittivity"), me.slice(0, 300));
+    while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
+    const cu = fix.library.find(x => x.id === "cu-c11000");
+    check("…the library's copper conducts 58.0 MS/m, with its source (0.11.13)", cu?.sigma === 58e6 && cu.source.includes("IEC 60028"), JSON.stringify(cu));
+    const hx = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^helptext-.*\.js$/.test(f))), "utf8");
+    check("help explains the electric steps and what they check (0.11.13)", hx.includes("Electric steps") && hx.includes("what flows in flows out") && hx.includes("benchmark 61"));
   }
   {
     // 0.11.12: the job queue and the Python panel, in the bottom panel, each loaded on first use.

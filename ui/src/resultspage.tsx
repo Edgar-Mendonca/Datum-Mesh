@@ -1,8 +1,8 @@
 // The Results page (split from results.tsx in 0.9.1, loaded when first opened): the equilibrium
 // check, reactions, members and each kind's tables. The engine computes every number.
 import { For, Show } from "solid-js";
-import { Model, FrameResults, SpaceResults, SolidResults, SolidHeatResults, PartResults, PlaneResults, HeatResults, TimeInfo, Pt, num, clean, isFrame } from "./api";
-import { fieldsFor } from "./parts";
+import { Elec, Model, FrameResults, SpaceResults, SolidResults, SolidHeatResults, PartResults, PlaneResults, HeatResults, TimeInfo, Pt, num, clean, isFrame } from "./api";
+import { fieldsFor, flowWord, flowQ } from "./parts";
 import { itemName } from "./panels";
 import { frameRes as results, partRes, spaceRes, solidRes, stale, model, setView, sel, setSel, show, setShow } from "./store";
 import { comp, utilColour, big } from "./results";
@@ -13,6 +13,15 @@ import { toD } from "./axes";
 import { Icon } from "./ui";
 import { faceLabel } from "./study";
 import type { Target } from "./api";
+/** 0.11.13: an electric step's summary: the power or energy both ways, between two voltages, the terminals' currents. */
+const ElecCard = (p: { e?: Elec }) => <Show when={p.e}>{e => { const es = e().kind !== "current", w = es ? "joule" : "power"; return <>
+  <h2>{es ? "Electrostatics" : "Current flow"} <Help k="electric" /></h2>
+  <table class="tbl"><tbody>
+    <tr><td>{es ? "Energy stored ½∫D·E dV" : "Power made into heat ∫σ|E|² dV"}</td><td class="r">{fmt(w, e().power)}</td></tr>
+    <tr><td>The same from the boundary, {es ? "½ Σ V Q" : "Σ V I"}</td><td class="r">{fmt(w, e().boundary)}</td></tr>
+    <Show when={e().between}>{b => <tr><td>Between the two voltages, {fmt("volt", b()[0])}: {es ? "capacitance" : "resistance"}</td><td class="r">{fmt(es ? "far" : "ohm", b()[2])}</td></tr>}</Show>
+    <For each={e().terminals}>{t => <tr><td>Current into {itemName(model()!, t.id)}</td><td class="r">{fmt("curr", t.q)}</td></tr>}</For>
+  </tbody></table></>; }}</Show>;
 /** The residual in words: its value, or "not measured" (0.11.3: it was shown as 0). */
 export const residualText = (r: number | null | undefined) => r == null ? "not measured" : r.toExponential(1);
 /** A contact face's name (results.tsx stays clear of the tree's module, which imports it). */
@@ -125,8 +134,9 @@ export const SolidHeatResultsPage = (p: { r: SolidHeatResults }) => {
   const m = () => model()!, r = () => p.r;
   const at = (q: number[]) => toD(q as [number, number, number]).map(c => fmt("coord", c).split(" ")[0]).join(", ");
   const where = (t: any) => !t ? "" : t.on === "end" ? (t.front ? "front face" : "back face") : t.on === "body" ? "the whole part" : t.on === "edge" || t.on === "line" ? `${m().shapes.find(x => x.id === t.shape)?.name ?? "Shape"}, edge ${t.edge + 1}` : "";
-  const supName = (id: number) => { const s = m().supports.find(x => x.id === id); return s ? `Fixed temperature, ${where(s.at)}` : "A fixed temperature"; };
-  const loadName = (id: number) => { const l = m().loads.find(x => x.id === id); return l ? `${({ flux: "Heat flux", convection: "Convection", heat: "Heat generation" } as Record<string, string>)[l.kind.kind] ?? "A load"}, ${where(l.at)}` : "A load"; };
+  const supName = (id: number) => { const s = m().supports.find(x => x.id === id); return s ? `Fixed ${s.kind.kind}, ${where(s.at)}` : "A fixed temperature"; };
+  const loadName = (id: number) => { const l = m().loads.find(x => x.id === id); return l ? `${({ flux: "Heat flux", convection: "Convection", heat: "Heat generation", current: "Current", charge: "Charge" } as Record<string, string>)[l.kind.kind] ?? "A load"}, ${where(l.at)}` : itemName(m(), id) || "A load"; };
+  const w = flowWord(r()), q = flowQ(w);
   // 0.11.10: in time, the heat going into storage over the last time step balances the flows.
   const tm = () => (r() as { time?: TimeInfo }).time;
   const flows = () => [...r().supports.map(f => [supName(f.id), f.q] as [string, number]), ...r().loads.map(f => [loadName(f.id), f.q] as [string, number]), ...(tm() ? [["Into storage (heat in time, over the last time step)", -tm()!.stored] as [string, number]] : [])];
@@ -143,11 +153,12 @@ export const SolidHeatResultsPage = (p: { r: SolidHeatResults }) => {
     <h2>Largest and smallest values</h2>
     <table class="tbl"><thead><tr><th>Result</th><th class="r">Smallest</th><th>at ({unit("coord")})</th><th class="r">Largest</th><th>at</th></tr></thead><tbody>
       <For each={fieldsFor("solidheat")}>{d => { const f = r().fields.find(x => x.key === d.key)!; return <tr><td>{d.name}</td><td class="r">{fmt(d.q, f.min)}</td><td>{at(f.at_min)}</td><td class="r">{fmt(d.q, f.max)}</td><td>{at(f.at_max)}</td></tr>; }}</For></tbody></table>
-    <h2>Heat balance <Help k="equilibrium" /></h2>
-    <p classList={{ okline: r().imbalance <= 1e-6, badline: r().imbalance > 1e-6 }}><Icon n={r().imbalance > 1e-6 ? "info" : "check"} /> {r().imbalance > 1e-6 ? `Heat in and out differ by ${num(r().imbalance * 100, 2)} %.` : `Heat in equals heat out (difference ${num(r().imbalance * 100, 2)} % of the flow).`}</p>
-    <table class="tbl"><thead><tr><th>Where</th><th class="r">Heat into the part ({unit("power")})</th></tr></thead><tbody>
-      <For each={flows()}>{([n, q]) => <tr><td>{n}</td><td class="r">{fmt("power", q).split(" ")[0]}</td></tr>}</For>
-      <tr><td><b>Sum</b></td><td class="r"><b>{fmt("power", flows().reduce((a, f) => a + f[1], 0)).split(" ")[0]}</b></td></tr></tbody></table>
+    <h2>{w} balance <Help k="equilibrium" /></h2>
+    <p classList={{ okline: r().imbalance <= 1e-6, badline: r().imbalance > 1e-6 }}><Icon n={r().imbalance > 1e-6 ? "info" : "check"} /> {r().imbalance > 1e-6 ? `${w} in and out differ by ${num(r().imbalance * 100, 2)} %.` : `${w} in equals what flows out (difference ${num(r().imbalance * 100, 2)} % of the flow).`}</p>
+    <table class="tbl"><thead><tr><th>Where</th><th class="r">{w} into the part ({unit(q)})</th></tr></thead><tbody>
+      <For each={flows()}>{([n, x]) => <tr><td>{n}</td><td class="r">{fmt(q, x).split(" ")[0]}</td></tr>}</For>
+      <tr><td><b>Sum</b></td><td class="r"><b>{fmt(q, flows().reduce((a, f) => a + f[1], 0)).split(" ")[0]}</b></td></tr></tbody></table>
+    <ElecCard e={r().elec} />
     <p class="muted small">Heat flux is −k ∇T, averaged at the nodes from the elements round them. Negative flows leave the part.</p>
     <h2>Solver</h2>
     <table class="tbl"><tbody>
@@ -225,14 +236,15 @@ export const PartResultsPage = (p: { r: PartResults }) => {
       <Show when={m().analysis === "stress"}><p class="muted small">Forces are for the whole thickness ({fmt("len", m().thickness)}). Plane strain results are per metre of length.</p></Show>
       <Show when={m().analysis === "strain"}><p class="muted small">Plane strain: forces are per metre of the body's length.</p></Show>
     </>; }}</Show>
-    <Show when={p.r.kind === "heat"}>{_ => { const r = p.r as HeatResults; const st = r.time?.stored ?? 0, total = () => [...r.supports, ...r.loads].reduce((a, f) => a + f.q, 0) - st, size = () => [...r.supports, ...r.loads].reduce((a, f) => a + Math.abs(f.q), 0) + Math.abs(st); return <>
-      <h2>Heat balance <Help k="equilibrium" /></h2>
-      <p classList={{ okline: r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 ? "info" : "check"} /> {r.imbalance > 1e-6 ? `Heat in and out differ by ${num(r.imbalance * 100, 2)} %.` : `Heat flowing in equals heat flowing out (difference ${num(r.imbalance * 100, 2)} %).`}</p>
-      <table class="tbl"><thead><tr><th>Where</th><th class="r">Heat into the part ({unit("power")})</th></tr></thead><tbody>
-        <For each={[...r.supports, ...r.loads]}>{x => <tr class="link" onClick={() => { setSel([x.id]); setView("model"); }}><td>{supName(m(), x.id)}</td><td class="r">{fmt("power", clean(x.q, size())).split(" ")[0]}</td></tr>}</For>
+    <Show when={p.r.kind === "heat"}>{_ => { const r = p.r as HeatResults, w = flowWord(r), q = flowQ(w); const st = r.time?.stored ?? 0, total = () => [...r.supports, ...r.loads].reduce((a, f) => a + f.q, 0) - st, size = () => [...r.supports, ...r.loads].reduce((a, f) => a + Math.abs(f.q), 0) + Math.abs(st); return <>
+      <h2>{w} balance <Help k="equilibrium" /></h2>
+      <p classList={{ okline: r.imbalance <= 1e-6, badline: r.imbalance > 1e-6 }}><Icon n={r.imbalance > 1e-6 ? "info" : "check"} /> {r.imbalance > 1e-6 ? `${w} in and out differ by ${num(r.imbalance * 100, 2)} %.` : `${w} flowing in equals what flows out (difference ${num(r.imbalance * 100, 2)} %).`}</p>
+      <table class="tbl"><thead><tr><th>Where</th><th class="r">{w} into the part ({unit(q)})</th></tr></thead><tbody>
+        <For each={[...r.supports, ...r.loads]}>{x => <tr class="link" onClick={() => { setSel([x.id]); setView("model"); }}><td>{supName(m(), x.id)}</td><td class="r">{fmt(q, clean(x.q, size())).split(" ")[0]}</td></tr>}</For>
         <Show when={r.time}><tr><td>Into storage (heat in time, over the last time step)</td><td class="r">{fmt("power", clean(-st, size())).split(" ")[0]}</td></tr></Show>
-        <tr><td><b>Sum</b></td><td class="r"><b>{fmt("power", clean(total(), size())).split(" ")[0]}</b></td></tr></tbody></table>
+        <tr><td><b>Sum</b></td><td class="r"><b>{fmt(q, clean(total(), size())).split(" ")[0]}</b></td></tr></tbody></table>
       <p class="muted small">For the thickness {fmt("len", m().thickness)}; negative values leave the part.</p>
+      <ElecCard e={r.elec} />
     </>; }}</Show>
     <h2>Largest and smallest values</h2>
     <table class="tbl"><thead><tr><th>Result</th><th class="r">Smallest</th><th>at (x, y)</th><th class="r">Largest</th><th>at (x, y)</th></tr></thead><tbody>
@@ -248,7 +260,7 @@ export const PartResultsPage = (p: { r: PartResults }) => {
       <tr><td>Smallest angle · worst aspect</td><td class="r">{num(p.r.mesh.quality.min_angle, 3)}° · {num(p.r.mesh.quality.max_aspect, 3)}</td></tr>
       <tr><td>Equations</td><td class="r">{p.r.stats.equations.toLocaleString()}</td></tr><tr><td>Stored stiffness entries</td><td class="r">{p.r.stats.nonzeros.toLocaleString()}</td></tr>
       <tr><td>Residual ‖Ku − f‖ / ‖f‖</td><td class="r">{residualText(p.r.stats.residual)}</td></tr><tr><td>Time</td><td class="r">{num(p.r.stats.ms, 3)} ms</td></tr>
-      <tr><td>Method</td><td>{p.r.kind === "heat" ? ((p.r as HeatResults).time ? "Heat conduction in time" : "Steady heat conduction") : m().analysis === "strain" ? "Plane strain" : "Plane stress"}, {p.r.mesh.order === 2 ? "6-node (quadratic)" : "3-node (linear)"} triangles; sparse Cholesky with a fill-reducing ordering</td></tr></tbody></table>
+      <tr><td>Method</td><td>{p.r.kind === "heat" ? ((p.r as HeatResults).time ? "Heat conduction in time" : flowWord(p.r) === "Heat" ? "Steady heat conduction" : "Steady electric potential") : m().analysis === "strain" ? "Plane strain" : "Plane stress"}, {p.r.mesh.order === 2 ? "6-node (quadratic)" : "3-node (linear)"} triangles; sparse Cholesky with a fill-reducing ordering</td></tr></tbody></table>
   </>;
 };
 
