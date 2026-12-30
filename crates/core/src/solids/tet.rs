@@ -2545,12 +2545,14 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
 /// Steady heat conduction in an imported mesh (0.5.6): fixed temperatures on faces, heat flux
 /// and convection on faces, heat made inside; temperatures, heat flux and the heat balance.
 pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
+    let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    super::quality::refuse(ms)?;
     let has_t = m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. }));
     let has_conv = m.loads.iter().any(|l| matches!(l.kind, LoadKind::Convection { h, .. } if h > 0.0));
     if !has_t && !has_conv {
         return Err("Fix a temperature on a face, or add convection to a fluid: without one the temperatures have no level to settle at (Loads tab).".into());
     }
-    heat_src(m, None)
+    heat_on(m, ms, None)
 }
 
 /// Steady heat conduction through a meshed solid with a heat made element by element (0.11.13,
@@ -2558,6 +2560,10 @@ pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
 pub(crate) fn heat_src(m: &Model, src: crate::heat::Src) -> Result<super::solid::SolidHeatResults, String> {
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     super::quality::refuse(ms)?;
+    heat_on(m, ms, src)
+}
+
+fn heat_on(m: &Model, ms: &TetMesh, src: crate::heat::Src) -> Result<super::solid::SolidHeatResults, String> {
     let a = heat_asm(m, ms, false, src)?;
     let (u, stats) = a.sys.solve(&a.held, &a.fixed)?;
     Ok(heat_finish(m, ms, a, &u, &u, None, stats))
