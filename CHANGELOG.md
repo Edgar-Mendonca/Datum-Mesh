@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.11.13 — 2026-12-30
+
+Electricity: current flow, electrostatics and Joule heating; and the fifth stage of our own geometry engine, its Booleans. Two new benchmarks (61 and 62, 203 checks).
+
+- **Current Flow (a new step).** Steady conduction of electricity in 2D parts, axisymmetric parts and meshed solids (tetrahedra and bricks, assemblies), solved by the same elements as heat conduction. Voltage on edges and faces, current into an edge or face. Results: voltage, current density, electric field and the power made, with a current balance check (current in equals current out) and the power found two ways; with voltages fixed at two levels, the resistance between them.
+- **Electrostatic (a new step).** Potential, electric field and flux density from fixed voltages and surface or volume charges, with a charge balance (Gauss) check, the stored energy two ways and, between two conductors, the capacitance.
+- **Joule Heating (a new step).** The power a current makes, σ|E|², heats the part: steady heat conduction with that heat as its own flow in the heat balance, then, in stress parts and meshed solids, the thermal stress it causes.
+- **Materials:** electrical conductivity and relative permittivity in the Materials dialog; conductivities for copper, brass, four aluminium alloys and three stainless steels, and permittivities for PTFE, polyethylene and polystyrene in the library, each with its source.
+- **Example:** a copper bus bar heated by 2000 A.
+- **Our own geometry engine, stage G5: Booleans** (`crates/geo`, written from the methods). Union, subtract and intersect; split a solid by a plane; split a face; combine. Planes, cylinders, cones, spheres and tori are intersected in closed form, other analytic pairs by marching; faces are split, each piece classified against the other solid, and every result checked. Solids that only touch along an edge or at a point, and faces on spline surfaces, are refused with the reason, never returned broken. With Booleans, the first features no longer refuse cuts and holes across an edge or into curved faces, pockets with islands, revolved cuts and patterns of cuts. Across 22 scripts, the old engine and ours give the same volumes, the same named faces in 21 (the crossed cylinders are named in a different number of pieces) and, for a slotted plate meshed and solved, the same result to 0.01 %. The window still uses the old engine; ours is behind a setting until 0.12.0.
+- **Benchmark 61 (72 checks):** a bar's resistance L/σA in every element, a ring's ln(b/a)/2πσt, coaxial, spherical and parallel-plate capacitors and ½CV², a charged slab, the current crowding at a hole in a strip (twice the far current), a wire and a slab heated by their current against the closed forms, the wire's thermal stress, and the current, charge and heat balances.
+- **Benchmark 62 (131 checks):** volumes, areas, centres and inertias of Boolean results against closed forms (offset cubes, plates less cylinders, the solid common to two crossed cylinders 16r³/3, a sphere less a box, a lens, a cone with a cylinder, a bracket with cross holes, a tube with a radial hole, a box split by an inclined plane); two random sweeps of overlapping solids in which no invalid solid is ever returned and volumes add up; names kept through a rebuild; refusals.
+- **Command line and MCP:** the `solve` summary has an `electric` entry.
+
+Fixed while testing: the results tree called any heat model's step "Steady heat conduction", including Heat in Time; the Results tab offered heat-flux contours for current-flow results.
+
+Not built or not verified: a conductivity that changes with temperature (two-way Joule heating), Joule heating in time, alternating current and magnetic fields, contact resistance, electric steps on swept solids (refused); electrostatics and 3D electric results were not tried in the real app (they are covered by the benchmarks and UI checks); in our geometry engine, Booleans on spline faces, solids touching only along an edge or at a point, patterns of other features, and meshing a split into several bodies.
+
 ## 0.11.12 — 2026-12-29
 
 A queue of analyses that run while you work, Python to drive the program, and the fourth stage of our own geometry engine: its first features. Two new benchmarks (59 and 60, 95 checks).
