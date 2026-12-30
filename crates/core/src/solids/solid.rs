@@ -1167,6 +1167,12 @@ pub struct SolidHeatResults {
     pub frames: Option<crate::engine::frames::Frames>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub time: Option<crate::solids::transient::TimeInfo>,
+    /// 0.11.13: what an electric step found (`solids::electric`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elec: Option<Box<crate::solids::electric::Electric>>,
+    /// uᵀKu and uᵀf of the solve (for the electric power and energy).
+    #[serde(skip)]
+    pub(crate) work: [f64; 2],
 }
 
 impl SolidHeatResults {
@@ -1355,7 +1361,7 @@ pub fn heat(m: &Model) -> Result<SolidHeatResults, String> {
     let (surface, ids) = surface(&sw);
     let fields = ["t", "qx", "qy", "qz", "qmag"].iter().zip(&all).map(|(k, v)| field3(k, v, &ids, &sw)).collect();
     let volume = Volume { nodes: sw.pos.clone(), disp: vec![[0.0; 3]; nn], tets: tets(&sw), v: all };
-    Ok(SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: sw.ms.tris.len() * layers, nodes: nn, layers, order: o as u8, size: sw.ms.size, quality: sw.ms.quality.clone(), volume, frames: None, time: None })
+    Ok(SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: sw.ms.tris.len() * layers, nodes: nn, layers, order: o as u8, size: sw.ms.size, quality: sw.ms.quality.clone(), volume, frames: None, time: None, elec: None, work: [0.0; 2] })
 }
 
 /// The integration points of a 3D mesh for the nonlinear solvers (0.5.7: shared by swept wedges

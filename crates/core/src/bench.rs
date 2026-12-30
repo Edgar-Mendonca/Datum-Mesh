@@ -3505,8 +3505,8 @@ pub(crate) fn setup_essentials() -> Vec<Check> {
 /// The benchmarks there are (0.11.5): `run` must give rows for each of 1 to this, and at least
 /// `ROWS_AT_LEAST` rows in all (the count of the last verification record). Raise them with a
 /// new benchmark; lowering either means a check was taken out, which a release must say.
-pub const BENCHMARKS: u32 = 60;
-pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174 + 10 + 85;
+pub const BENCHMARKS: u32 = 61;
+pub const ROWS_AT_LEAST: usize = 766 + 47 + 73 + 62 + 174 + 10 + 85 + 72;
 
 pub fn run() -> Vec<Check> {
     let mut v = cantilever();
@@ -3569,6 +3569,7 @@ pub fn run() -> Vec<Check> {
     v.extend(geometry_brep());
     v.extend(jobs_and_python());
     v.extend(geometry_features());
+    v.extend(electric());
     v
 }
 
@@ -5904,6 +5905,287 @@ pub fn mixed_and_joints() -> Vec<Check> {
     v
 }
 
+/// Benchmark 61 (0.11.13): current flow, electrostatics and Joule heating, solved by the heat
+/// elements (`solids::electric`), against closed forms: the resistance of a bar L/σA and of a ring
+/// ln(b/a)/2πσt, parallel-plate, coaxial 2πεL/ln(b/a) and spherical 4πεab/(b − a) capacitors with
+/// the energy ½CV², a strip with a hole (the current at its side twice the far current), a
+/// charged slab, and the Joule-heated wire and slab (parabolic temperatures, q''' = J²/σ), in 2D,
+/// axisymmetric and 3D elements; the current and charge balances and the power both ways.
+pub fn electric() -> Vec<Check> {
+    use crate::model::{Step, StepKind};
+    use crate::solids::electric::{joule, solve, EPS0};
+    use crate::solids::tet::{grid, hex_grid, TetMesh};
+    use std::f64::consts::PI;
+    let mut v = vec![];
+    let (sig, er) = (58e6, 2.1);
+    let src_r = "Ohm's law: R = L/σA for a uniform bar (exact)";
+    let src_ring = "Radial conduction through a ring: R = ln(b/a)/(2πσt)";
+    let src_pp = "Parallel plates: C = εA/d (exact, sides insulated, no fringing)";
+    let src_cx = "Coaxial conductors: C = 2πεL/ln(b/a)";
+    let src_sp = "Concentric spheres: C = 4πεab/(b − a)";
+    let src_bal = "Conservation of charge (Kirchhoff, Gauss): what flows in flows out";
+    let src_pw = "Power both ways: ∫σ|∇V|²dV = Σ V I (energy ½∫D·E dV = ½ Σ V Q)";
+    let src_w = "Energy of a capacitor: W = ½CV²";
+    // A plane model of one shape of copper (σ) or PTFE (εr).
+    let shape = |a: Analysis, g: Geom| {
+        let (mut d, ids) = part(a, 70e9, 0.3, vec![(g, false)]);
+        (d.m.materials[0].sigma, d.m.materials[0].eps_r) = (sig, er);
+        (d, ids[0])
+    };
+    let volt = |d: &mut Doc, s: u32, e: u32, x: f64| edge_support(d, s, e, SupportKind::Voltage { v: x });
+    let heat2 = |r: crate::Results| match r { crate::Results::Heat(h) => h, _ => panic!("electric results") };
+    let el = |h: &heat::HeatResults| h.elec.as_deref().cloned().expect("electric summary");
+    let rows = |v: &mut Vec<Check>, name: &'static str, h: &heat::HeatResults| {
+        let e = el(h);
+        v.push(check(61, name, if e.kind == "current" { "Current balance (1 + imbalance)" } else { "Charge balance (1 + imbalance)" }, "ratio", 1.0, 1.0 + h.imbalance, 1e-9, src_bal));
+        v.push(check(61, name, if e.kind == "current" { "Power from the boundary Σ V I over ∫σ|∇V|²dV" } else { "Energy from the boundary ½ Σ V Q over ½∫D·E dV" }, "ratio", 1.0, e.boundary / e.power, 1e-8, src_pw));
+    };
+    // ---- 1. A copper bar 0.1 × 0.01 m (0.01 thick), 1 V across: R = L/σA, exact for any mesh.
+    let (l, w, t) = (0.1, 0.01, 0.01);
+    for order in [1u8, 2] {
+        let (mut d, s) = shape(Analysis::Heat, Geom::rect(0.0, 0.0, l, w));
+        (d.m.thickness, d.m.mesh.order, d.m.mesh.size) = (t, order, 0.004);
+        volt(&mut d, s, 3, 1.0);
+        volt(&mut d, s, 1, 0.0);
+        add_id(&mut d, Item::Step(Step { kind: StepKind::Current, ..Default::default() }));
+        let h = heat2(crate::solve_for(&d.m, None).expect("bar"));
+        let name = if order == 1 { "Copper bar, 1 V across, 3-node triangles (a Current Flow step)" } else { "Copper bar, 1 V across, 6-node triangles (a Current Flow step)" };
+        let (e, r0) = (el(&h), l / (sig * w * t));
+        v.push(check(61, name, "Resistance L/σA", "ratio", r0, e.between.expect("two voltages")[2], 1e-9, src_r));
+        v.push(check(61, name, "Current density σV/L", "ratio", sig / l, h.field("jmag").max, 1e-8, src_r));
+        v.push(check(61, name, "Power V²/R", "ratio", 1.0 / r0, e.power, 1e-9, src_r));
+        rows(&mut v, name, &h);
+    }
+    // The same bar fed 100 A at one end, grounded at the other: V = IR at the fed end.
+    {
+        let (mut d, s) = shape(Analysis::Heat, Geom::rect(0.0, 0.0, l, w));
+        (d.m.thickness, d.m.mesh.order, d.m.mesh.size) = (t, 2, 0.004);
+        edge_load(&mut d, s, 3, LoadKind::Current { i: 100.0 });
+        volt(&mut d, s, 1, 0.0);
+        let h = heat2(solve(&d.m, StepKind::Current).expect("fed bar"));
+        let name = "Copper bar fed 100 A at one end, grounded at the other, 6-node triangles";
+        v.push(check(61, name, "Voltage at the fed end IL/σA", "ratio", 100.0 * l / (sig * w * t), h.field("v").max, 1e-9, src_r));
+        v.push(check(61, name, "Current into the ground (−100 A)", "ratio", -100.0, h.supports[0].q, 1e-9, src_bal));
+        rows(&mut v, name, &h);
+    }
+    // ---- 2. A ring a = 0.01, b = 0.03 m, a quarter by symmetry, 1 V inside, 0 V outside: copper
+    // (current across) and as a coaxial capacitor with PTFE between.
+    let q = (std::f64::consts::FRAC_PI_8).tan();
+    let (a, b) = (0.01, 0.03);
+    {
+        let (mut d, s) = shape(Analysis::Heat, Geom::Poly { pts: vec![[a, 0.0], [b, 0.0], [0.0, b], [0.0, a]], bulge: vec![0.0, q, 0.0, -q] });
+        (d.m.mesh.order, d.m.mesh.size) = (2, 0.001);
+        volt(&mut d, s, 3, 1.0);
+        volt(&mut d, s, 1, 0.0);
+        let tt = d.m.thickness;
+        let h = heat2(solve(&d.m, StepKind::Current).expect("ring"));
+        let name = "Copper ring, a quarter, current from the bore outwards, 6-node triangles";
+        v.push(check(61, name, "Resistance of the whole ring ln(b/a)/(2πσt)", "ratio", (b / a).ln() / (2.0 * PI * sig * tt), el(&h).between.expect("two voltages")[2] / 4.0, 1e-4, src_ring));
+        rows(&mut v, name, &h);
+        let h = heat2(solve(&d.m, StepKind::Electrostatic).expect("coax"));
+        let name = "Coaxial capacitor, a quarter, PTFE between, 6-node triangles";
+        let (c0, e) = (2.0 * PI * EPS0 * er * tt / (b / a).ln() / 4.0, el(&h));
+        v.push(check(61, name, "Capacitance 2πεL/ln(b/a)", "ratio", c0, e.between.expect("two voltages")[2], 1e-4, src_cx));
+        v.push(check(61, name, "Energy ½CV²", "ratio", 0.5 * c0, e.power, 1e-4, src_w));
+        v.push(check(61, name, "Charge on the outer conductor −CV (Gauss)", "ratio", -c0, h.supports[1].q, 1e-4, src_bal));
+        rows(&mut v, name, &h);
+    }
+    // ---- 3. Axisymmetric: a tube a < r < b, 0.05 m long, across its wall (radial current, and
+    // as a coaxial capacitor) and along it (R = L/σπ(b² − a²), exact).
+    {
+        let ll = 0.05;
+        let (mut d, s) = shape(Analysis::Axi, Geom::rect(a, 0.0, b, ll));
+        (d.m.mesh.order, d.m.mesh.size) = (2, 0.002);
+        volt(&mut d, s, 3, 1.0);
+        volt(&mut d, s, 1, 0.0);
+        let h = heat2(solve(&d.m, StepKind::Current).expect("tube across"));
+        let name = "Tube, current across its wall, axisymmetric 6-node triangles";
+        v.push(check(61, name, "Resistance ln(b/a)/(2πσL)", "ratio", (b / a).ln() / (2.0 * PI * sig * ll), el(&h).between.expect("two voltages")[2], 1e-4, src_ring));
+        rows(&mut v, name, &h);
+        let h = heat2(solve(&d.m, StepKind::Electrostatic).expect("coax axi"));
+        let name = "Coaxial capacitor, axisymmetric 6-node triangles, PTFE between";
+        let (c0, e) = (2.0 * PI * EPS0 * er * ll / (b / a).ln(), el(&h));
+        v.push(check(61, name, "Capacitance 2πεL/ln(b/a)", "ratio", c0, e.between.expect("two voltages")[2], 1e-4, src_cx));
+        v.push(check(61, name, "Energy ½CV²", "ratio", 0.5 * c0, e.power, 1e-4, src_w));
+        rows(&mut v, name, &h);
+        let (mut d, s) = shape(Analysis::Axi, Geom::rect(a, 0.0, b, ll));
+        d.m.mesh.size = 0.004;
+        volt(&mut d, s, 0, 1.0);
+        volt(&mut d, s, 2, 0.0);
+        let h = heat2(solve(&d.m, StepKind::Current).expect("tube along"));
+        let name = "Tube, current along it, axisymmetric 3-node triangles";
+        v.push(check(61, name, "Resistance L/σπ(b² − a²)", "ratio", ll / (sig * PI * (b * b - a * a)), el(&h).between.expect("two voltages")[2], 1e-9, src_r));
+        rows(&mut v, name, &h);
+    }
+    // ---- 4. Concentric spheres a = 0.01, b = 0.03 m (the half-section, axisymmetric), 1 V inside.
+    {
+        let (mut d, s) = shape(Analysis::Axi, Geom::Poly { pts: vec![[0.0, -b], [0.0, b], [0.0, a], [0.0, -a]], bulge: vec![1.0, 0.0, -1.0, 0.0] });
+        (d.m.mesh.order, d.m.mesh.size) = (2, 0.001);
+        volt(&mut d, s, 2, 1.0);
+        volt(&mut d, s, 0, 0.0);
+        let h = heat2(solve(&d.m, StepKind::Electrostatic).expect("spheres"));
+        let name = "Spherical capacitor, axisymmetric 6-node triangles, PTFE between";
+        let (c0, e) = (4.0 * PI * EPS0 * er * a * b / (b - a), el(&h));
+        v.push(check(61, name, "Capacitance 4πεab/(b − a)", "ratio", c0, e.between.expect("two voltages")[2], 1e-4, src_sp));
+        v.push(check(61, name, "Energy ½CV²", "ratio", 0.5 * c0, e.power, 1e-4, src_w));
+        v.push(check(61, name, "Field at the inner sphere b/(a(b − a)) V/m", "ratio", b / (a * (b - a)), h.field("emag").max, 5e-3, "Concentric spheres: E = Q/(4πεr²)"));
+        rows(&mut v, name, &h);
+    }
+    // ---- 5. Parallel plates 0.01 m apart, 0.05 wide, 100 V; and a charged slab between grounded
+    // plates: V = ρy(d − y)/2ε, the most ρd²/8ε (exact for 6-node triangles).
+    {
+        let (dd, ww) = (0.01, 0.05);
+        let plates = || {
+            let (mut d, s) = shape(Analysis::Heat, Geom::rect(0.0, 0.0, ww, dd));
+            (d.m.mesh.order, d.m.mesh.size) = (2, 0.0025);
+            (d, s)
+        };
+        let (mut d, s) = plates();
+        volt(&mut d, s, 2, 100.0);
+        volt(&mut d, s, 0, 0.0);
+        let tt = d.m.thickness;
+        let h = heat2(solve(&d.m, StepKind::Electrostatic).expect("plates"));
+        let name = "Parallel-plate capacitor, PTFE between, 6-node triangles";
+        let (c0, e) = (EPS0 * er * ww * tt / dd, el(&h));
+        v.push(check(61, name, "Capacitance εA/d", "ratio", c0, e.between.expect("two voltages")[2], 1e-9, src_pp));
+        v.push(check(61, name, "Energy ½CV²", "ratio", 0.5 * c0 * 1e4, e.power, 1e-9, src_w));
+        v.push(check(61, name, "Flux density D = εV/d", "ratio", EPS0 * er * 100.0 / dd, h.field("dmag").max, 1e-8, src_pp));
+        rows(&mut v, name, &h);
+        let (mut d, s) = plates();
+        volt(&mut d, s, 2, 0.0);
+        volt(&mut d, s, 0, 0.0);
+        add_id(&mut d, Item::Load(Load { case: 0, id: 0, at: Target::Body, kind: LoadKind::Charge { q: 1e-6 } }));
+        let h = heat2(solve(&d.m, StepKind::Electrostatic).expect("charged slab"));
+        let name = "Charged slab between grounded plates, 6-node triangles";
+        v.push(check(61, name, "Largest potential ρd²/8ε", "ratio", 1e-6 * dd * dd / (8.0 * EPS0 * er), h.field("v").max, 1e-9, "Poisson's equation in one dimension"));
+        v.push(check(61, name, "Charge drawn onto the plates −ρ d w t (Gauss)", "ratio", -1e-6 * dd * ww * tt, h.supports.iter().map(|f| f.q).sum::<f64>(), 1e-9, src_bal));
+        rows(&mut v, name, &h);
+    }
+    // ---- 6. A strip with a small hole (a quarter, 200 holes wide), the current past it: at the
+    // hole's side the current density is twice the far one, as the speed at the side of a
+    // cylinder in potential flow; the hole's edge refined.
+    {
+        let (a, w) = (0.01, 4.0);
+        let mut steps = vec![];
+        let mut last = 0.0;
+        for hh in [a / 2.0, a / 4.0, a / 8.0, a / 16.0] {
+            let (mut d, s) = shape(Analysis::Heat, Geom::Poly { pts: vec![[a, 0.0], [w / 2.0, 0.0], [w / 2.0, w / 2.0], [0.0, w / 2.0], [0.0, a]], bulge: vec![0.0, 0.0, 0.0, 0.0, -q] });
+            (d.m.mesh.order, d.m.mesh.size) = (2, 0.2);
+            d.m.mesh.refine.push(Refine { at: Target::Edge { shape: s, edge: 4 }, size: hh });
+            volt(&mut d, s, 1, 1.0);
+            volt(&mut d, s, 3, 0.0);
+            let h = heat2(solve(&d.m, StepKind::Current).expect("strip with a hole"));
+            let far = el(&h).between.expect("two voltages")[1] / (w / 2.0 * d.m.thickness);
+            let n = h.mesh.nodes.iter().position(|p| p[0].abs() < 1e-12 && (p[1] - a).abs() < 1e-12).expect("the side of the hole");
+            last = h.field("jmag").v[n] / far;
+            steps.push([h.mesh.tris.len() as f64, (last - 2.0f64).abs() / 2.0]);
+        }
+        v.push(with_steps(check(61, "Strip with a small hole, current along it, 6-node triangles", "Current density at the side of the hole over the far one, 2", "ratio", 2.0, last, 1e-2, "Potential flow past a cylinder: twice the far speed at its side (Lamb, Hydrodynamics, §68)"), steps));
+    }
+    // ---- 7. 3D: the bar again (10-node tetrahedra, 8- and 20-node bricks), and plates in bricks.
+    let solid3 = |ms: TetMesh| {
+        let mut d = Doc::new(Model::new(Analysis::SolidHeat));
+        (d.m.materials[0].sigma, d.m.materials[0].eps_r) = (sig, er);
+        d.m.volume = Some(Box::new(ms));
+        d
+    };
+    let face3 = |d: &Doc, c: usize, x: f64| Target::Face { face: d.m.volume.as_ref().unwrap().face_where(|p| (p[c] - x).abs() < 1e-9).expect("face") };
+    let fix3 = |d: &mut Doc, c: usize, x: f64, kind: SupportKind| {
+        let f = face3(d, c, x);
+        add_id(d, Item::Support(Support { id: 0, at: f, kind }));
+    };
+    let heat3 = |r: crate::Results| match r { crate::Results::SolidHeat(h) => h, _ => panic!("3D electric results") };
+    for (ms, name) in [
+        (grid([10, 2, 2], 2, |p| [l * p[0], w * p[1], t * p[2]]), "Copper bar, 1 V across, 10-node tetrahedra"),
+        (hex_grid([10, 2, 2], 1, |p| [l * p[0], w * p[1], t * p[2]]), "Copper bar, 1 V across, 8-node bricks"),
+        (hex_grid([10, 2, 2], 2, |p| [l * p[0], w * p[1], t * p[2]]), "Copper bar, 1 V across, 20-node bricks"),
+    ] {
+        let mut d = solid3(ms.expect("bar"));
+        fix3(&mut d, 0, 0.0, SupportKind::Voltage { v: 1.0 });
+        fix3(&mut d, 0, l, SupportKind::Voltage { v: 0.0 });
+        let h = heat3(solve(&d.m, StepKind::Current).expect("3D bar"));
+        let e = h.elec.as_deref().cloned().expect("summary");
+        v.push(check(61, name, "Resistance L/σA", "ratio", l / (sig * w * t), e.between.expect("two voltages")[2], 1e-9, src_r));
+        v.push(check(61, name, "Current density σV/L", "ratio", sig / l, h.field("jmag").max, 1e-8, src_r));
+        v.push(check(61, name, "Current balance (1 + imbalance)", "ratio", 1.0, 1.0 + h.imbalance, 1e-9, src_bal));
+        v.push(check(61, name, "Power from the boundary Σ V I over ∫σ|∇V|²dV", "ratio", 1.0, e.boundary / e.power, 1e-8, src_pw));
+    }
+    {
+        let mut d = solid3(hex_grid([4, 4, 2], 2, |p| [0.05 * p[0], 0.05 * p[1], 0.01 * p[2]]).expect("plates"));
+        fix3(&mut d, 2, 0.0, SupportKind::Voltage { v: 0.0 });
+        fix3(&mut d, 2, 0.01, SupportKind::Voltage { v: 100.0 });
+        let h = heat3(solve(&d.m, StepKind::Electrostatic).expect("3D plates"));
+        let e = h.elec.as_deref().cloned().expect("summary");
+        let name = "Parallel-plate capacitor, 20-node bricks, PTFE between";
+        let c0 = EPS0 * er * 0.05 * 0.05 / 0.01;
+        v.push(check(61, name, "Capacitance εA/d", "ratio", c0, e.between.expect("two voltages")[2], 1e-9, src_pp));
+        v.push(check(61, name, "Energy ½CV²", "ratio", 0.5 * c0 * 1e4, e.power, 1e-9, src_w));
+        v.push(check(61, name, "Charge balance (1 + imbalance)", "ratio", 1.0, 1.0 + h.imbalance, 1e-9, src_bal));
+    }
+    // ---- 8. Joule heating. A copper wire of radius R = 2 mm, 0.04 m long, 0.04 V along it, its
+    // surface held at 20 °C (axisymmetric, a Joule Heating step): q''' = σ(V/L)²,
+    // T − T₀ = q'''(R² − r²)/4k (exact for 6-node triangles); held along the axis at one end
+    // (symmetry), the rest free, the stress-free temperature T₀: at the axis far from the free end
+    // σz = −EαΔT/2(1 − ν) (Timoshenko and Goodier, Theory of Elasticity, §150, a long solid
+    // cylinder; ΔT the rise at the axis).
+    let src_j = "Conduction with uniform heat made: T − T₀ = q'''(R² − r²)/4k (wire), q'''(a² − y²)/2k (slab); q''' = J²/σ";
+    let src_jb = "Conservation of energy: the Joule heat σ|∇V|² made inside leaves through the held surfaces";
+    let (rr, ll, vv, k, t0) = (0.002f64, 0.04f64, 0.04f64, 390.0, 293.15);
+    let qj = sig * (vv / ll).powi(2);
+    {
+        let (mut d, s) = shape(Analysis::Axi, Geom::rect(0.0, 0.0, rr, ll));
+        d.m.materials[0].k = k;
+        (d.m.mesh.order, d.m.mesh.size, d.m.t_ref) = (2, 0.000125, t0);
+        volt(&mut d, s, 0, vv);
+        volt(&mut d, s, 2, 0.0);
+        edge_support(&mut d, s, 1, SupportKind::Temperature { t: t0 });
+        edge_support(&mut d, s, 0, SupportKind::Symmetry);
+        add_id(&mut d, Item::Step(Step { kind: StepKind::Joule, ..Default::default() }));
+        let Ok(crate::Results::Plane(p)) = crate::solve_for(&d.m, None) else { panic!("the wire") };
+        let name = "Joule-heated wire in stress (a Joule Heating step), axisymmetric 6-node triangles";
+        let dt = qj * rr * rr / (4.0 * k);
+        let (e, nu, al) = (d.m.materials[0].e, d.m.materials[0].nu, d.m.materials[0].alpha);
+        v.push(check(61, name, "Temperature rise at the axis q'''R²/4k", "dtemp", dt, at(&p, "t", [0.0, ll / 2.0]) - t0, 1e-6, src_j));
+        v.push(check(61, name, "Axial stress at the axis −EαΔT/2(1 − ν)", "stress", -e * al * dt / (2.0 * (1.0 - nu)), at(&p, "sy", [0.0, ll / 2.0]), 1e-2, "Thermal stress in a long solid cylinder (Timoshenko and Goodier, Theory of Elasticity, §150)"));
+        let n = p.mesh.nodes.iter().enumerate().min_by(|x, y| (x.1[0] - rr / 2.0).hypot(x.1[1] - ll / 2.0).total_cmp(&(y.1[0] - rr / 2.0).hypot(y.1[1] - ll / 2.0))).expect("a node").0;
+        let r = p.mesh.nodes[n][0] / rr;
+        v.push(check(61, name, "Radial stress halfway out −EαΔT(1 − r²/R²)/4(1 − ν)", "stress", -e * al * dt * (1.0 - r * r) / (4.0 * (1.0 - nu)), p.field("sx").v[n], 1e-2, "Thermal stress in a long solid cylinder (Timoshenko and Goodier, Theory of Elasticity, §150)"));
+    }
+    // A slab 2a = 4 mm thick (2D heat, and 10-node tetrahedra), current along it, both faces held
+    // at 20 °C: T − T₀ = q'''a²/2k at the middle.
+    {
+        let (a2, len) = (0.004, 0.02);
+        let (mut d, s) = shape(Analysis::Heat, Geom::rect(0.0, 0.0, len, a2));
+        d.m.materials[0].k = k;
+        (d.m.mesh.order, d.m.mesh.size) = (2, 0.001);
+        volt(&mut d, s, 3, vv * len / ll);
+        volt(&mut d, s, 1, 0.0);
+        edge_support(&mut d, s, 0, SupportKind::Temperature { t: t0 });
+        edge_support(&mut d, s, 2, SupportKind::Temperature { t: t0 });
+        let sid = add_id(&mut d, Item::Step(Step { kind: StepKind::Joule, ..Default::default() }));
+        let h = heat2(crate::solve_for(&d.m, None).expect("slab"));
+        let name = "Joule-heated slab, 6-node triangles (a Joule Heating step)";
+        v.push(check(61, name, "Temperature rise at the middle q'''a²/2k", "dtemp", qj * (a2 / 2.0).powi(2) / (2.0 * k), h.field("t").max - t0, 1e-9, src_j));
+        let jh = h.loads.iter().find(|f| f.id == sid).expect("the Joule heat").q;
+        v.push(check(61, name, "Joule heat in the heat balance over the power ∫σ|∇V|²dV", "ratio", 1.0, jh / el(&h).power, 1e-9, src_jb));
+        v.push(check(61, name, "Joule heat over q''' × volume", "ratio", 1.0, jh / (qj * len * a2 * d.m.thickness), 1e-9, src_j));
+        v.push(check(61, name, "Heat balance (1 + imbalance)", "ratio", 1.0, 1.0 + h.imbalance, 1e-9, src_jb));
+        let mut d3 = solid3(grid([5, 4, 1], 2, |p| [len * p[0], a2 * p[1], 0.002 * p[2]]).expect("slab 3D"));
+        d3.m.materials[0].k = k;
+        fix3(&mut d3, 0, 0.0, SupportKind::Voltage { v: vv * len / ll });
+        fix3(&mut d3, 0, len, SupportKind::Voltage { v: 0.0 });
+        fix3(&mut d3, 1, 0.0, SupportKind::Temperature { t: t0 });
+        fix3(&mut d3, 1, a2, SupportKind::Temperature { t: t0 });
+        let h3 = heat3(joule(&d3.m, 5).expect("slab 3D"));
+        let name = "Joule-heated slab, 10-node tetrahedra";
+        v.push(check(61, name, "Temperature rise at the middle q'''a²/2k", "dtemp", qj * (a2 / 2.0).powi(2) / (2.0 * k), h3.field("t").max - t0, 1e-9, src_j));
+        let jh = h3.loads.iter().find(|f| f.id == 5).expect("the Joule heat").q;
+        v.push(check(61, name, "Joule heat in the heat balance over the power ∫σ|∇V|²dV", "ratio", 1.0, jh / h3.elec.as_deref().expect("summary").power, 1e-9, src_jb));
+        v.push(check(61, name, "Heat balance (1 + imbalance)", "ratio", 1.0, 1.0 + h3.imbalance, 1e-9, src_jb));
+    }
+    v
+}
+
 pub fn not_verified() -> Vec<Gap> {
     vec![
         Gap { what: "The textbook convergence rate of 4-node tetrahedra", why: "On the same cylinder (2 to 16 elements through the wall) the largest error falls at 1.44, 1.65, 1.67 towards the textbook 2, the same as CalculiX's to the digits shown (0.10.26). Stiff in bending: use 10-node tetrahedra, the default." },
@@ -5943,6 +6225,7 @@ pub fn not_verified() -> Vec<Gap> {
         Gap { what: "Our own geometry engine (benchmark 54) in use", why: "Stage G1 only: its curves, surfaces, projections and closed-form intersections are checked against closed forms, but nothing in the window or the meshers uses it yet (the sketcher, the solids and the Booleans are later stages), and the geometry in use is still the adapted engine. NURBS degree elevation, intersections of trimmed faces, of cones and tori, and of NURBS surfaces are not built. Projections onto NURBS and ellipses start from the nearest of a few samples in each knot span and then follow Newton's method, so they find a nearest point near the best sample: on a strongly curved piece that can be a local, not the global, nearest point; this is checked only on the rows' cases." },
         Gap { what: "Our own boundary representation (benchmark 58) in use", why: "Stage G3: solids made by Euler operators (prisms and solids of revolution of sketch regions, and the box, cylinder, cone, sphere and torus), checked, measured, meshed for display and written as STEP, each against closed forms, but not used by the window or the meshers yet (G4 wires it in). Not built: Booleans, blends, revolving a region with holes, reading STEP files of other programs (the reader takes the entities we write). Display meshes of doubly curved faces (spheres, tori, curves turned about an axis) are watertight and within the chord tolerance but have more, and thinner, triangles than they need. Faces on NURBS surfaces are integrated by Gauss rules that are not exact for a rational integrand (about 4e-10 on the revolved ellipse). Our STEP files and the old engine's, meshed by Gmsh side by side, are a test that needs Gmsh (crates/cad/tests/brep_engines.rs), not a row of this report." },
         Gap { what: "Our own features and timeline (benchmark 60) in use", why: "Stage G4: extrude (one way, the other, both ways evenly, two distances), revolve (a full turn and less), holes (through, blind, counterbored) and cuts from a sketch on a flat face, patterns, mirror (as a copy, or joined where the image meets the original in one flat face), move, construction planes and axes, and the timeline (rollback, suppress, edit, rename, delete, undo) answer the window's commands, behind a setting (DATUM_GEOMETRY_ENGINE=ours); the window still uses the old engine. Cuts and holes are made only where no general Boolean is needed (inside one flat face, square into it, to a floor or out through one parallel flat face); the rest is refused with the reason until Booleans (G5). Not built: revolved cuts, a profile with an island cut or revolved a full turn, patterns of features other than holes, expressions over parameters as sizes, meshing more than one solid of ours at a time. The modelled examples built by both engines and solved on both meshes are a test that needs Gmsh (crates/cad/tests/feature_engines.rs), not a row of this report." },
+        Gap { what: "Electric fields beyond steady, linear conduction (0.11.13)", why: "Current flow, electrostatics and one-way Joule heating are checked against closed forms on 2D, axisymmetric and 3D meshes (benchmark 61). Not built: a conductivity that changes with the temperature (two-way Joule heating), Joule heat in time, alternating currents, magnetic fields and induction, contact resistance between parts, dielectric breakdown, and electric steps on swept solids. The resistance and capacitance are given between two voltage levels only." },
     ]
 }
 
@@ -6352,6 +6635,19 @@ mod tests {
             assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
         }
         assert_eq!(rows.len(), 47);
+    }
+
+    /// Benchmark 61 alone (0.11.13), every row printed (`--nocapture`).
+    #[test]
+    fn electric_on_its_own() {
+        let rows = super::electric();
+        for r in &rows {
+            eprintln!("{} | {} | {:.6e} against {:.6e}, error {:.2e} (tolerance {:.0e})", r.name, r.quantity, r.result, r.reference, r.error, r.tolerance);
+        }
+        for r in &rows {
+            assert!(r.pass, "{}: {} gave {} against {} (error {:.2e})", r.name, r.quantity, r.result, r.reference, r.error);
+        }
+        assert_eq!(rows.len(), 72);
     }
 
     #[test]

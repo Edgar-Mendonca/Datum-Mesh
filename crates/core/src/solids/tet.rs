@@ -2545,14 +2545,20 @@ pub fn modes(m: &Model, count: usize) -> Result<super::solid::SolidModes, String
 /// Steady heat conduction in an imported mesh (0.5.6): fixed temperatures on faces, heat flux
 /// and convection on faces, heat made inside; temperatures, heat flux and the heat balance.
 pub fn heat(m: &Model) -> Result<super::solid::SolidHeatResults, String> {
-    let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
-    super::quality::refuse(ms)?;
     let has_t = m.supports.iter().any(|s| matches!(s.kind, SupportKind::Temperature { .. }));
     let has_conv = m.loads.iter().any(|l| matches!(l.kind, LoadKind::Convection { h, .. } if h > 0.0));
     if !has_t && !has_conv {
         return Err("Fix a temperature on a face, or add convection to a fluid: without one the temperatures have no level to settle at (Loads tab).".into());
     }
-    let a = heat_asm(m, ms, false)?;
+    heat_src(m, None)
+}
+
+/// Steady heat conduction through a meshed solid with a heat made element by element (0.11.13,
+/// Joule heating; `heat::Src`).
+pub(crate) fn heat_src(m: &Model, src: crate::heat::Src) -> Result<super::solid::SolidHeatResults, String> {
+    let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
+    super::quality::refuse(ms)?;
+    let a = heat_asm(m, ms, false, src)?;
     let (u, stats) = a.sys.solve(&a.held, &a.fixed)?;
     Ok(heat_finish(m, ms, a, &u, &u, None, stats))
 }
@@ -2563,11 +2569,11 @@ pub fn heat_time(m: &Model, s: &super::transient::Settings) -> Result<(super::so
     use super::transient::{at_factor, run, Lin};
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
     super::quality::refuse(ms)?;
-    let set = heat_asm(m, ms, true)?;
-    let rest = heat_asm(&at_factor(m, s.start, 0.0), ms, false)?;
+    let set = heat_asm(m, ms, true, None)?;
+    let rest = heat_asm(&at_factor(m, s.start, 0.0), ms, false, None)?;
     let r = run(Lin { sys: &set.sys, held: &set.held, fixed: &set.fixed }, Lin { sys: &rest.sys, held: &rest.held, fixed: &rest.fixed }, &set.cap, s)?;
     let (u_th, store) = r.theta_point(&set.cap, true, s.theta);
-    let end = heat_asm(&at_factor(m, s.start, r.lam_theta), ms, false)?;
+    let end = heat_asm(&at_factor(m, s.start, r.lam_theta), ms, false, None)?;
     let stored: f64 = store.iter().sum();
     let mut out = heat_finish(m, ms, end, &r.last, &u_th, Some(&store), r.stats.clone());
     let (_, ids) = surface(ms);
@@ -2581,7 +2587,7 @@ pub fn heat_time(m: &Model, s: &super::transient::Settings) -> Result<(super::so
 /// stress (0.11.10).
 pub(crate) fn temperatures(m: &Model) -> Result<Vec<f64>, String> {
     let ms = m.volume.as_deref().ok_or("This 3D solid has no imported mesh.")?;
-    let a = heat_asm(m, ms, false)?;
+    let a = heat_asm(m, ms, false, None)?;
     Ok(a.sys.solve(&a.held, &a.fixed)?.0)
 }
 
@@ -2599,7 +2605,7 @@ pub(crate) struct HeatAsm {
     warnings: Vec<String>,
 }
 
-pub(crate) fn heat_asm(m: &Model, ms: &TetMesh, with_cap: bool) -> Result<HeatAsm, String> {
+pub(crate) fn heat_asm(m: &Model, ms: &TetMesh, with_cap: bool, src: crate::heat::Src) -> Result<HeatAsm, String> {
     let mut kc: HashMap<u32, (f64, f64)> = HashMap::new();
     let mut el_k = Vec::with_capacity(ms.tets.len());
     let mut el_c = Vec::with_capacity(ms.tets.len());
@@ -2648,10 +2654,11 @@ pub(crate) fn heat_asm(m: &Model, ms: &TetMesh, with_cap: bool) -> Result<HeatAs
     let mut warnings = vec![];
     let gen: Vec<(u32, f64)> = m.loads.iter().filter_map(|l| if let (LoadKind::Heat { q }, Target::Body) = (&l.kind, &l.at) { Some((l.id, *q)) } else { None }).collect();
     let mut fgen = vec![0.0; gen.len()];
-    let rule = if ms.hex { super::hex::rule(ms.per()) } else if gen.is_empty() { rule(ms.order) } else { rule14() };
+    let rule = if ms.hex { super::hex::rule(ms.per()) } else if gen.is_empty() && src.is_none() { rule(ms.order) } else { rule14() };
+    let mut fsrc = 0.0;
     // 0.11.2: hexahedra with their own shape functions and full rule.
     let at = |xyz: &[[f64; 3]], x: [f64; 3]| if ms.hex { super::hex::grads(xyz, x) } else { grads(xyz, ms.order, x) };
-    for (el, &kk) in ms.tets.iter().zip(&el_k) {
+    for (e, (el, &kk)) in ms.tets.iter().zip(&el_k).enumerate() {
         let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
         let nd = el.len();
         for &(x, w) in &rule {
@@ -2660,6 +2667,14 @@ pub(crate) fn heat_asm(m: &Model, ms: &TetMesh, with_cap: bool) -> Result<HeatAs
                 return Err("The mesh has an element turned inside out; remesh it.".into());
             }
             let w = w * det;
+            if let Some((_, sv)) = src {
+                // The heat made, interpolated from the element's nodes.
+                let q = w * n.iter().zip(&sv[e]).map(|(a, b)| a * b).sum::<f64>();
+                for i in 0..nd {
+                    sys.f[el[i] as usize] += n[i] * q;
+                    fsrc += n[i] * q;
+                }
+            }
             for i in 0..nd {
                 for j in 0..=i {
                     let (r, c) = (el[i] as usize, el[j] as usize);
@@ -2690,12 +2705,16 @@ pub(crate) fn heat_asm(m: &Model, ms: &TetMesh, with_cap: bool) -> Result<HeatAs
     let face = |at: &Target| facets_on(m, ms, at);
     let points = |fs: &[(u32, u8)]| fs.iter().flat_map(|&(e, k)| facet_points(ms, e as usize, k as usize)).collect::<Vec<_>>();
     let mut fload: Vec<(u32, f64)> = gen.iter().zip(&fgen).map(|((id, _), q)| (*id, *q)).collect();
+    fload.extend(src.map(|(id, _)| (id, fsrc)));
     let mut conv: Vec<(u32, f64, f64, Vec<(f64, Vec<(usize, f64)>)>)> = vec![];
     for l in &m.loads {
         match (&l.kind, face(&l.at)) {
-            (LoadKind::Flux { q }, Some(fs)) => {
+            (LoadKind::Flux { q } | LoadKind::Current { i: q }, Some(fs)) => {
+                // 0.11.13: a whole current, spread evenly over the face's area.
+                let pts = points(&fs);
+                let q = if matches!(l.kind, LoadKind::Current { .. }) { let a: f64 = pts.iter().map(|(_, nv, ns)| dot(*nv, *nv).sqrt() * ns.iter().map(|x| x.1).sum::<f64>()).sum(); if a > 0.0 { q / a } else { 0.0 } } else { *q };
                 let mut total = 0.0;
-                for (_, nv, ns) in points(&fs) {
+                for (_, nv, ns) in pts {
                     let da = dot(nv, nv).sqrt();
                     for (n, w) in ns {
                         sys.f[n] += w * q * da;
@@ -2753,8 +2772,8 @@ fn heat_finish(m: &Model, ms: &TetMesh, a: HeatAsm, u: &[f64], uf: &[f64], store
     let _ = m;
     let HeatAsm { sys, el_k, fload, conv, sup_nodes, warnings, .. } = a;
     let nn = ms.nodes.len();
-    let at = |xyz: &[[f64; 3]], x: [f64; 3]| if ms.hex { super::hex::grads(xyz, x) } else { grads(xyz, ms.order, x) };
     let ku = sys.mul(uf);
+    let work = [(0..nn).map(|n| uf[n] * ku[n]).sum(), (0..nn).map(|n| uf[n] * sys.f[n]).sum()];
     let st = |n: usize| store.map_or(0.0, |s| s[n]);
     let supports: Vec<Flow> = sup_nodes.iter().map(|(id, ns)| Flow { id: *id, q: ns.iter().map(|&n| ku[n] + st(n) - sys.f[n]).sum::<f64>() }).collect();
     let mut loads: Vec<Flow> = fload.into_iter().map(|(id, q)| Flow { id, q }).collect();
@@ -2767,40 +2786,18 @@ fn heat_finish(m: &Model, ms: &TetMesh, a: HeatAsm, u: &[f64], uf: &[f64], store
     let size: f64 = supports.iter().chain(loads.iter()).map(|f| f.q.abs()).sum::<f64>() + stored.abs();
     let imbalance = if size > 0.0 { total.abs() / size } else { 0.0 };
     // Heat flux −k ∇T at each element's nodes, averaged by volume.
-    let refs = node_ref(ms.order);
-    let mut acc = vec![[0.0f64; 3]; nn];
-    let mut wsum = vec![0.0f64; nn];
-    for (el, &kk) in ms.tets.iter().zip(&el_k) {
-        let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
-        let flux = |x: [f64; 3]| {
-            let (g, _, _) = at(&xyz, x);
-            let mut grad = [0.0; 3];
-            for (i, gi) in g.iter().enumerate() {
-                for c in 0..3 {
-                    grad[c] += gi[c] * u[el[i] as usize];
-                }
-            }
-            grad.map(|v| -kk * v)
-        };
-        // 0.11.2: 8-node hexahedra from their Gauss points out to the corners; the rest at the nodes.
-        let (vol, at_nodes): (f64, Vec<[f64; 3]>) = if ms.hex {
-            let vals = if el.len() == 8 { super::hex::extrapolate(8, &super::hex::gauss(2).into_iter().map(|p| flux(p.0)).collect::<Vec<_>>()) } else { super::hex::node_ref(el.len()).into_iter().map(flux).collect() };
-            (super::hex::volume(&xyz).abs(), vals)
-        } else {
-            (grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0, refs.iter().map(|&x| flux(x)).collect())
-        };
-        for (q, f) in at_nodes.iter().enumerate() {
-            let n = el[q] as usize;
-            for c in 0..3 {
-                acc[n][c] += f[c] * vol;
-            }
-            wsum[n] += vol;
-        }
-    }
-    let qv: Vec<[f64; 3]> = (0..nn).map(|n| acc[n].map(|v| v / wsum[n].max(1e-300))).collect();
+    let g = elem_grads(ms, u);
+    let (qv, _) = smooth3(ms, &g, |k, g| g.map(|v| el_k[k] * v));
     let all: Vec<Vec<f64>> = vec![u.to_vec(), qv.iter().map(|q| q[0]).collect(), qv.iter().map(|q| q[1]).collect(), qv.iter().map(|q| q[2]).collect(), qv.iter().map(|q| dot(*q, *q).sqrt()).collect()];
+    let (surface, fields, volume) = fields3(ms, &["t", "qx", "qy", "qz", "qmag"], all);
+    super::solid::SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: ms.tets.len(), nodes: nn, layers: 0, order: ms.order, size: mean_edge(ms), quality: quality(ms), volume, frames: None, time: None, elec: None, work }
+}
+
+/// Nodal values as results over the surface (min, max and where over every node) and the whole
+/// solid for cutting, in the order of `keys`.
+pub(crate) fn fields3(ms: &TetMesh, keys: &[&'static str], all: Vec<Vec<f64>>) -> (Surface, Vec<Field3>, Volume) {
     let (surface, ids) = surface(ms);
-    let fields = ["t", "qx", "qy", "qz", "qmag"].iter().zip(&all).map(|(key, v)| {
+    let fields = keys.iter().zip(&all).map(|(key, v)| {
         let (mut imin, mut imax) = (0, 0);
         for i in 0..v.len() {
             if v[i] < v[imin] {
@@ -2812,8 +2809,58 @@ fn heat_finish(m: &Model, ms: &TetMesh, a: HeatAsm, u: &[f64], uf: &[f64], store
         }
         Field3 { key, min: v[imin], max: v[imax], at_min: ms.nodes[imin], at_max: ms.nodes[imax], v: ids.iter().map(|&n| v[n]).collect() }
     }).collect();
-    let volume = Volume { nodes: ms.nodes.clone(), disp: vec![[0.0; 3]; nn], tets: corner_tets(ms), v: all };
-    super::solid::SolidHeatResults { surface, fields, supports, loads, imbalance, stats, warnings, elements: ms.tets.len(), nodes: nn, layers: 0, order: ms.order, size: mean_edge(ms), quality: quality(ms), volume, frames: None, time: None }
+    let volume = Volume { nodes: ms.nodes.clone(), disp: vec![[0.0; 3]; ms.nodes.len()], tets: corner_tets(ms), v: all };
+    (surface, fields, volume)
+}
+
+/// −∇u at each element's nodes (in the element's order; 8-node bricks from their Gauss points
+/// out to the corners), with the element's volume (0.11.13: shared by the heat flux, the electric
+/// fields and the Joule heat).
+pub(crate) fn elem_grads(ms: &TetMesh, u: &[f64]) -> Vec<(f64, Vec<[f64; 3]>)> {
+    let refs = node_ref(ms.order);
+    let at = |xyz: &[[f64; 3]], x: [f64; 3]| if ms.hex { super::hex::grads(xyz, x) } else { grads(xyz, ms.order, x) };
+    ms.tets
+        .iter()
+        .map(|el| {
+            let xyz: Vec<[f64; 3]> = el.iter().map(|&q| ms.nodes[q as usize]).collect();
+            let minus = |x: [f64; 3]| {
+                let (g, _, _) = at(&xyz, x);
+                let mut d = [0.0; 3];
+                for (i, gi) in g.iter().enumerate() {
+                    for c in 0..3 {
+                        d[c] -= gi[c] * u[el[i] as usize];
+                    }
+                }
+                d
+            };
+            if ms.hex {
+                let vals = if el.len() == 8 { super::hex::extrapolate(8, &super::hex::gauss(2).into_iter().map(|p| minus(p.0)).collect::<Vec<_>>()) } else { super::hex::node_ref(el.len()).into_iter().map(minus).collect() };
+                (super::hex::volume(&xyz).abs(), vals)
+            } else {
+                (grads(&xyz, ms.order, [0.25; 3]).2.abs() / 6.0, refs.iter().map(|&x| minus(x)).collect())
+            }
+        })
+        .collect()
+}
+
+/// Values `f(element, −∇u)` at each element's nodes, averaged at the nodes by volume, and each
+/// element's mean.
+pub(crate) fn smooth3<const D: usize>(ms: &TetMesh, g: &[(f64, Vec<[f64; 3]>)], f: impl Fn(usize, [f64; 3]) -> [f64; D]) -> (Vec<[f64; D]>, Vec<[f64; D]>) {
+    let nn = ms.nodes.len();
+    let (mut acc, mut wsum) = (vec![[0.0; D]; nn], vec![0.0; nn]);
+    let mut el = vec![[0.0; D]; g.len()];
+    for (k, (e, (vol, at))) in ms.tets.iter().zip(g).enumerate() {
+        for (q, d) in at.iter().enumerate() {
+            let v = f(k, *d);
+            let n = e[q] as usize;
+            for c in 0..D {
+                acc[n][c] += v[c] * vol;
+                el[k][c] += v[c] / at.len() as f64;
+            }
+            wsum[n] += vol;
+        }
+    }
+    (acc.iter().zip(&wsum).map(|(a, w)| a.map(|v| v / w.max(1e-300))).collect(), el)
 }
 
 /// The outer surface for drawing: the facets (quadratic ones split in four), and the lines where

@@ -115,6 +115,18 @@ pub fn summary(r: &Value) -> Value {
         }
         out["in_time"] = o;
     }
+    // 0.11.13: an electric step: the power (W) or energy (J) both ways, the current or charge at
+    // each fixed voltage, and between two voltages the resistance or the capacitance.
+    let e = &r["elec"];
+    if e.is_object() {
+        let es = e["kind"] == "electrostatic";
+        let mut o = json!({ "kind": e["kind"], if es { "energy_J" } else { "power_W" }: e["power"], if es { "energy_from_the_boundary_J" } else { "power_from_the_boundary_W" }: e["boundary"] });
+        o[if es { "charge_on_each_fixed_voltage_C" } else { "current_into_each_fixed_voltage_A" }] = if e["terminals"].is_array() { e["terminals"].clone() } else { r["supports"].clone() };
+        if let Some(b) = e["between"].as_array() {
+            o["between_two_voltages"] = json!({ "voltage_V": b[0], if es { "charge_C" } else { "current_A" }: b[1], if es { "capacitance_F" } else { "resistance_ohm" }: b[2] });
+        }
+        out["electric"] = o;
+    }
     out
 }
 
@@ -451,6 +463,22 @@ mod tests {
         // The hot edge is raised at once: a thermal shock at the start (σ near −EαΔT/(1 − ν) at
         // that edge), easing as the heat spreads in.
         assert!(vm.iter().all(|x| x.as_f64().unwrap() > 1e6) && vm[0].as_f64().unwrap() > vm[3].as_f64().unwrap(), "{r}");
+    }
+
+    #[test]
+    fn an_electric_solve_is_summed_up() {
+        // 0.11.13: the bus bar's Joule heating: the power both ways and the current at its
+        // fixed voltage; current flow alone gives the same power.
+        let mut s = Session::default();
+        s.run("new", &json!({ "example": "busbar" })).unwrap();
+        let r = s.run("solve", &json!({})).unwrap();
+        let e = &r["electric"];
+        let (p, b) = (e["power_W"].as_f64().unwrap(), e["power_from_the_boundary_W"].as_f64().unwrap());
+        assert!(e["kind"] == "current" && p > 50.0 && (p - b).abs() < 1e-9 * p, "{r}");
+        assert!((e["current_into_each_fixed_voltage_A"][0]["q"].as_f64().unwrap() + 2000.0).abs() < 1e-6, "{r}");
+        s.doc.m.steps[0].kind = datum_core::model::StepKind::Current;
+        let c = s.run("solve", &json!({})).unwrap();
+        assert!((c["electric"]["power_W"].as_f64().unwrap() - p).abs() < 1e-9 * p, "{c}");
     }
 
     #[test]

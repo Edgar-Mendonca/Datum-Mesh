@@ -71,9 +71,11 @@ fn prepared(m: &model::Model) -> Result<std::borrow::Cow<'_, model::Model>, Stri
         return Err("Reference points, springs and point masses act on meshed solids: mesh the solid (step 4) first.".into());
     }
     sets::refuse_empty(m)?;
-    Ok(match sets::expand(m) {
-        Some(x) => std::borrow::Cow::Owned(x),
-        None => std::borrow::Cow::Borrowed(m),
+    // 0.11.13: fixed voltages, currents and charges act only in an electric step.
+    Ok(match (solids::electric::strip(m), sets::expand(m)) {
+        (Some(x), _) => std::borrow::Cow::Owned(sets::expand(&x).unwrap_or(x)),
+        (None, Some(x)) => std::borrow::Cow::Owned(x),
+        (None, None) => std::borrow::Cow::Borrowed(m),
     })
 }
 

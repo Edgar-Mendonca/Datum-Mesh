@@ -25,6 +25,27 @@ pub fn run(m: &Model, which: Option<Which>) -> Result<Results, String> {
         ));
     }
     crate::sets::refuse_empty(m)?;
+    use crate::solids::electric;
+    if let Some(st) = m.steps.iter().find(|s| s.kind.is_electric()) {
+        // Current flow, electrostatics and Joule heating (0.11.13): a step on its own.
+        if m.steps.len() > 1 {
+            return Err("An electric step (current flow, electrostatics or Joule heating) stands on its own: make it the only step (Solve › Steps).".into());
+        }
+        let mm = cases::scale(&cases::select(m, st.load.or(which))?, st.factor)?;
+        return if st.kind == StepKind::Joule { electric::joule(&mm, st.id) } else { electric::solve(&mm, st.kind) };
+    }
+    // Every other solve leaves the electric items out, and says so.
+    match electric::strip(m) {
+        Some(x) => {
+            let mut r = rest(&x, which)?;
+            electric::warn(&mut r, electric::LEFT_OUT);
+            Ok(r)
+        }
+        None => rest(m, which),
+    }
+}
+
+fn rest(m: &Model, which: Option<Which>) -> Result<Results, String> {
     crate::refuse_thermal_on_solids(m)?;
     crate::solids::elastic::refuse_orthotropic(m)?;
     // 0.11.1: a frame's sets are what they hold (each node, each member).

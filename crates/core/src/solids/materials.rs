@@ -19,6 +19,12 @@ pub struct LibMaterial {
     /// Specific heat (J/kg·K, 0.11.10, from Atlas).
     #[serde(default)]
     pub cp: f64,
+    /// 0.11.13: electrical conductivity (S/m) and relative permittivity, where a source gives them
+    /// (`ELECTRIC`); 0 = not known.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub sigma: f64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub eps_r: f64,
     pub source: String,
     /// 0.11.7: Johnson–Cook constants (and back stresses) where a published source gives them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -28,12 +34,41 @@ pub struct LibMaterial {
 impl LibMaterial {
     /// The library entry as a model material with the given id.
     pub fn to_material(&self, id: u32) -> Material {
-        Material { id, name: self.name.clone(), e: self.e, nu: self.nu, rho: self.rho, fy: self.fy, k: self.k, alpha: self.alpha, cp: self.cp, source: self.source.clone(), hardening: 0.0, metal: self.metal.clone(), elastic: None }
+        Material { id, name: self.name.clone(), e: self.e, nu: self.nu, rho: self.rho, fy: self.fy, k: self.k, alpha: self.alpha, cp: self.cp, sigma: self.sigma, eps_r: self.eps_r, source: self.source.clone(), hardening: 0.0, metal: self.metal.clone(), elastic: None }
     }
 }
 
+fn is_zero(v: &f64) -> bool {
+    *v == 0.0
+}
+
+/// 0.11.13: electrical values at 20 °C, by library id: (id, conductivity S/m, relative
+/// permittivity, source). Conductivity from %IACS is that share of 58.0 MS/m, the annealed copper
+/// standard; from a resistivity ρ it is 1/ρ.
+const IACS: f64 = 58.0e6;
+const ELECTRIC: [(&str, f64, f64, &str); 12] = [
+    ("cu-c11000", IACS, 0.0, "electrical conductivity 100 % IACS (IEC 60028, the International Annealed Copper Standard: 58.0 MS/m at 20 °C)"),
+    ("cu-c26000", 0.28 * IACS, 0.0, "electrical conductivity 28 % IACS at 20 °C (ASM Handbook, Vol. 2, Properties of Wrought Copper and Copper Alloys)"),
+    ("al-1100", 0.59 * IACS, 0.0, "electrical conductivity 59 % IACS at 20 °C, O temper (ASM Handbook, Vol. 2, Properties of Wrought Aluminum and Aluminum Alloys)"),
+    ("al-2024-t3", 0.30 * IACS, 0.0, "electrical conductivity 30 % IACS at 20 °C (ASM Handbook, Vol. 2, Properties of Wrought Aluminum and Aluminum Alloys)"),
+    ("al-6061-t6", 0.43 * IACS, 0.0, "electrical conductivity 43 % IACS at 20 °C (ASM Handbook, Vol. 2, Properties of Wrought Aluminum and Aluminum Alloys)"),
+    ("al-7075-t6", 0.33 * IACS, 0.0, "electrical conductivity 33 % IACS at 20 °C (ASM Handbook, Vol. 2, Properties of Wrought Aluminum and Aluminum Alloys)"),
+    ("ss-304", 1.0 / 0.72e-6, 0.0, "electrical resistivity 0.72 µΩ·m at 20 °C (ASM Handbook, Vol. 1, Wrought Stainless Steels)"),
+    ("ss-316", 1.0 / 0.74e-6, 0.0, "electrical resistivity 0.74 µΩ·m at 20 °C (ASM Handbook, Vol. 1, Wrought Stainless Steels)"),
+    ("ss-430", 1.0 / 0.60e-6, 0.0, "electrical resistivity 0.60 µΩ·m at 20 °C (ASM Handbook, Vol. 1, Wrought Stainless Steels)"),
+    ("ptfe", 0.0, 2.1, "relative permittivity 2.1 at 1 MHz (von Hippel, Dielectric Materials and Applications, 1954)"),
+    ("pe-ld", 0.0, 2.26, "relative permittivity 2.26 at 1 MHz (von Hippel, Dielectric Materials and Applications, 1954)"),
+    ("ps", 0.0, 2.55, "relative permittivity 2.55 at 1 MHz (von Hippel, Dielectric Materials and Applications, 1954)"),
+];
+
 pub fn library() -> Vec<LibMaterial> {
     let mut lib: Vec<LibMaterial> = serde_json::from_str(include_str!("../../data/materials.json")).expect("the materials library is valid JSON");
+    for (id, sigma, eps_r, src) in ELECTRIC {
+        if let Some(l) = lib.iter_mut().find(|l| l.id == id) {
+            (l.sigma, l.eps_r) = (sigma, eps_r);
+            l.source = format!("{}; {src}", l.source);
+        }
+    }
     lib.extend(johnson_cook(&lib));
     lib
 }
@@ -107,5 +142,11 @@ mod tests {
             assert_eq!([j.a / 1e6, j.b / 1e6, j.n, j.c, j.m, j.t_melt, l.rho], row, "{id}");
             assert!(l.source.contains("294 K is Datum Mesh's choice"), "{id}");
         }
+        // 0.11.13: the electrical values, each with its source, carried into the model.
+        assert_eq!(super::ELECTRIC.iter().filter(|e| lib.iter().any(|l| l.id == e.0)).count(), super::ELECTRIC.len());
+        let cu = super::get("cu-c11000").unwrap().to_material(1);
+        assert!(cu.sigma == 58e6 && cu.source.contains("IEC 60028"), "{}", cu.source);
+        assert!(super::get("ptfe").unwrap().to_material(1).eps_r == 2.1);
+        assert!(lib.iter().filter(|l| l.sigma > 0.0 || l.eps_r > 0.0).all(|l| l.source.contains("20 °C") || l.source.contains("1 MHz")));
     }
 }

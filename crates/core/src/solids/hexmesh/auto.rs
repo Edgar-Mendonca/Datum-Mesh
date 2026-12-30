@@ -36,7 +36,7 @@ impl Choice {
 
 /// Why the model itself rules bricks out, before any meshing (None: it does not).
 pub fn refused_by_model(m: &Model) -> Option<String> {
-    if let Some(s) = m.steps.iter().find(|s| s.kind != StepKind::Linear && !s.kind.in_heat_time()) {
+    if let Some(s) = m.steps.iter().find(|s| s.kind != StepKind::Linear && !s.kind.in_heat_time() && !s.kind.is_electric()) {
         let kind = match s.kind {
             StepKind::Newton | StepKind::Arc => "large-deflection",
             StepKind::Spectrum => "response-spectrum",
@@ -44,7 +44,7 @@ pub fn refused_by_model(m: &Model) -> Option<String> {
             StepKind::Large => "large-deformation",
             StepKind::LargePlastic => "yielding with large movements",
             StepKind::Explicit => "explicit-dynamics",
-            StepKind::Linear | StepKind::HeatTime | StepKind::Coupled => "linear",
+            StepKind::Linear | StepKind::HeatTime | StepKind::Coupled | StepKind::Current | StepKind::Electrostatic | StepKind::Joule => "linear",
         };
         return Some(format!("the step \"{}\" is a {kind} step, and bricks are solved by linear static steps, natural frequencies and steady heat conduction in this release.", s.name));
     }

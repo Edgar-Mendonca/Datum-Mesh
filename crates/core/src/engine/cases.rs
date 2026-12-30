@@ -30,6 +30,8 @@ fn scaled(k: &LoadKind, f: f64) -> Option<LoadKind> {
         Gravity { gx, gy, gz } => Gravity { gx: gx * f, gy: gy * f, gz: gz * f },
         Flux { q } => Flux { q: q * f },
         Heat { q } => Heat { q: q * f },
+        Current { i } => Current { i: i * f },
+        Charge { q } => Charge { q: q * f },
         // A mass is the structure's, not a load: never scaled.
         Mass { m, inertia, offset } => Mass { m, inertia, offset },
         Settlement { dx, dy, dz } => Settlement { dx: dx * f, dy: dy * f, dz: dz * f },
