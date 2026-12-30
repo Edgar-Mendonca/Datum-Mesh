@@ -245,19 +245,25 @@ impl Timeline {
                 let dir = get(def, "extent.direction").as_str().unwrap_or("positive");
                 if cutting {
                     let depth = if get(def, "extent.type").as_str() == Some("through_all") { Depth::Through } else { Depth::Blind(need(def, "extent.distance")? * MM) };
+                    // The cut's far face named as an extrusion's end the same way would be.
+                    let (start, far) = match dir {
+                        "negative" => ("start", "bottom"),
+                        "symmetric" | "two_sided" => ("bottom", "top"),
+                        _ => ("start", "top"),
+                    };
                     // Exactly by Euler operators where that is proven; else by the Boolean.
                     let under = b.bodies.iter().enumerate().find_map(|(i, bd)| face_under(&bd.solid, &p).map(|f| (i, f)));
                     if let Some(ts) = tools.as_deref_mut() {
-                        ts.push(cut_tool(b, &p, under, depth, dir, fname, sfx)?);
+                        ts.push(cut_tool(b, &p, under, depth, dir, fname, &format!("{start}{sfx}"), &format!("{far}{sfx}"))?);
                         continue;
                     }
                     if let Some((bi, face)) = under {
-                        if let Ok(s) = cut(&b.bodies[bi].solid, face, &p, depth, fname, &format!("floor{sfx}")) {
+                        if let Ok(s) = cut(&b.bodies[bi].solid, face, &p, depth, fname, &format!("{far}{sfx}")) {
                             b.bodies[bi].solid = s;
                             continue;
                         }
                     }
-                    let tool = cut_tool(b, &p, under, depth, dir, fname, sfx)?;
+                    let tool = cut_tool(b, &p, under, depth, dir, fname, &format!("{start}{sfx}"), &format!("{far}{sfx}"))?;
                     subtract_tool(b, &tool, fname)?;
                     continue;
                 }
@@ -553,8 +559,10 @@ fn hole_tool(c: Point3, n: Vec3, r: f64, depth: Depth, lift: f64, s: &Solid, fna
 }
 
 /// The solid an extruded cut takes away: the profile swept into the solid square to the flat
-/// face it lies on, or (on no face) the way the extent says, to the depth or right through.
-fn cut_tool(b: &Built, p: &Profile, under: Option<(usize, FId)>, depth: Depth, dir: &str, fname: &str, sfx: &str) -> Result<Solid, String> {
+/// face it lies on, or (on no face) the way the extent says, to the depth or right through; its
+/// ends named `start` and `far`.
+#[allow(clippy::too_many_arguments)]
+fn cut_tool(b: &Built, p: &Profile, under: Option<(usize, FId)>, depth: Depth, dir: &str, fname: &str, start: &str, far: &str) -> Result<Solid, String> {
     let mut all = Bbox::default();
     for bd in &b.bodies {
         all = all.union(&bd.solid.bbox());
@@ -591,7 +599,7 @@ fn cut_tool(b: &Built, p: &Profile, under: Option<(usize, FId)>, depth: Depth, d
         return Err("the depth must be a positive length".into());
     }
     let q = moved(p, &Transform::translation(along * from));
-    sweep(&q, &Path::Line(along * len), fname, &format!("start{sfx}"), &format!("floor{sfx}"))
+    sweep(&q, &Path::Line(along * len), fname, start, far)
 }
 
 /// A profile with `sfx` after each piece's tag.
