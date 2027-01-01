@@ -219,6 +219,15 @@ export const closeDialog = () => setDialogs(v => v.slice(0, -1));
 
 /** The results legend card folded to its head (0.10.2): it floats over the view. */
 export const [legendFolded, setLegendFolded] = createSignal(false);
+/** 0.11.15: the legend's header takes one more line for the moment the animation shows (set by
+ *  the animation panel, e.g. "t = 1.2 ms" or "load factor 0.8"); null shows nothing. */
+export const [legendMoment, setLegendMoment] = createSignal<string | null>(null);
+/** 0.11.15: the square max and min markers on the model (View or the legend hides them). */
+export const [marksOn, setMarksOn] = createSignal((() => { try { return localStorage.getItem("dm.marks") !== "0"; } catch { return true; } })());
+export const showMarks = (v: boolean) => { setMarksOn(v); try { localStorage.setItem("dm.marks", v ? "1" : "0"); } catch { /* private window */ } };
+/** The marker clicked: its node (or element) and where it is, shown in a card by it. */
+export type MarkPick = { k: "max" | "min"; v: number; q: string; what: string; at: string; x: number; y: number };
+export const [markPick, setMarkPick] = createSignal<MarkPick | null>(null);
 /** 3D frames (0.10.3): draw each member's local axes (x along it, y the section's depth, z). */
 export const [localAxes, setLocalAxes] = createSignal(false);
 
