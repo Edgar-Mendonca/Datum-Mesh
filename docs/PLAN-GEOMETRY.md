@@ -60,7 +60,8 @@ for our hex mesher. Ours does not have to be as large; it has to do those things
 ## Releases
 
 Each release carries one solver item and one geometry stage, built side by side:
-G1 0.11.9, G2 0.11.10, G3 0.11.11, G4 0.11.12, G5 0.11.13, G6 0.11.14, G7 0.11.15, G8 0.11.16, the
+G1 0.11.9, G2 0.11.10, G3 0.11.11, G4 0.11.12, G5 0.11.13, G6 0.11.16, G7 0.11.17, G8 0.11.18 (two
+releases of window work, 0.11.14 and 0.11.15, came first by the user's decision), the
 switch 0.12.0. Our engine stays behind a setting until 0.12.0. A stage that is not ready ships what
 is proven and moves the rest up one.
 

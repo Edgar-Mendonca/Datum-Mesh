@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.11.14 — 2027-01-01
+
+A new Home page, laid out like the other Datum apps, with every example shown as a picture of its solved result; and the memory the program uses, in the status bar.
+
+- **Home.** The File sidebar in rows (icon and name side by side), as in the other Datum apps. **New**: Start a new study, then the blank 2D frame, 3D frame, 2D part (stress or heat) and 3D solid (stress or heat), each with a new picture. **Examples** on Home itself: every example with a picture of its solved result, in headed groups, with chips to show one kind (frames, 3D frames, 2D parts, 3D solids, nonlinear, dynamics, heat, electric) and the search. **Recent**: name, folder and date; a file that has moved is shown as not found instead of failing to open. The update card stays on the right, and goes below the tiles on a narrower window. The separate Examples page is gone; File › Examples and Home › Examples ▾ open Home at its examples.
+- **Example pictures.** Made by solving each example in the window (`tools/example-pictures.sh`) and shipped beside the program (296 kB for all 35), so they cost the window nothing at start; a missing picture falls back to the example's outline drawing.
+- **Import** in the File sidebar: what the ribbon's Import offers for the open model.
+- **Memory in the status bar**: how much memory Datum Mesh uses, with everything it started (the window, Gmsh meshing, the Python panel's Python), refreshed every few seconds; the tooltip gives Gmsh's and Python's shares and the most used this run.
+- **Roadmap:** two releases of window work come first (0.11.14 and 0.11.15, the simpler window next); acoustics, piezoelectrics and the later geometry stages move to 0.11.16–0.11.18.
+
+Fixed while testing: memory counted each thread as a whole program on Linux (10 GB shown for 572 MB); the pictures in a results report were drawn 26 px wide since 0.10.0; a stray border in the examples search box.
+
+Not verified: the pictures in the Windows installer and the memory tooltip's Gmsh and Python shares on Windows (checked on Linux, the shares with test values). Three pictures could be framed better (a ringing plate shows its static result; the crushed tube and the curved cantilever are small in their frames).
+
 ## 0.11.13 — 2026-12-30
 
 Electricity: current flow, electrostatics and Joule heating; and the fifth stage of our own geometry engine, its Booleans. Two new benchmarks (61 and 62, 203 checks).
