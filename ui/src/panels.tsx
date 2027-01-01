@@ -224,7 +224,7 @@ export const [partsOpen, setPartsOpen] = createSignal(false);
 const STEP_ICONS = ["model", "material", "fixed", "mesh", "solve", "contour"];
 /** A new result opens the Results step (0.10.2, the mock-ups; 0.11.15: the step, so the ribbon and the tree follow). */
 let hadResults = false;
-createRoot(() => createEffect(() => { const r = !!results() && !stale(); if (r && !hadResults && tabStep() !== 5) queueMicrotask(() => goStep(5)); hadResults = r; }));
+createRoot(() => createEffect(() => { const r = !!results() && !stale(); if (r && !hadResults && tabStep() !== 5) queueMicrotask(() => { setTab("results"); setLastStep(5); }); hadResults = r; }));
 const Step = (p: { n: number; t: string; done: boolean; why?: string; children?: JSX.Element }) => (
   <section class="step" classList={{ here: treeStep() === p.n - 1, done: p.done }}>
     <button class="sthead" onClick={() => goStep(p.n - 1)} title={p.done ? `Step ${p.n}: done` : p.why}>
