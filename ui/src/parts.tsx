@@ -10,7 +10,7 @@ import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, m
 import { modeAmp } from "./modes";
 import { toS, scale, pan } from "./canvas";
 import { Q, fmt, unit } from "./units";
-import { Icon } from "./ui";
+import { Icon, MomentLine } from "./ui";
 
 // ---------- fields ----------
 export type FieldDef = { key: string; name: string; short: string; q: Q; heat?: boolean; el?: boolean; strain?: boolean; reverse?: boolean; nodal?: boolean };
@@ -416,6 +416,7 @@ export const PartLegend = () => {
     <Show when={r() && view() !== "mesh" && !modeOn()}>
       <div class="legend rleg" classList={{ folded: legendFolded() }}><button class="lfold" title={legendFolded() ? "Show the legend" : "Fold the legend away"} onClick={() => setLegendFolded(!legendFolded())}>{legendFolded() ? "▸ Legend" : "▾"}</button>
         <Show when={stale()}><div class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={() => import("./cmds").then(c => c.C.solve())}>Solve again (F5)</button></div></Show>
+        <MomentLine />
         <Show when={solvedFor()}><div><b>Load case</b><span>{solvedFor()}</span></div></Show>
         <div class="lrow">
           <select class="fpick" value={d().key} onChange={e => setShow({ ...show(), field: e.currentTarget.value })} title="The result to colour the part by">

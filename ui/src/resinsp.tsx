@@ -6,7 +6,7 @@
 // to any of them), the modes, the load cases, and a menu on each result (show, colours, graph, export).
 import { For, Show, JSX } from "solid-js";
 import { Model, num, isFrame, isBuckle, Results } from "./api";
-import { results, stale, show, setShow, setView, solidRes, partRes, solvedFor, frameRes, spaceRes, rawResults, modes, modeSel, setModeSel, modeOn, setModeOn, setPlayerShown, openMenu, active, setActive, Item } from "./store";
+import { results, stale, show, setShow, setView, solidRes, partRes, solvedFor, frameRes, spaceRes, rawResults, modes, modeSel, setModeSel, modeOn, setModeOn, openMenu, active, setActive, Item } from "./store";
 import { toD } from "./axes";
 import { fieldsFor, curField, allShown, shownSet, flowWord } from "./parts";
 import { fmt, Q } from "./units";
@@ -28,8 +28,8 @@ const momentsOf = (r: Results | null): { k: number; n: number; at: number; what:
   const n = f.at.length, step = Math.max(1, Math.ceil(n / 24)), ks = [...new Set([...Array.from({ length: Math.ceil(n / step) }, (_, i) => i * step), n - 1])].filter(k => k < n);
   return ks.map(k => ({ k, n, at: f.at[k], what: f.what }));
 };
-/** Go to a moment: the animation panel opens there, paused. */
-const goTo = (k: number, n: number) => { setModeOn(false); setPlayerShown(true); import("./player").then(p => { p.setPlaying(false); p.setPos(k / (n - 1)); }); };
+/** Go to a moment: the player stands there, paused (the legend says which; Result Tools › Animate moves on). */
+const goTo = (k: number, n: number) => { setModeOn(false); import("./player").then(p => { p.setPlaying(false); p.setPos(k / (n - 1)); }); };
 /** Where a result is largest and smallest: the node and its place, as drawn. */
 const extremes = (key: string) => {
   const pr = partRes(), sr = solidRes();
@@ -104,7 +104,7 @@ export const ResultsInsp = (p: { m: Model }) => {
     </Show>
     <Show when={momentsOf(rawResults()).length}>
       <Br t={momentsOf(rawResults())[0].what === "time" ? "Times" : "Increments"} icon="play" n={(rawResults() as unknown as { frames: Frames }).frames.at.length}><For each={momentsOf(rawResults())}>{x =>
-        <Row icon="play" label={x.what === "time" ? `t = ${fmt("time", x.at, 4)}` : `${x.k === x.n - 1 ? "Last" : `Increment ${x.k}`} · load factor ${num(x.at, 3)}`} run={() => goTo(x.k, x.n)} title="Go to this moment: the animation panel opens there" />}</For></Br>
+        <Row icon="play" label={x.what === "time" ? `t = ${fmt("time", x.at, 4)}` : `${x.k === x.n - 1 ? "Last" : `Increment ${x.k}`} · load factor ${num(x.at, 3)}`} run={() => goTo(x.k, x.n)} title="Go to this moment: the view stands there, paused (Result Tools › Animate plays on)" />}</For></Br>
     </Show>
     <Show when={modes()}>{md => <Br t={isBuckle(md()) ? "Buckling" : "Natural frequencies"} icon={isBuckle(md()) ? "buckle" : "modes"} n={md().modes.length}><For each={md().modes}>{(x, i) =>
       <Row icon={isBuckle(md()) ? "buckle" : "modes"} label={`Mode ${i() + 1}`} value={"lambda" in x ? `λ ${num(x.lambda, 4)}` : `${num(x.f, 4)} Hz`} on={modeOn() && modeSel() === i()} run={() => { setModeSel(i()); setModeOn(true); setView("model"); }} title="Show this mode on the drawing" />}</For></Br>}</Show>

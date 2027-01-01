@@ -180,4 +180,8 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["SI units", () => C.units("SI")], ["US units", () => C.units("US")],
   ["Zoom in", C.zoomIn], ["Zoom out", C.zoomOut], ["Fit to window", fit, "F"], ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],
   ["Keyboard shortcuts", () => D.shortcuts(), "F1"], ["Getting started", () => D.gettingStarted()], ["Glossary", () => D.glossary()],
+  // 0.11.15: the tool tabs and what moved with the new ribbon.
+  ["Play the result (Result Tools › Animate)", () => { setTab("animate"); import("./player").then(k => k.play()); }], ["Pause the animation", () => import("./player").then(k => k.pause())], ["Animation back to the start", () => import("./player").then(k => k.toStart())],
+  ["Result Tools › Results", () => setTab("results")], ["Result Tools › Animate", () => setTab("animate")], ["Display groups", () => import("./groups").then(k => k.groupsDialog())], ["Colour bands", () => import("./bands").then(k => k.bandsDialog())], ["Report builder", () => import("./print").then(k => { k.openBuilder(); C.print(); })],
+  ["Standard parts (bolts, nuts, washers, pins)", () => import("./panels").then(k => k.setPartsOpen(true))], ["Contact between solids", () => import("./solidtools").then(k => k.contactDialog())], ["Python scripts", () => import("./console").then(k => k.showTab("python"))], ["Command line and AI agents", () => D.cliHelp()], ["Job queue", () => import("./console").then(k => k.showTab("jobs"))], ["Analysis steps", () => import("./steps").then(k => k.stepsDialog())],
 ];

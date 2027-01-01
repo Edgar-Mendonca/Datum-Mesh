@@ -57,7 +57,7 @@ export const editSketch = async (id: number) => {
   if (sk === null) { const r = await cadQuery<any>("timeline.inspect", { feature: id }); const s = r?.definition?.sketch ?? r?.definition?.profile?.sketch; sk = typeof s === "number" ? s : cad()?.features.find(x => x.name === s && x.kind === "Sketch")?.id ?? null; }
   if (sk === null) return toast(`${f?.name ?? "This feature"} is not made from a sketch.`);
   pick3(null);
-  if (await cadRun("sketch.edit", { sketch: sk })) { setTab("geometry"); pickTool(ways().Line); }
+  if (await cadRun("sketch.edit", { sketch: sk })) { setTab("sketch"); pickTool(ways().Line); }
 };
 /** A small dialog asking for a new name. */
 const renameDialog = (title: string, old: string, run: (name: string) => Promise<boolean>) => openDialog(() => {

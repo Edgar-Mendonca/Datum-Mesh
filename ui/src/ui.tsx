@@ -1,11 +1,14 @@
 // Small building blocks: icons, menus, dialogs, tabs and form rows.
 import { For, Show, JSX, createSignal, onMount, onCleanup } from "solid-js";
-import { menu, setMenu, Item, closeDialog, msg, setMsg } from "./store";
+import { menu, setMenu, Item, closeDialog, msg, setMsg, playMoment } from "./store";
 import { Help } from "./help";
 
 export const Icon = (p: { n: string; size?: number }) => (
   <svg style={p.size ? { width: `${p.size}px`, height: `${p.size}px` } : undefined}><use href={`#i-${p.n}`} /></svg>
 );
+
+/** The legend's line for the moment the player stands at (0.11.15): "▶ 100 % of the load". */
+export const MomentLine = () => <Show when={playMoment()}>{t => <div class="lmoment mono">▶ {t()}</div>}</Show>;
 
 export const Menu = () => {
   // Open submenus by depth: hovering an item at depth d replaces everything deeper.

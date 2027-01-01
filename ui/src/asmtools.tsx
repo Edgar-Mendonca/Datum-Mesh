@@ -1,4 +1,4 @@
-// The Assembly tab's geometry tools for a modelled solid (0.10.19): reference planes, axes and
+// The assembly tools on the Geometry tab of a modelled solid (0.10.19; their own tab until 0.11.15): reference planes, axes and
 // points; a face split, deleted or replaced; overlaps between solids, the exploded view; and
 // repairing an imported solid. Loaded when the tab is opened (the window's startup stays small).
 import { For, Show, createSignal } from "solid-js";
@@ -46,13 +46,14 @@ const AsmGroups = () => {
   const on = (...ks: string[]) => ks.includes(cad3Tool() ?? "");
   const two = () => (cad()?.bodies.length ?? 0) < 2;
   return <>
-    <G l="Reference" h="modelling"><B big i="plane" l="Plane" on={on("g:planeoff", "g:planemid")} dd={e => openMenu(e, [{ label: "Off a face…", run: () => pick3("g:planeoff") }, { label: "Midway between two faces…", run: () => pick3("g:planemid") }, { label: "Off the floor, front or side…", run: () => offsetPlaneDialog() }])} title="A reference plane to sketch on, split by or cut with" />
+    <G l="Assembly" h="parts"><B big i="plane" l="Plane" on={on("g:planeoff", "g:planemid")} dd={e => openMenu(e, [{ label: "Off a face…", run: () => pick3("g:planeoff") }, { label: "Midway between two faces…", run: () => pick3("g:planemid") }, { label: "Off the floor, front or side…", run: () => offsetPlaneDialog() }])} title="A reference plane to sketch on, split by or cut with" />
       <S><B i="axis" l="Axis" on={on("g:axisedge", "g:axiscyl")} dd={e => openMenu(e, [{ label: "Along an edge", run: () => pick3("g:axisedge") }, { label: "Through a hole or cylinder", run: () => pick3("g:axiscyl") }])} title="A reference axis: along an edge, or down the middle of a hole" />
-        <B i="point" l="Point" on={on("g:pointctr")} run={() => pick3("g:pointctr")} title={GEO3["g:pointctr"].hint} /></S></G>
-    <G l="Faces" h="modelling"><S><For each={[["g:splitface", "cut", "Split a Face"], ["g:deleteface", "del", "Delete a Face"], ["g:replaceface", "move", "Replace a Face"]] as const}>{([k, i, l]) => <B i={i} l={l} on={on(k)} run={() => pick3(k)} title={GEO3[k].hint} />}</For></S></G>
-    <G l="Check" h="modelling"><B big i="verify" l="Overlaps" off={two()} run={overlapsDialog} title="Find solids that overlap one another, and by how much (needs two solids or more)" />
-      <B big i="move" l="Exploded" on={exploded() > 0} off={two()} run={() => setExploded(exploded() ? 0 : 1)} dd={e => openMenu(e, ([["Together", 0], ["A little apart", 0.4], ["Apart", 1], ["Far apart", 2]] as const).map(([l, v]) => ({ label: l, on: exploded() === v, run: () => setExploded(v) })))} title="Draw the solids apart from one another, to see how they fit (the view only; the model is not moved)" /></G>
-    <G l="Clean up" h="modelling"><B big i="solid" l="Repair" off={!(cad()?.bodies.length)} run={repairDialog} title="Repair an imported solid: sew its gaps, and patch its holes if asked" /></G>
+        <B i="point" l="Point" on={on("g:pointctr")} run={() => pick3("g:pointctr")} title={GEO3["g:pointctr"].hint} />
+        <B i="offplane" l="Offset Plane" run={() => offsetPlaneDialog()} title="A plane parallel to the floor, front or side, set off by a distance: sketch on it" /></S>
+      <S><For each={[["g:splitface", "splitface", "Split a Face"], ["g:deleteface", "delface", "Delete a Face"], ["g:replaceface", "replaceface", "Replace a Face"]] as const}>{([k, i, l]) => <B i={i} l={l} on={on(k)} run={() => pick3(k)} title={GEO3[k].hint} />}</For></S>
+      <S><B i="overlaps" l="Overlaps" off={two()} run={overlapsDialog} title="Find solids that overlap one another, and by how much (needs two solids or more)" />
+      <B i="exploded" l="Exploded" on={exploded() > 0} off={two()} run={() => setExploded(exploded() ? 0 : 1)} dd={e => openMenu(e, ([["Together", 0], ["A little apart", 0.4], ["Apart", 1], ["Far apart", 2]] as const).map(([l, v]) => ({ label: l, on: exploded() === v, run: () => setExploded(v) })))} title="Draw the solids apart from one another, to see how they fit (the view only; the model is not moved)" />
+      <B i="repair" l="Repair" off={!(cad()?.bodies.length)} run={repairDialog} title="Repair an imported solid: sew its gaps, and patch its holes if asked" /></S></G>
     <Show when={cad3Tool() === "g:planeoff"}><G l="Sizes"><S><MmNum l="Offset" title="Offset" v={planeOff} set={setPlaneOff} /></S></G></Show>
   </>;
 };

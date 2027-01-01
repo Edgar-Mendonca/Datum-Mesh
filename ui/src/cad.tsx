@@ -89,7 +89,7 @@ export const pickTool = (t: string | null) => { setCadTool(t); setDraft([]); };
 const PLANES = { XY: "XY", XZ: { origin: [0, 0, 0], x_dir: [1, 0, 0], y_dir: [0, 0, 1] }, YZ: { origin: [0, 0, 0], x_dir: [0, 1, 0], y_dir: [0, 0, 1] } } as const;
 export const newSketch = async (plane: "XY" | "XZ" | "YZ" | { named: string }) => {
   if (!(await cadRun("sketch.create", { plane: typeof plane === "string" ? PLANES[plane] : plane.named }))) return;
-  setTab("geometry"); pickTool(ways().Line);
+  setTab("sketch"); pickTool(ways().Line);
   // A 3D frame is metres across: the sheet starts showing about 10 m (a part: about 200 mm).
   if (model()?.analysis === "space") setSheetView({ s: 0.08, cx: 3000, cy: plane === "XY" ? 2000 : 2500 });
   else if (model()?.analysis === "frame") setSheetView({ s: 0.08, cx: 4000, cy: 2500 });
@@ -101,7 +101,7 @@ export const [memberPlates, setMemberPlates] = createSignal(false);
 /** A 2D part's outline in the sketcher (0.10.13): the sketch it was drawn with, or a new one
  *  drawn from its shapes; the sheet opens over the 2D view. */
 export const openOutline = async () => {
-  try { setCad(await invoke<CadScene>("cad_outline_open")); setTab("geometry"); pickTool(null); note("Geometry: the outline opened in the sketcher", "info", "action"); }
+  try { setCad(await invoke<CadScene>("cad_outline_open")); setTab("sketch"); pickTool(null); note("Geometry: the outline opened in the sketcher", "info", "action"); }
   catch (e) { toast(String(e)); }
 };
 /** Whether the model is drawn in a plane (a 2D part or a 2D frame), not in 3D. */
@@ -280,26 +280,26 @@ export const [draftA, setDraftA] = createSignal(3);
 export const [pressD, setPressD] = createSignal(5);
 /** A 3D tool: what it asks for and the engine command a click makes. */
 export const TOOLS3: Record<string, { label: string; icon: string; hint: string; needs: "face" | "edge"; run: (h: CadHit) => [string, object] | null }> = {
-  hole3: { label: "Hole", icon: "hcircle", hint: "Click a face where the hole goes (it is drilled square into it)", needs: "face", run: h => ["solid.hole", { position: h.face!.at, diameter: holeD3(), ...(holeDepth() > 0 ? { depth: holeDepth() } : {}) }] },
+  hole3: { label: "Hole", icon: "hole3", hint: "Click a face where the hole goes (it is drilled square into it)", needs: "face", run: h => ["solid.hole", { position: h.face!.at, diameter: holeD3(), ...(holeDepth() > 0 ? { depth: holeDepth() } : {}) }] },
   fillet3: { label: "Fillet", icon: "fillet", hint: "Click an edge to round it (its smooth chain goes with it)", needs: "edge", run: h => ["solid.fillet", { edges: [h.edge!.at], radius: fillet3R() }] },
   chamfer3: { label: "Chamfer", icon: "chamfer", hint: "Click an edge to bevel it", needs: "edge", run: h => ["solid.chamfer", { edges: [h.edge!.at], distance: chamfer3D() }] },
-  shell3: { label: "Shell", icon: "solid", hint: "Click the face to open: the solid is hollowed out to the wall thickness", needs: "face", run: h => ["solid.shell", { faces: [h.face!.at], thickness: shellT(), body: h.face!.body }] },
-  press3: { label: "Press Pull", icon: "up", hint: "Click a face to push it out (or in, with a negative distance)", needs: "face", run: h => ["solid.press_pull", { face: h.face!.at, distance: pressD() }] },
-  draft3: { label: "Draft", icon: "chamfer", hint: "Click a side face to slope it by the draft angle (from the floor plane up), as a moulded or cast part needs", needs: "face", run: h => ["solid.draft", { faces: [h.face!.at], angle: draftA(), neutral: "XY", body: h.face!.body }] },
-  measure3: { label: "Measure", icon: "dist", hint: "Click a face or an edge to measure it; click a second for the distance and angle between them", needs: "face", run: () => null },
+  shell3: { label: "Shell", icon: "shell", hint: "Click the face to open: the solid is hollowed out to the wall thickness", needs: "face", run: h => ["solid.shell", { faces: [h.face!.at], thickness: shellT(), body: h.face!.body }] },
+  press3: { label: "Press Pull", icon: "press", hint: "Click a face to push it out (or in, with a negative distance)", needs: "face", run: h => ["solid.press_pull", { face: h.face!.at, distance: pressD() }] },
+  draft3: { label: "Draft", icon: "draft", hint: "Click a side face to slope it by the draft angle (from the floor plane up), as a moulded or cast part needs", needs: "face", run: h => ["solid.draft", { faces: [h.face!.at], angle: draftA(), neutral: "XY", body: h.face!.body }] },
+  measure3: { label: "Measure", icon: "measure", hint: "Click a face or an edge to measure it; click a second for the distance and angle between them", needs: "face", run: () => null },
   sketchface: { label: "Sketch on a face", icon: "new", hint: "Click a flat face of a solid to sketch on it", needs: "face", run: h => ["sketch.create", { plane: { face: h.face!.at, body: h.face!.body, index: h.face!.index } }] },
 };
 export const pick3 = (t: string | null) => { setCad3Tool(t); pickTool(null); };
 export const cad3Click = async (h: CadHit, tool?: string) => {
   const t = tool ?? cad3Tool(); if (!t) return;
   if (t === "measure3") return import("./solidtools").then(k => k.measureClick(h));
-  if (exploded() > 0) return toast("The solids are drawn apart (Exploded): turn it off to pick on them (Assembly › Exploded).");
-  // 0.10.19: the Assembly tab's tools live with it (asmtools.tsx).
+  if (exploded() > 0) return toast("The solids are drawn apart (Exploded): turn it off to pick on them (Geometry › Exploded).");
+  // 0.10.19: the assembly tools (Geometry of a modelled solid, 0.11.15) live in asmtools.tsx.
   if (t.startsWith("g:")) return import("./asmtools").then(k => k.geoClick(h, t));
   const T = TOOLS3[t];
   if ((T.needs === "face" && !h.face) || (T.needs === "edge" && !h.edge)) return toast(T.hint);
   const c = T.run(h); if (!c) return;
-  if (await cadRun(c[0], c[1]) && t === "sketchface") { setCad3Tool(null); setTab("geometry"); pickTool(ways().Line); }
+  if (await cadRun(c[0], c[1]) && t === "sketchface") { setCad3Tool(null); setTab("sketch"); pickTool(ways().Line); }
 };
 /** The solids' names: what Move, Mirror and Pattern act on. */
 export const bodyNames = () => (cad()?.bodies ?? []).map(b => b.name);
