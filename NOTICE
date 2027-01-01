@@ -8,7 +8,11 @@ Apache-2.0, BSD, ISC, Zlib, MPL-2.0 or Unicode licences (checked by cargo deny, 
 https://github.com/sarah-quinones/faer-rs), run on every core with rayon (MIT or Apache-2.0). Parts are meshed with spade (MIT or Apache-2.0,
 https://github.com/Stoeoef/spade), constrained Delaunay triangulation and refinement. Shapes are combined
 (union, subtract, intersect) with i_overlay and its i_float, i_shape, i_tree and i_key_sort crates (MIT or
-Apache-2.0, https://github.com/iShape-Rust/iOverlay).
+Apache-2.0, https://github.com/iShape-Rust/iOverlay). The memory shown in the status bar is read
+with sysinfo (MIT, https://github.com/GuillaumeGomez/sysinfo, from 0.11.14).
+
+The pictures of the worked examples on File › Home (src-tauri/pictures, from 0.11.14) are Datum
+Mesh's own: each example solved and drawn by the window, made by tools/example-pictures.sh.
 
 The materials library (crates/core/data/materials.json, built by tools/materials.py) is copied
 from Datum Atlas (MIT, https://github.com/Edgar-Mendonca/Datum-Atlas), with each value's source

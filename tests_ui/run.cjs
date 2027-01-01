@@ -75,6 +75,10 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
           window.__calls.push([c, a]);
           if (c === "new_model" || c === "open") window.__cad = null;
           if (c === "check_update" && window.__update) return window.__update;
+          // 0.11.14: Home's recent files, the examples' pictures (one has a picture, the rest draw their outline) and the memory.
+          if (c === "recent") return window.__recent ?? [];
+          if (c === "example_picture") { if (a.id === "portal") return Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), ch => ch.charCodeAt(0)).buffer; throw "No picture for this example."; }
+          if (c === "memory") return { total: 412 * 1048576, gmsh: 60 * 1048576, python: 0, peak: 530 * 1048576 };
           if (c === "cad_scene") return window.__cad ?? f.cad.empty;
           if (c === "cad_contacts") return { m: { ...f.cad.meshed_model, contacts: [{ id: 901, a: { on: "face", face: 0 }, b: { on: "face", face: 1 }, friction: 0.2 }] }, path: null, dirty: true, undo: true, redo: false, created: [901], warnings: [] };
           if (c === "cad_mesh" && window.__meshFail) throw window.__meshFail;
@@ -145,9 +149,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const center = sel => p.$eval(sel, el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
   const open = async id => {
     await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
-    // Blank models are on Home; the worked examples on File › Examples (0.6.1).
+    // Blank models and (0.11.14) every worked example are on Home.
     const ex = fix.examples_list.find(e => e.id === id);
-    if ((ex.group ?? "Blank") !== "Blank") { await p.click('.bs aside button:has-text("Examples")'); await p.waitForTimeout(150); await p.click(`.exfolders button[data-group="${ex.group}"]`); await p.waitForTimeout(100); }
+    await p.waitForSelector(".home .tile b");
     await p.click(`.home .tile.blank:has(b:text-is("${ex.name}")) .tmain, .home button.tile:has(b:text-is("${ex.name}"))`); await p.waitForTimeout(250);
     // Unsaved changes are offered for saving first (0.1.2): drop them.
     if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
@@ -200,31 +204,81 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const pairs = [["force", "mass"], ["release", "pinned"], ["rigidlink", "beam"], ["temp", "tgradient"], ["st-linear", "st-newton"], ["modes", "st-spectrum"]];
   const drawn2 = await p.evaluate(ps => ps.map(([a, b]) => [document.getElementById(`i-${a}`)?.innerHTML, document.getElementById(`i-${b}`)?.innerHTML]), pairs);
   check("mass and force, release and pin, rigid link and member, uniform and gradient temperature, linear and nonlinear, modal and spectrum each have their own icon (0.10.3)", drawn2.every(([a, b]) => !!a && !!b && a !== b), JSON.stringify(drawn2.map(d => d.map(x => !!x))));
-  // 1. File page: every worked example, crimson sidebar.
+  // 1. File page (0.11.14: laid out as in Datum Plot and Datum Plan): New, Examples with chips, Recent.
+  await p.waitForSelector(".home .examples .tile");
   const tiles = await p.$$eval(".home .tile b", els => els.map(e => e.textContent));
-  check("Home shows the blank models and a way to the examples (0.6.1)", fix.examples_list.filter(e => e.group === "Blank").every(e => tiles.includes(e.name)) && tiles.includes("Examples") && !tiles.includes("Portal frame"), JSON.stringify(tiles));
-  check("Home has four starting points, in order, and the Roadmap among its tiles (0.10.3, the user)", JSON.stringify(tiles.slice(0, 4)) === JSON.stringify(["2D frame", "3D frame", "2D part", "3D solid"]) && !tiles.some(t => /heat part/i.test(t)) && tiles.includes("Roadmap"), JSON.stringify(tiles));
+  const heads = await p.$$eval(".home > div > h2", els => els.map(e => e.firstChild.textContent.trim()));
+  check("Home has New, Examples and Recent, in that order (0.11.14)", JSON.stringify(heads) === JSON.stringify(["New", "Examples", "Recent"]), JSON.stringify(heads));
+  check("New starts with the guided study, then the four blank models in order (0.10.3, 0.11.14)", !!(await p.$(".home .startnew + .tiles.blanks")) && JSON.stringify(tiles.slice(0, 4)) === JSON.stringify(["2D frame", "3D frame", "2D part", "3D solid"]) && !tiles.some(t => /heat part/i.test(t)), JSON.stringify(tiles.slice(0, 6)));
+  check("each blank model has its picture (0.11.14)", (await p.$$eval(".home .tiles.blanks .pic svg", els => els.filter(e => e.querySelectorAll("path, circle, ellipse").length >= 3).length)) === 4);
+  check("Home lists every worked example under its heading (0.11.14: the Examples page is on Home)", fix.examples_list.filter(e => e.group !== "Blank").every(e => tiles.includes(e.name)) && JSON.stringify(await p.$$eval(".home .examples h3", els => els.map(e => e.dataset.group))) === JSON.stringify([...new Set(fix.examples_list.filter(e => e.group !== "Blank").map(e => e.group))]), JSON.stringify(await p.$$eval(".home .examples h3", els => els.map(e => e.dataset.group))));
+  const chips = await p.$$eval(".home .chips button", els => els.map(e => e.textContent));
+  check("the examples have chips by kind: All, each heading, Heat and Electric (0.11.14)", chips[0] === "All" && ["Frames", "3D frames", "2D parts", "3D solids", "Nonlinear", "Dynamics", "Heat", "Electric"].every(c => chips.includes(c)), JSON.stringify(chips));
+  await p.click('.home .chips button:text-is("Heat")'); await p.waitForTimeout(100);
+  const heatTiles = await p.$$eval(".home .examples .tile b", els => els.map(e => e.textContent));
+  check("a chip shows only its examples, under their headings (0.11.14)", heatTiles.includes("Heat sink") && heatTiles.includes("Bus bar heated by its current") && !heatTiles.includes("Portal frame") && (await p.$$(".home .examples h3")).length >= 2, JSON.stringify(heatTiles));
+  await p.click('.home .chips button:text-is("Frames")'); await p.waitForTimeout(100);
+  check("the Frames chip shows the frames and trusses only (0.11.14)", JSON.stringify(await p.$$eval(".home .examples h3", els => els.map(e => e.dataset.group))) === JSON.stringify(["Frames and trusses"]) && (await p.$eval(".home .chips button.on", e => e.textContent)) === "Frames");
+  await p.click('.home .chips button:text-is("All")'); await p.waitForTimeout(100);
+  await p.fill(".exsearch input", "truss"); await p.waitForTimeout(100);
+  check("searching the examples looks through every heading (0.10.0)", (await p.$$eval(".home .examples .tile b", els => els.map(e => e.textContent))).includes("Roof truss") && !(await p.$$eval(".home .examples .tile b", els => els.map(e => e.textContent))).includes("Lifting lug"));
+  await p.fill(".exsearch input", ""); await p.waitForTimeout(60);
+  check("an example with a picture shows its solved result; one without draws its outline (0.11.14)", !!(await p.$('.home .tile[data-ex="portal"] .pic img.spic')) && !!(await p.$('.home .tile[data-ex="lug"] .pic svg.exart')) && !(await p.$('.home .tile[data-ex="lug"] .pic img')));
+  check("an example's picture comes from beside the program, not the window's code (0.11.14)", await p.evaluate(() => window.__calls.some(c => c[0] === "example_picture" && c[1].id === "portal") && document.querySelector('.home .tile[data-ex="portal"] img')?.src.startsWith("blob:")));
+  // A picture that does not load falls back to the outline too.
+  await p.evaluate(() => document.querySelector('.home .tile[data-ex="portal"] img').dispatchEvent(new Event("error"))); await p.waitForTimeout(60);
+  check("a picture that does not load falls back to the example's outline (0.11.14)", !!(await p.$('.home .tile[data-ex="portal"] .pic svg.exart')));
   check("an empty Recent says where models will appear (0.10.0)", (await p.textContent(".recentnone")).includes("appear here"));
-  await p.click('.home .tile:has(b:text-is("Roadmap"))'); await p.waitForTimeout(150);
-  check("the Roadmap tile opens File › Roadmap (0.10.0)", (await p.$$(".bs .roadmap")).length === 1);
-  await p.click('.bs aside button:has-text("Home")'); await p.waitForTimeout(150);
-  // 0.11.1: release notes with a table (0.11.0's) showed its rows as raw "| a | b |" lines.
+  check("the memory in use is in the status bar, with Gmsh's and Python's share and the most this run in its tooltip (0.11.14)", /^Memory 412 MB$/.test((await p.textContent(".status .memuse").catch(() => "")).trim()) && /60 MB for Gmsh.*0 MB for Python.*530 MB/.test(await p.$eval(".status .memuse", e => e.title).catch(() => "")));
+  check("the File sidebar is the family's: Home to Print, the guide and the roadmap, then Options and Updates (0.11.14)", JSON.stringify(await p.$$eval(".bs aside button:not(.back)", els => els.map(e => e.textContent.trim()))) === JSON.stringify(["Home", "New", "Open", "Import", "Save", "Save As", "Export", "Print", "User guide", "Roadmap", "Options", "Updates"]));
+  await p.click('.bs aside button:has-text("Import")'); await p.waitForTimeout(100);
+  const impItems = await p.$$eval(".menu button, .menu .mi", els => els.map(e => e.textContent.trim())).catch(() => []);
+  check("File › Import offers a DXF section and mesh files (0.11.14)", impItems.some(t => /DXF section/.test(t)) && impItems.some(t => /Mesh file.*millimetres/.test(t)), JSON.stringify(impItems));
+  await p.click(".home h1"); await p.waitForTimeout(80);
+  await p.click('.bs aside button:has-text("User guide")'); await p.waitForTimeout(150);
+  check("File › User guide opens Getting Started (0.11.14)", !!(await p.$(".dlg")));
+  await p.click(".dlg header .x, .dlg button:has-text('Close'), .dlg button:has-text('OK')").catch(() => p.keyboard.press("Escape")); await p.waitForTimeout(100);
+  while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(80); }
+  // 0.10.0: the report's pictures were 26 px wide: the old recent rows' .rpic rules reached them.
+  check("the report's result pictures keep their size (0.11.14 bug: 26 px since 0.10.0)", await p.evaluate(() => { const d = document.createElement("div"); d.className = "rpic"; d.innerHTML = '<img width="640" height="300">'; document.body.append(d); const w = d.querySelector("img").getBoundingClientRect().width; d.remove(); return w > 300; }));
   await p.evaluate(() => { window.__update = { current: "test", latest: "9.9.9", beta: false, available: false, notes: "Speed.\n\n- **Faster:**\n\n  | Model | Before | After |\n  | --- | --- | --- |\n  | Bracket | 629 ms | 348 ms |\n\n- **What changed:**\n  - Columns built directly.", published: "", url: null, sums: null, size: 0, page: "" }; });
   await p.click('.home .card button.wide:text-matches("Check (again|for updates)")'); await p.waitForTimeout(250);
   const notesHtml = await p.innerHTML(".home .notes").catch(() => "");
   check("release notes show a table as a table and nested points indented, not raw '|' lines (0.11.1)", /<th>Model<\/th>/.test(notesHtml) && /<td>348 ms<\/td>/.test(notesHtml) && !notesHtml.includes("| ---") && !notesHtml.includes("| Bracket") && /<li class="sub">Columns built directly\.<\/li>/.test(notesHtml), notesHtml.slice(0, 300));
   await p.evaluate(() => { window.__update = undefined; });
+  // Narrow windows: the update card goes below the tiles (Datum Plot).
+  await p.setViewportSize({ width: 1280, height: 800 }); await p.waitForTimeout(150);
+  { const [t, c] = await p.$$eval(".home > div:first-child, .home > .card", els => els.map(e => e.getBoundingClientRect())); check("at 1280 px the update card goes below the tiles (0.11.14)", c.top >= t.bottom - 1 && (await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), JSON.stringify([t, c])); }
+  await p.setViewportSize({ width: 1440, height: 900 }); await p.waitForTimeout(150);
+  { const [t, c] = await p.$$eval(".home > div:first-child, .home > .card", els => els.map(e => e.getBoundingClientRect())); check("at 1440 px the update card is beside the tiles", c.left >= t.right - 1); }
   await p.click('.home .tile[data-blank="blank-stress"] button[data-heat]'); await p.waitForTimeout(250);
   check("Heat on the 2D part tile starts a heat model (0.10.3)", await p.evaluate(() => window.__calls.some(c => c[0] === "new_model" && c[1].example === null && c[1].analysis === "heat")));
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
-  await p.click('.bs aside button:has-text("Examples")'); await p.waitForTimeout(200);
-  // 0.10.0: the examples are in folders; every folder's tiles together are every example.
-  const exHeads = await p.$$eval(".exfolders button[data-group]", els => els.map(e => e.dataset.group)); const exTiles = [];
-  for (const g of exHeads) { await p.click(`.exfolders button[data-group="${g}"]`); await p.waitForTimeout(60); exTiles.push(...await p.$$eval(".home .tile b", els => els.map(e => e.textContent))); }
-  check("File › Examples lists every worked example, in folders by kind (0.10.0)", fix.examples_list.filter(e => e.group !== "Blank").every(e => exTiles.includes(e.name)) && ["Frames and trusses", "3D frames", "3D solids and assemblies", "Dynamics"].every(h => exHeads.includes(h)), JSON.stringify(exHeads));
-  await p.fill(".exsearch input", "truss"); await p.waitForTimeout(100);
-  check("searching the examples looks through every folder (0.10.0)", (await p.$$eval(".home .tile b", els => els.map(e => e.textContent))).includes("Roof truss"));
-  await p.fill(".exsearch input", ""); await p.waitForTimeout(60);
+  await p.waitForSelector(".home .tile b");
+  await p.click('.home .tile[data-blank="blank-solid"] button[data-heat]'); await p.waitForTimeout(250);
+  check("Heat on the 3D solid tile starts a 3D heat model (0.11.14)", await p.evaluate(() => window.__calls.some(c => c[0] === "new_model" && c[1].example === null && c[1].analysis === "solidheat")));
+  // Recent: name, folder and date; a file no longer there shown as such.
+  await p.evaluate(() => { window.__recent = [{ path: "C:\\Work\\Bridge.dmesh", name: "Bridge", folder: "C:\\Work", modified: "01-Jan-27 09:30", missing: false }, { path: "D:\\Old\\Gone.dmesh", name: "Gone", folder: "D:\\Old", modified: "", missing: true }]; });
+  await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
+  await p.waitForSelector(".home .recent tr.f");
+  const rows = await p.$$eval(".home .recent tr.f", els => els.map(e => [...e.querySelectorAll("b, .p")].map(x => x.textContent)));
+  check("Recent shows each model's name, folder and date (0.11.14)", JSON.stringify(rows[0]) === JSON.stringify(["Bridge", "C:\\Work", "01-Jan-27 09:30"]), JSON.stringify(rows));
+  check("a recent file that is no longer there is shown as such (0.11.14)", JSON.stringify(rows[1]) === JSON.stringify(["Gone", "D:\\Old", "Not found"]) && await p.$eval(".home .recent tr.f:nth-child(2)", e => e.classList.contains("gone")));
+  await p.click(".home .recent tr.f:nth-child(2)"); await p.waitForTimeout(100);
+  check("clicking a missing recent file says so and opens nothing (0.11.14)", !(await p.evaluate(() => window.__calls.some(c => c[0] === "open" && /Gone/.test(c[1]?.path ?? "")))) && /no longer in/.test(await p.textContent("#toast").catch(() => "")));
+  await p.click(".home .recent tr.f:nth-child(1)"); await p.waitForTimeout(200);
+  check("clicking a recent file opens it (0.11.14)", await p.evaluate(() => window.__calls.some(c => c[0] === "open" && c[1]?.path === "C:\\Work\\Bridge.dmesh")));
+  await p.evaluate(() => { window.__recent = undefined; });
+  // A card opens its example; File › Examples (ribbon Home › Examples ▾ › All examples) opens Home at the examples.
+  await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
+  await p.waitForSelector('.home .tile[data-ex="truss"]');
+  await p.click('.home .tile[data-ex="truss"]'); await p.waitForTimeout(300);
+  if (await p.$('.dlg header:has-text("Save changes?")')) { await p.click('.dlg button:has-text("Don\'t save")'); await p.waitForTimeout(300); }
+  check("a card on Home opens its example (0.11.14)", await p.evaluate(() => window.__calls.some(c => c[0] === "new_model" && c[1].example === "truss")) && !(await p.$(".bs")));
+  await p.click('.tabs > button:text-is("Home")'); await p.waitForTimeout(80);
+  await p.click('.ribbon button:has-text("Examples")'); await p.waitForTimeout(150);
+  await p.click('.menu :text("All examples")'); await p.waitForTimeout(400);
+  check("Home › Examples ▾ › All examples opens Home at its examples (0.11.14)", !!(await p.$(".bs .home")) && await p.$eval(".bs aside button.on", e => e.textContent.trim() === "Home") && await p.$eval("#examples", e => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.top < 200; }));
   await p.click('.bs aside button:has-text("Home")'); await p.waitForTimeout(150);
   check("File sidebar is the Petrol accent (0.10.0, the user)", (await p.$eval(".bs aside", el => getComputedStyle(el).backgroundColor)) === "rgb(15, 110, 140)");
 
@@ -1726,7 +1780,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   // (2) Unsaved changes are offered for saving before an example replaces them.
   await p.click(".tree .ti:has-text('Member 1')"); await p.click('.tabs > button:text-is("Home")'); await p.click('.ribbon button[title="Delete"]'); await p.waitForTimeout(150);
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
-  await p.click('.bs aside button:has-text("Examples")'); await p.waitForTimeout(150);
+  await p.waitForSelector(".home .tile b");
   await p.click(`.home .tile:has(b:text-is("Roof truss"))`); await p.waitForTimeout(250);
   check("opening an example asks to save the changes first (0.1.1 bug)", !!(await p.$('.dlg header:has-text("Save changes?")')));
   const before = await p.evaluate(() => window.__calls.filter(c => c[0] === "new_model").length);

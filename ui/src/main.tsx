@@ -59,6 +59,13 @@ const grip = (e: PointerEvent, which: "tree" | "insp") => {
 /** Above the results tables and the report: the way back to the model (0.9.1: the side bar is gone). */
 const PageBar = (p: { t: string }) => <div class="pagebar"><button class="btn sm" onClick={() => setView("model")}>← Back to the model</button><b>{p.t}</b><span class="grow" /><Show when={view() === "results"}><button class="btn sm" onClick={() => setView("report")}>Report</button></Show><Show when={view() === "report"}><button class="btn sm" onClick={() => setView("results")}>Tables</button></Show></div>;
 
+/** 0.11.14 (from Datum Plot): the memory Datum Mesh uses (the program, its window, Gmsh and Python), every 5 s, in MB. */
+type Mem = { total: number; gmsh: number; python: number; peak: number };
+const [mem, setMem] = createSignal<Mem | null>(null);
+const readMem = () => invoke<Mem | null>("memory").then(setMem, () => setMem(null));
+readMem(); setInterval(readMem, 5000);
+const MB = (b: number) => Math.round(b / 1048576);
+
 const Status = () => {
   const ratio = () => { const r = 3779.5 / scale(); return r >= 1 ? `1:${num(r, 3)}` : `${num(1 / r, 3)}:1`; };
   return (
@@ -68,6 +75,7 @@ const Status = () => {
       <span class="muted">{model() ? `${ANALYSES.find(a => a[0] === model()!.analysis)?.[1]} · ${isFrame(model()!.analysis) ? `${model()!.nodes.length} nodes · ${model()!.members.length} members` : model()!.volume ? `${model()!.volume!.elements.toLocaleString()} ${model()!.volume!.kind}` : model()!.parts?.length ? `${model()!.parts!.length} parts` : `${model()!.shapes.length} shapes${partRes() ? ` · ${partRes()!.mesh.tris.length.toLocaleString()} elements` : ""}`}` : ""}{sel().length ? ` · ${sel().length} selected` : ""}</span>
       <span class="grow" />
       <StatusBadges />
+      <Show when={mem()?.total}>{m => <span class="muted memuse" title={`Datum Mesh now uses ${MB(m())} MB: the program, its window and solver jobs, with ${MB(mem()!.gmsh)} MB for Gmsh meshing and ${MB(mem()!.python)} MB for Python. The most this run: ${MB(mem()!.peak)} MB.`}>Memory {MB(m())} MB</span>}</Show>
       <button onClick={C.zoomOut}>−</button><span class="muted zoomv" title="Drawing scale on a 96 dpi screen">{ratio()}</span><button onClick={C.zoomIn}>+</button>
     </footer>
   );
@@ -95,6 +103,8 @@ const App = () => {
       if (rec) D.recoverDialog(rec.name, rec.saved, () => { setBackstage(null); setTimeout(fit, 60); });
       checkUpdate(true);
       listen("close-requested", () => D.confirmClose(() => invoke("quit")));
+      // tools/example-pictures.sh (0.11.14): debug builds only, when the shell is asked to make them.
+      invoke<string[] | null>("picture_plan").then(ids => { if (ids?.length) import("./pictures").then(k => k.makePictures(ids)); }, () => {});
     } catch (e) { toast(String(e)); }
   });
   const keys = (e: KeyboardEvent) => {

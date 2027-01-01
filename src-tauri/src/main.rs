@@ -2,6 +2,7 @@
 //! window. All calculation is in `datum-core`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod jobs;
+mod mem;
 mod update;
 
 use datum_core::doc::{Doc, Op};
@@ -904,7 +905,12 @@ fn remember(app: &AppHandle, path: &Path) {
 struct Recent {
     path: String,
     name: String,
+    /// The folder it is in (0.11.14: shown on Home beside its name).
+    folder: String,
+    /// When it was last changed, or empty when the file is no longer there.
     modified: String,
+    /// The file has been moved or deleted since (0.11.14: Home shows it as such).
+    missing: bool,
 }
 
 #[tauri::command]
@@ -912,12 +918,62 @@ fn recent(app: AppHandle) -> Vec<Recent> {
     recent_paths(&app)
         .into_iter()
         .filter_map(|p| {
-            let m = std::fs::metadata(&p).ok()?.modified().ok()?;
-            let modified = chrono::DateTime::<chrono::Local>::from(m).format("%d-%b-%y %H:%M").to_string();
-            let name = Path::new(&p).file_stem()?.to_string_lossy().into_owned();
-            Some(Recent { path: p, name, modified })
+            let path = Path::new(&p);
+            let name = path.file_stem()?.to_string_lossy().into_owned();
+            let folder = path.parent().map(|f| f.display().to_string()).unwrap_or_default();
+            let when = std::fs::metadata(&p).ok().and_then(|m| m.modified().ok());
+            let modified = when.map(|m| chrono::DateTime::<chrono::Local>::from(m).format("%d-%b-%y %H:%M").to_string()).unwrap_or_default();
+            Some(Recent { missing: when.is_none(), path: p, name, folder, modified })
         })
         .collect()
+}
+
+/// A worked example's picture (0.11.14): its solved result as the window draws it, made by
+/// tools/example-pictures.sh and installed beside the program (`pictures/<id>.webp`, not in the
+/// window's code). An error when there is none; the window then draws the example's outline.
+#[tauri::command]
+fn example_picture(app: AppHandle, id: String) -> R<tauri::ipc::Response> {
+    if id.is_empty() || id.len() > 40 || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("No such example.".into());
+    }
+    let file = format!("{id}.webp");
+    let mut dirs: Vec<PathBuf> = app.path().resource_dir().map(|d| vec![d.join("pictures")]).unwrap_or_default();
+    if cfg!(debug_assertions) {
+        dirs.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("pictures"));
+    }
+    dirs.iter().find_map(|d| std::fs::read(d.join(&file)).ok()).map(tauri::ipc::Response::new).ok_or_else(|| "No picture for this example.".into())
+}
+
+/// tools/example-pictures.sh (0.11.14, debug builds only): with `DATUM_PICTURES` set to a folder,
+/// the window opens and solves each example (those in `DATUM_PICTURES_IDS`, or all) and hands the
+/// script the part of the screen to keep. None otherwise.
+#[tauri::command]
+fn picture_plan() -> Option<Vec<String>> {
+    if !cfg!(debug_assertions) {
+        return None;
+    }
+    std::env::var_os("DATUM_PICTURES")?;
+    let only: Vec<String> = std::env::var("DATUM_PICTURES_IDS").unwrap_or_default().split([',', ' ']).filter(|s| !s.is_empty()).map(String::from).collect();
+    Some(examples_list().into_iter().filter(|e| e.group != "Blank" && (only.is_empty() || only.iter().any(|o| o == e.id))).map(|e| e.id.to_string()).collect())
+}
+
+/// The window has drawn an example: the rectangle (x, y, w, h in screen pixels) for the script to
+/// take, as `<id>.rect` in the pictures folder. `done` (no rectangle) says every one is drawn.
+#[tauri::command]
+fn picture_ready(id: String, rect: Option<[i64; 4]>) -> R<()> {
+    let Some(dir) = std::env::var_os("DATUM_PICTURES").filter(|_| cfg!(debug_assertions)) else { return Err("Not making pictures.".into()) };
+    let dir = PathBuf::from(dir);
+    if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err("No such example.".into());
+    }
+    let text = rect.map(|[x, y, w, h]| format!("{w}x{h}+{x}+{y}\n")).unwrap_or_default();
+    std::fs::write(dir.join(format!("{id}.rect")), text).map_err(|e| e.to_string())
+}
+
+/// Whether the script has taken the picture (it removes `<id>.rect`).
+#[tauri::command]
+fn picture_taken(id: String) -> bool {
+    std::env::var_os("DATUM_PICTURES").is_none_or(|d| !PathBuf::from(d).join(format!("{id}.rect")).exists())
 }
 
 #[tauri::command]
@@ -1023,7 +1079,8 @@ fn main() {
             cad_run, cad_scene, cad_outline_open, cad_outline_apply, cad_frame2d_apply, cad_mesh, cad_contacts, cad_import_step, cad_export, cad_auto_size, cad_edges, cad_members, cad_new, cad_query, state, apply, history, examples_list, new_model, section_props, section_table, design_member, mech_checks, cli_path, not_verified, member_values, model_check, combos_preview, solve, envelope, sections_library, import_dxf, export_dxf, modes, buckling, mesh, materials_library, verification, open, save, save_file,
             jobs::jobs_state, jobs::jobs_add, jobs::jobs_add_files, jobs::jobs_cancel, jobs::jobs_remove, jobs::jobs_move, jobs::jobs_limit, jobs::job_differs, jobs::job_load, jobs::job_results,
             jobs::python_info, jobs::python_examples, jobs::python_run, jobs::python_stop,
-            options, set_options, export_results, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update
+            options, set_options, export_results, autosave, recovery, recover, recent, startup_file, open_url, send_link, read_link, import_mesh, version, quit, check_update, install_update,
+            example_picture, picture_plan, picture_ready, picture_taken, mem::memory
         ])
         .run(tauri::generate_context!())
         .expect("Datum Mesh failed to start");

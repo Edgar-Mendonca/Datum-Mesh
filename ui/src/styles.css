@@ -1162,46 +1162,52 @@ label.tbl2 textarea { display: block; width: 100%; margin-top: 4px; font-size: 1
 .tree .ti { padding-top: 2px; padding-bottom: 2px; font-size: 12px; }
 .tgrp summary { padding-top: 3px; padding-bottom: 3px; font-size: 12px; }
 .ttabs .help { flex: none; width: 18px; height: 18px; border-radius: 50%; padding: 0; align-self: center; }
-/* 0.10.0: File › Examples in folders. */
-.home.exhome { display: block; }
-.exgrid { display: grid; grid-template-columns: 250px 1fr; gap: 24px; margin-top: 14px; align-items: start; }
-.exfolders { display: flex; flex-direction: column; background: var(--bg2); border: 1px solid var(--line); padding: 4px 0; }
-.exfolders button { display: flex; align-items: center; gap: 8px; padding: 7px 12px; text-align: left; font-size: 12.5px; }
-.exfolders button svg { width: 16px; height: 16px; color: var(--blue); flex: none; }
-.exfolders button small { margin-left: auto; font: 10.5px var(--mono); color: var(--muted); }
-.exfolders button:hover { background: var(--pale); }
-.exfolders button.on { background: var(--sel); color: var(--blue2); font-weight: 500; box-shadow: inset 3px 0 var(--blue); }
-.exhead { display: flex; align-items: center; gap: 4px; margin-bottom: 10px; font-size: 14px; }
-.exhead .grow { flex: 1; }
-.exsearch { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg2); padding: 0 8px; height: 26px; width: 280px; }
+/* 0.11.14: File › Home laid out as in Datum Plot and Datum Plan: New (the guided study and the blank
+   models), Examples (chips, headed groups, a picture of each solved result), Recent (name, folder,
+   date). The old rules for recent rows (.rpic) also shrank the report's pictures to 26 px. */
+.home h2:first-of-type { margin-top: 4px; }
+.tile .pic { height: 110px; }
+.tile .pic img.spic { width: 100%; height: 100%; object-fit: cover; background: #fff; }
+.tile .pic svg.exart { width: 100%; height: 100%; padding: 8px 0; }
+.home h2.exh { display: flex; align-items: baseline; gap: 10px; margin-top: 26px; }
+.home h2.exh span { text-transform: none; letter-spacing: 0; font: 400 11.5px var(--sans, inherit); }
+.exbar { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; flex-wrap: wrap; }
+.exbar .grow { flex: 1; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { padding: 3px 12px; border: 1px solid var(--line); background: var(--bg2); font: inherit; font-size: 12px; cursor: pointer; }
+.chips button:hover { border-color: var(--blue); }
+.chips button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+.exsearch { display: flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg2); padding: 0 8px; height: 26px; width: 220px; }
 .exsearch svg { width: 15px; height: 15px; color: var(--muted); }
-.exsearch input { border: 0; outline: 0; background: transparent; flex: 1; font-size: 12px; }
-
-/* 0.10.0 File › Home (the user's mock-up): five blank tiles in a row, Examples and Roadmap as wide
-   links, recent models as rows with a picture. */
-.tiles.blanks { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.exsearch input { border: 0 !important; outline: 0 !important; padding: 0 !important; background: transparent; flex: 1; font-size: 12px; }
+.exbar .btn svg.ic { width: 14px; height: 14px; margin-right: 4px; vertical-align: -2px; }
+.examples h3 { margin: 16px 0 6px; font-size: 12px; color: var(--muted); font-weight: 500; }
+.tiles.blanks { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .tile.blank { display: flex; flex-direction: column; padding: 0; }
-.tile.blank .tmain { display: flex; flex-direction: column; align-items: stretch; text-align: left; background: none; border: 0; padding: 10px 12px; flex: 1; font: inherit; color: inherit; cursor: pointer; gap: 4px; }
-.tile.blank .tchoice { display: flex; gap: 6px; padding: 0 12px 10px; }
-.tile.blank .tchoice button { flex: 1; font: 500 11px/1.2 var(--mono, monospace); letter-spacing: .04em; text-transform: uppercase; padding: 5px 0; border: 1px solid var(--line); border-radius: 3px; background: var(--paper, transparent); color: var(--ink2, inherit); cursor: pointer; }
+.tile.blank .tmain { display: flex; flex-direction: column; align-items: stretch; text-align: left; background: none; border: 0; padding: 8px; flex: 1; font: inherit; color: inherit; cursor: pointer; gap: 0; }
+.tile.blank .tmain .pic { margin-bottom: 8px; }
+.tile.blank .tchoice { display: flex; gap: 6px; padding: 0 8px 8px; }
+.tile.blank .tchoice button { flex: 1; font: 500 11px/1.2 var(--mono, monospace); letter-spacing: .04em; text-transform: uppercase; padding: 5px 0; border: 1px solid var(--line); border-radius: 0; background: var(--paper, transparent); color: var(--ink2, inherit); cursor: pointer; }
 .tile.blank .tchoice button:hover { border-color: var(--accent); color: var(--accent); }
-.tiles.blanks .tile .pic { height: 78px; }
-.tiles.links { grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-.tile.wide { flex-direction: row; align-items: center; gap: 14px; padding: 10px 14px; cursor: pointer; }
-.tile.wide > svg.ic { width: 30px; height: 30px; color: var(--blue); flex: none; }
-.tile.wide div { display: flex; flex-direction: column; min-width: 0; }
 .tile:hover { border-color: var(--blue); }
-.recentc { display: flex; flex-direction: column; border: 1px solid var(--line); background: var(--bg2); }
-.rcard { display: grid; grid-template-columns: 64px minmax(0, 1fr) auto; gap: 12px; align-items: center; text-align: left; padding: 6px 10px; background: none; border: 0; border-bottom: 1px solid var(--line2); cursor: pointer; }
-.rcard:last-child { border-bottom: 0; }
-.rcard:hover { background: var(--pale); }
-.rpic { height: 38px; background: var(--pale); display: flex; align-items: center; justify-content: center; }
-.rpic img { width: 26px; height: 26px; }
-.rname { display: flex; flex-direction: column; min-width: 0; }
-.rname b { font-size: 12.5px; font-weight: 600; }
-.rname small, .rwhen { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recentnone { padding: 8px 10px; border: 1px solid var(--line); background: var(--bg2); margin: 0; }
-@media (max-width: 1200px) { .tiles.blanks { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.recent td.when { white-space: nowrap; text-align: right; width: 1%; }
+.recent tr.gone b, .recent tr.gone .when { color: var(--muted); }
+.recent tr.gone b { text-decoration: line-through; font-weight: 500; }
+.recent td.recentnone { padding: 8px 10px; }
+/* tools/example-pictures.sh: only the drawing of the result. */
+html.picmode .center .legend, html.picmode .hint, html.picmode #toast, html.picmode .ipop, html.picmode .playwrap, html.picmode .console, html.picmode .zoomctl, html.picmode .vcube, html.picmode .qbar, html.picmode .qtab, html.picmode .timeline, html.picmode .axkey3 { display: none !important; }
+/* Short and narrow screens (Datum Plot 0.3.17): the File sidebar scrolls and its buttons lie flat; Home's update card goes below the tiles. */
+.bs aside { overflow-y: auto; }
+@media (max-height: 800px) {
+  .bs aside button { flex-direction: row; justify-content: flex-start; gap: 10px; padding: 7px 16px; }
+  .bs aside button svg { width: 18px; height: 18px; }
+  .bs aside .back { padding: 6px 0 8px; justify-content: center; }
+}
+@media (max-width: 1280px) {
+  .home { grid-template-columns: minmax(0, 1fr); }
+  .home > .card { max-width: 560px; }
+}
+@media (max-width: 1100px) { .tiles.blanks { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 /* 0.10.0: planned tabs of the bottom panel, dimmed with their release. */
 

@@ -98,7 +98,7 @@ jobs:
           # once; a retry only bundles again).
           ok=""
           for i in 1 2 3 4 5 6; do
-            if npx tauri build --bundles nsis --config '{"bundle":{"resources":{"gmsh/":"gmsh/","cli/":"cli/","python/":"python/","licences/":"licences/"}}}'; then ok=1; break; fi
+            if npx tauri build --bundles nsis --config '{"bundle":{"resources":{"gmsh/":"gmsh/","cli/":"cli/","python/":"python/","licences/":"licences/","pictures/":"pictures/"}}}'; then ok=1; break; fi
             echo "Bundling failed (try $i of 6); waiting $((i * 90)) s"; sleep $((i * 90))
           done
           test -n "$ok" || { echo "The installer could not be made"; exit 1; }

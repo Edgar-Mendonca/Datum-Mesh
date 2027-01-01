@@ -237,7 +237,7 @@ export const gettingStarted = () => openDialog(() => (
       <h4>Good to know</h4>
       <ul>
         <li>Values are shown in mm, kN and MPa (or in, kip and ksi: Home › Units). The file keeps SI units, so nothing is lost when you switch.</li>
-        <li>Every tool has a small ? beside it that says what it is for. File › Home has worked examples.</li>
+        <li>Every tool has a small ? beside it that says what it is for. File › Home has worked examples, each with a picture of its result and chips to show one kind. The status bar shows the memory Datum Mesh uses.</li>
         <li>Every result Datum Mesh gives is checked against known answers; Help › Verification solves them in front of you.</li>
       </ul>
     </div>

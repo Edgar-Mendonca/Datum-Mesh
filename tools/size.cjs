@@ -9,7 +9,10 @@ const dir = path.join(__dirname, "../ui/dist/assets");
 // graphs, report builder), every one loaded only when first used; startup stays 480 kB.
 // 0.11.9: whole window 1.9 → 1.95 MB (the user) for the accuracy card and Refine to a Target
 // Error; startup stays 480 kB.
-const BUDGET = { startup: 480e3, total: 1.95e6 };
+// 0.11.14: whole window 1.95 → 2.05 MB (the user) for the new Home (examples with chips, recent
+// files) and the memory in the status bar; the examples' pictures are installed beside the program
+// (src-tauri/pictures), not counted here. Startup stays 480 kB.
+const BUDGET = { startup: 480e3, total: 2.05e6 };
 const files = fs.readdirSync(dir).map(f => ({ f, n: fs.statSync(path.join(dir, f)).size }));
 const html = fs.readFileSync(path.join(dir, "../index.html"), "utf8");
 const loaded = new Set([...html.matchAll(/(?:src|href)="\.\/assets\/([^"]+\.js)"/g)].map(m => m[1]));

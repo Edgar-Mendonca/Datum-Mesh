@@ -1,18 +1,19 @@
-// File (backstage): home with examples and recent models, export, print, options, roadmap, updates.
+// File (backstage): the sidebar, Home (home.tsx, loaded after startup), export, print, options, roadmap, updates.
 import { For, Show, createSignal, createResource, onMount, JSX, lazy, Suspense } from "solid-js";
 // Printing loads on demand (0.5.5: the startup budget).
 const PrintPage = lazy(() => import("./print").then(m => ({ default: m.PrintPage })));
 const PAPER_NAMES = ["A4", "A3", "A2", "Letter", "Legal", "Tabloid"];
 // 0.11.12: the roadmap (with docs/site.json) too, freeing startup room for the job queue and Python.
 const RoadmapPage = lazy(() => import("./roadmap").then(m => ({ default: m.RoadmapPage })));
-import { Options, Out, Example, listen, invoke } from "./api";
-import { backstage, setBackstage, call, out, setOut, model, opts, setOpts, toast, setThemeRaw, applyTheme, results } from "./store";
+import { Options, Out, listen, invoke } from "./api";
+import { backstage, setBackstage, call, out, setOut, model, opts, setOpts, toast, setThemeRaw, applyTheme, results, openMenu } from "./store";
+import { isSolidA } from "./api";
 import { C } from "./cmds";
 import * as D from "./dialogs";
 import { Icon, Text, Pick, Check } from "./ui";
 // File › New loads only when opened (0.5.3: it put the startup code over its budget).
-// The Examples page and its pictures load when opened (0.11.4: the startup budget).
-const ExamplesPage = lazy(() => import("./examplespage").then(m => ({ default: m.ExamplesPage })));
+// 0.11.14: Home (New, Examples with their pictures, Recent) loads after startup, like the Examples page before it.
+const Home = lazy(() => import("./home").then(m => ({ default: m.Home })));
 const NewStudy = lazy(() => import("./newstudy").then(m => ({ default: m.NewStudy })));
 
 type Info = { current: string; latest: string | null; beta: boolean; available: boolean; notes: string; published: string; url: string | null; sums: string | null; size: number; page: string };
@@ -49,51 +50,8 @@ const md = (s: string) => {
   return out;
 };
 
-/** A small drawing for each example tile. */
-/** The blank models' pictures; the examples' own are in examplespage.tsx, loaded with that page (0.11.4: the startup budget). */
-const BLANK_ART: Record<string, string> = {
-    "blank-frame": "M20 50V22H80V50M20 22L50 10L80 22",
-    "blank-stress": "M18 48V14H82V48z",
-    "blank-space": "M30 48V22L50 12L70 22V48M30 22L50 32L70 22M50 32V58M30 48L50 58L70 48",
-    "blank-solid": "M14 30H66L84 18H32zM14 30V50H66V30M66 50L84 38V18",
-};
-export const ExampleArt = (p: { id: string; pics?: Record<string, string> }) => {
-  const s = { fill: "none", stroke: "var(--blue)", "stroke-width": 2, "stroke-linecap": "round" as const, "stroke-linejoin": "round" as const };
-  return <svg viewBox="0 0 100 60" class="exart"><path d={p.pics?.[p.id] ?? BLANK_ART[p.id] ?? BLANK_ART["blank-frame"]} {...s} /></svg>;
-};
-
-const Home = () => {
-  const [ex] = createResource(() => call<Example[]>("examples_list"));
-  const [recent] = createResource(() => call<{ path: string; name: string; modified: string }[]>("recent"));
-  return (
-    <div class="home">
-      <div>
-        <h1>Good {new Date().getHours() < 12 ? "morning" : new Date().getHours() < 18 ? "afternoon" : "evening"}</h1>
-        <button class="startnew" onClick={() => setBackstage("new")}><Icon n="new" size={28} /><span><b>Start a new study</b><small>Choose what you are analysing (a truss, a frame, a part, a 3D solid or heat) and what you want to know: the model is set up for it.</small></span></button>
-        <h2>Or start from a blank model</h2>
-        <div class="tiles blanks">
-          {/* 0.10.3: four starting points; the 2D part offers stress or heat (the user). */}
-          <For each={(ex() ?? []).filter(t => (t.group ?? "Blank") === "Blank")}>{t => <div class="tile blank" data-blank={t.id}><button class="tmain" onClick={() => C.newModel(t.id)}><div class="pic"><ExampleArt id={t.id} /></div><b>{t.name}</b><span>{t.what}</span></button>
-            <Show when={t.id === "blank-stress"}><div class="tchoice"><button onClick={() => C.newModel(t.id)} title="Stresses and deflections: plane stress (change to plane strain or axisymmetric on Home)">Stress</button><button data-heat onClick={() => C.newModel(null, "heat")} title="Temperatures and heat flow: fins, walls, plates">Heat</button></div></Show></div>}</For>
-        </div>
-        <div class="tiles links">
-          <button class="tile wide" onClick={() => setBackstage("examples")}><svg class="ic"><use href="#i-folder" /></svg><div><b>Examples</b><span>{(ex() ?? []).filter(t => t.group && t.group !== "Blank").length} worked examples, by kind: frames, 3D frames, parts, 3D solids and assemblies, nonlinear, dynamics.</span></div></button>
-          <button class="tile wide" onClick={() => setBackstage("roadmap")}><svg class="ic"><use href="#i-roadmap" /></svg><div><b>Roadmap</b><span>What each release adds and what comes next; the planned features are already in the window, dimmed.</span></div></button>
-        </div>
-        <h2>Recent</h2>
-        <Show when={(recent() ?? []).length} fallback={<p class="recentnone muted">Models you open or save appear here.</p>}>
-          <div class="recentc"><For each={recent() ?? []}>{r => <button class="rcard" title={r.path} onClick={() => C.openPath(r.path)}><span class="rpic"><img src="logo.svg" alt="" /></span><span class="rname"><b>{r.name}</b><small>{r.path}</small></span><small class="rwhen">{r.modified}</small></button>}</For></div>
-        </Show>
-      </div>
-      <UpdateCard />
-    </div>
-  );
-};
-
-/** File › Examples (0.10.0): the worked examples in folders (one per kind), each from simple to
- *  harder, a search across them all, and the verification benchmarks. */
-
-const UpdateCard = () => {
+/** The version and updates card, on Home and File › Updates. */
+export const UpdateCard = () => {
   const [pct, setPct] = createSignal<number | null>(null);
   const [ver] = createResource(() => call<string>("version"));
   onMount(() => { listen("update-progress", (p: number) => setPct(p)); if (!update()) checkUpdate(true); });
@@ -159,23 +117,33 @@ const OptionsPage = () => {
   );
 };
 
+/** File › Import (0.11.14): what Home › Import offers for the model open, as a menu. */
+const importMenu = (e: MouseEvent) => {
+  const solid = isSolidA(model()?.analysis), go = (f: () => unknown) => () => { setBackstage(null); f(); };
+  const mesh = ([["coordinates in millimetres", 1e-3], ["coordinates in metres", 1], ["coordinates in inches", 0.0254]] as [string, number][]).map(([l, u]) => ({ label: `Mesh file, ${l} (.msh, .inp)…`, run: go(() => C.importMesh(u)) }));
+  const dxf = { label: solid ? "DXF section (extruded)…" : "DXF section…", run: go(() => import("./sketch").then(k => k.importDxf())) };
+  openMenu(e, solid ? [{ label: "STEP, IGES, FreeCAD or Rhino file (solids)…", run: go(() => import("./solidtools").then(k => k.importStep())) }, ...mesh, dxf] : [dxf, ...mesh]);
+};
+
 export const Backstage = () => (
   <div class="bs">
     <aside>
       <button class="back" onClick={() => out() && setBackstage(null)} title="Back">←</button>
-      <For each={[["home", "home", "Home"], ["new", "new", "New"], ["examples", "folder", "Examples"], ["open", "open", "Open"], ["save", "save", "Save"], ["saveas", "save", "Save As"], ["export", "export", "Export"], ["print", "print", "Print"], ["roadmap", "roadmap", "Roadmap"]]}>{([k, i, l]) =>
-        <button classList={{ on: backstage() === k }} onClick={() => {
-          if (k === "open") C.open(); else if (k === "save") C.save(); else if (k === "saveas") C.save(true);
+      {/* 0.11.14: the family's File sidebar (Datum Plot): the examples are on Home; the guide and the roadmap here. */}
+      <For each={[["home", "home", "Home"], ["new", "new", "New"], ["open", "open", "Open"], ["import", "import", "Import"], ["save", "save", "Save"], ["saveas", "save", "Save As"], ["export", "export", "Export"], ["print", "print", "Print"]]}>{([k, i, l]) =>
+        <button classList={{ on: backstage() === k || (k === "home" && backstage() === "examples") }} onClick={e => {
+          if (k === "open") C.open(); else if (k === "import") importMenu(e); else if (k === "save") C.save(); else if (k === "saveas") C.save(true);
           else setBackstage(k);
         }}><Icon n={i} size={22} />{l}</button>}</For>
+      <button onClick={() => D.gettingStarted()}><Icon n="help" size={22} />User guide</button>
+      <button classList={{ on: backstage() === "roadmap" }} onClick={() => setBackstage("roadmap")}><Icon n="roadmap" size={22} />Roadmap</button>
       <span class="grow" />
       <button classList={{ on: backstage() === "options" }} onClick={() => setBackstage("options")}><Icon n="opts" size={22} />Options</button>
       <button classList={{ on: backstage() === "about" }} onClick={() => setBackstage("about")}><Icon n="upd" size={22} />Updates</button>
     </aside>
     <section class="bsmain">
-      <Show when={backstage() === "home"}><Home /></Show>
+      <Show when={backstage() === "home" || backstage() === "examples"}><Suspense><Home /></Suspense></Show>
       <Show when={backstage() === "new"}><Suspense><NewStudy /></Suspense></Show>
-      <Show when={backstage() === "examples"}><Suspense><ExamplesPage /></Suspense></Show>
       <Show when={backstage() === "export"}><Export /></Show>
       <Show when={backstage() === "options"}><OptionsPage /></Show>
       <Show when={backstage() === "print"}><Suspense><PrintPage /></Suspense></Show>
