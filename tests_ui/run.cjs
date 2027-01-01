@@ -2912,6 +2912,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(300);
     const plannedNames = await p.$$eval(".ribbon .rb.planned span", els => els.map(e => e.textContent));
     check("no planned button has the name of a built one: Display Groups, Report Builder, Export Results (0.11.15 bug)", !plannedNames.some(n => ["Display Groups", "Report Builder", "Export Results"].includes(n)), JSON.stringify(plannedNames));
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(150);
+    await p.selectOption(".legend select.fpick", "umag"); await p.waitForTimeout(200);
+    check("picking a result to show opens Result Tools › Results (0.11.15)", (await p.textContent(".tabs button.on")) === "Results");
   }
   check("every view opens without errors", errors.length === 0, errors.join(" | "));
   // Every word the window can show is in its bundle (help, dialogs, menus, messages).

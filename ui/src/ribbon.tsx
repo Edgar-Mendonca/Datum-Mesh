@@ -472,4 +472,6 @@ createRoot(() => {
   createEffect(() => { const f = fallback(tab()); if (f) setTab(f); });
   // A sketch that opens brings its tool tab forward (0.11.15); the Geometry tab no longer changes.
   createEffect(on(sketching, (s, was) => { if (s && !was) queueMicrotask(() => setTab("sketch")); }, { defer: true }));
+  // Picking a result to show (in the tree, the legend or the ribbon) opens Result Tools › Results.
+  createEffect(on(() => show().field, () => { if (hasResults() && !["results", "animate"].includes(tab())) setTab("results"); }, { defer: true }));
 });
