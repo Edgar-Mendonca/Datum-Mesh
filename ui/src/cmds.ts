@@ -4,12 +4,12 @@ import { Out, Analysis, Mesh, invoke, fromWire, unwire, modesFromWire, num, isFr
 import { showMarks, marksOn, setOut, act, call, note, sel, setSel, edgeSel, setBackstage, loadOut, toast, setView, view, setTool, tool, model, setEdgeSel, results, setResults, setStale, solving, setSolving, setTab, show, setShow, Show, meshed, setMeshed, setMeshStale, setModes, setModesStale, setModeSel, setModeOn , active, whichName, setSolvedFor } from "./store";
 import { fieldAfterSolve, flowWord } from "./parts";
 import { fit, zoomBy, cancelDraft } from "./canvas";
-import { defaultLoad, setPartsOpen } from "./panels";
+import { defaultLoad } from "./panels";
 import * as D from "./dialogs";
 import * as K from "./sketch";
 import { niceGrid } from "./units";
 import { mapFields } from "./axes";
-import { beginRun, endRun, showTab } from "./console";
+import { beginRun, endRun } from "./console";
 
 /** A model just opened or made (0.6.1): a 3D one opens in the 3D view, with nothing being drawn. */
 const fresh3d = () => import("./plane3").then(p => { p.setPlane("3d"); setTool("select"); });
@@ -181,6 +181,10 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["Zoom in", C.zoomIn], ["Zoom out", C.zoomOut], ["Fit to window", fit, "F"], ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],
   ["Keyboard shortcuts", () => D.shortcuts(), "F1"], ["Getting started", () => D.gettingStarted()], ["Glossary", () => D.glossary()],
   // 0.11.15: the rail's old Tools (standard parts, the materials library, Python) are here too.
-  ["Standard parts (bolts, nuts, washers, pins)", () => setPartsOpen(true)], ["Materials library", () => D.library()], ["Python (the bottom panel)", () => showTab("python")],
+  ["Materials library", () => D.library()],
   ["Max and min markers on the model", () => showMarks(!marksOn())],
+  // 0.11.15: the tool tabs and what moved with the new ribbon.
+  ["Play the result (Result Tools › Animate)", () => { setTab("animate"); import("./player").then(k => k.play()); }], ["Pause the animation", () => import("./player").then(k => k.pause())], ["Animation back to the start", () => import("./player").then(k => k.toStart())],
+  ["Result Tools › Results", () => setTab("results")], ["Result Tools › Animate", () => setTab("animate")], ["Display groups", () => import("./groups").then(k => k.groupsDialog())], ["Colour bands", () => import("./bands").then(k => k.bandsDialog())], ["Report builder", () => import("./print").then(k => { k.openBuilder(); C.print(); })],
+  ["Standard parts (bolts, nuts, washers, pins)", () => import("./panels").then(k => k.setPartsOpen(true))], ["Contact between solids", () => import("./solidtools").then(k => k.contactDialog())], ["Python scripts", () => import("./console").then(k => k.showTab("python"))], ["Command line and AI agents", () => D.cliHelp()], ["Job queue", () => import("./console").then(k => k.showTab("jobs"))], ["Analysis steps", () => import("./steps").then(k => k.stepsDialog())],
 ];

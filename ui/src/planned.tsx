@@ -8,6 +8,8 @@ import { Dialog, Icon } from "./ui";
 import type { Feat, PField } from "./features";
 
 const KEY = "dm.planned";
+/** When a planned feature comes, in words: "in 1.0", or "in a later release" (0.11.15). */
+export const when = (v: string) => v === "Later" ? "in a later release" : `in ${v}`;
 const read = () => { try { return localStorage.getItem(KEY) !== "0"; } catch { return true; } };
 const [showPlanned, setShowRaw] = createSignal(read());
 export { showPlanned };
@@ -45,7 +47,7 @@ const Fld = (p: { f: PField }) => {
 
 /** The dialog a planned feature will have, every field disabled. */
 export const plannedDialog = (f: Feat) => openDialog(() => <Dialog title={f.label} wide cancel="Close">
-  <div class="pband"><Icon n="roadmap" /><div><b>Available in {f.v}</b><span>{f.what}</span></div></div>
+  <div class="pband"><Icon n="roadmap" /><div><b>Available {when(f.v)}</b><span>{f.what}</span></div></div>
   <fieldset class="pform form" disabled><For each={f.fields}>{x => <Fld f={x} />}</For></fieldset>
   <p class="muted small">This is the dialog it will have. Nothing here works yet: it shows what you will set. Hide planned features in View › Show planned features.</p>
 </Dialog>);
@@ -59,7 +61,7 @@ export const PlannedGroups = (p: { tab: string }) => {
   const cols = (fs: Feat[]) => Array.from({ length: Math.ceil(fs.length / 3) }, (_, k) => fs.slice(3 * k, 3 * k + 3));
   return <Show when={list().length}><div class="pdiv" title="Planned: not built yet. Each shows the release that brings it." /><For each={groups()}>{([name, fs]) =>
     <div class="grp planned"><div class="items"><For each={cols(fs)}>{c => <div class="stack"><For each={c}>{f =>
-      <div class="rbw"><button class="rb planned" data-planned={f.id} title={`${f.label}: available in ${f.v}. ${f.what} Click to see the dialog it will have.`} onClick={() => plannedDialog(f)}><Icon n={f.icon} /><span>{f.label}</span><i class="pv">{f.v}</i></button></div>}</For></div>}</For></div>
+      <div class="rbw"><button class="rb planned" data-planned={f.id} title={`${f.label}: available ${when(f.v)}. ${f.what} Click to see the dialog it will have.`} onClick={() => plannedDialog(f)}><Icon n={f.icon} /><span>{f.label}</span><i class="pv">{f.v}</i></button></div>}</For></div>}</For></div>
       <div class="cap">{name} · planned</div></div>}</For>
     <div class="grp planned pmore" data-hide=""><div class="items"><div class="rbw big"><button class="rb big planned" title="More planned features that do not fit here: click to list them" onClick={e => {
       const hid = [...document.querySelectorAll<HTMLButtonElement>(".ribbon .grp.planned[data-hide] button[data-planned]")];
@@ -71,7 +73,7 @@ export const PlannedGroups = (p: { tab: string }) => {
 export const PlannedRows = (p: { step: number }) => {
   const list = plannedFor({ step: p.step });
   return <Show when={list().length}><details class="tgrp tplan"><summary><Icon n="roadmap" /><span class="tt">Planned</span><span class="pill">{list().length}</span></summary>
-    <div class="tlist"><For each={list()}>{f => <button class="ti planned" title={`Available in ${f.v}: ${f.what}`} onClick={() => plannedDialog(f)}><svg class="tic"><use href={`#i-${f.icon}`} /></svg><span>{f.label}</span><small>{f.v}</small></button>}</For></div>
+    <div class="tlist"><For each={list()}>{f => <button class="ti planned" title={`Available ${when(f.v)}: ${f.what}`} onClick={() => plannedDialog(f)}><svg class="tic"><use href={`#i-${f.icon}`} /></svg><span>{f.label}</span><small>{f.v}</small></button>}</For></div>
   </details></Show>;
 };
 

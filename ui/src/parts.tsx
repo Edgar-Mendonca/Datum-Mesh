@@ -10,7 +10,7 @@ import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, m
 import { modeAmp } from "./modes";
 import { toS, scale, pan } from "./canvas";
 import { Q, fmt, unit } from "./units";
-import { Icon } from "./ui";
+import { Icon, MomentLine } from "./ui";
 import { toD } from "./axes";
 import { LegendHead, MarksToggle } from "./viewline";
 
@@ -437,6 +437,7 @@ export const PartLegend = () => {
       <div class="legend rleg" classList={{ folded: legendFolded() }}><button class="lfold" title={legendFolded() ? "Show the legend" : "Fold the legend away"} onClick={() => setLegendFolded(!legendFolded())}>{legendFolded() ? "▸ Legend" : "▾"}</button>
         <Show when={stale()}><div class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={() => import("./cmds").then(c => c.C.solve())}>Solve again (F5)</button></div></Show>
         <LegendHead name={d().name} unit={unit(d().q)} />
+        <MomentLine />
         <div class="lrow">
           <ColourBar d={d()} range={picture()?.range ?? null} colours={palette(opts().contours, d().reverse)} edit />
         </div>

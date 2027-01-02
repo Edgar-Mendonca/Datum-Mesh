@@ -82,10 +82,10 @@ export const [modesStale, setModesStale] = createSignal(false);
 export const [modeSel, setModeSel] = createSignal(0);
 export const [modeOn, setModeOn] = createSignal(false);
 export const [animate, setAnimate] = createSignal(true);
-/** The animation panel (0.10.5): shown at the right of the view; and whether it is up now, so the
- * properties card above it leaves it room. */
-export const [playerShown, setPlayerShown] = createSignal(true);
-export const [playerUp, setPlayerUp] = createSignal(false);
+/** 0.11.15: the moment the player stands at in words ("100 % of the load", "t = 0.2 s"), while
+ * it plays or stands short of the end; null at the solved result. The legend shows it in one line
+ * (the floating animation panel is gone: Result Tools › Animate holds the controls). */
+export const [playMoment, setPlayMoment] = createSignal<string | null>(null);
 export const [phase, setPhase] = createSignal(1);
 /** The part's mesh without results (Mesh view), and whether the model changed since. */
 export const [meshed, setMeshed] = createSignal<Mesh | null>(null);

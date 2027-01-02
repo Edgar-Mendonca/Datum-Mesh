@@ -49,6 +49,16 @@ const toModelTree = async sel => {
 };
 let __page = null;
 // 0.10.2: a solve opens the tree's Results tab (the mock-ups); a step's row is on the Model tab.
+// 0.11.15: the player's moment is on Result Tools › Animate (the floating panel is gone): read it
+// there, then go back to the tab that was on.
+const momentLabel = async () => {
+  const p = __page, was = await p.$eval(".tabs button.on", e => e.dataset.tab).catch(() => null);
+  const a = await p.$('.tabs button[data-tab="animate"]'); if (!a) return "none";
+  await a.click(); await p.waitForTimeout(150);
+  const t = await p.textContent(".ribbon .pmoment .plabel").catch(() => "none");
+  if (was && was !== "animate") { await p.click(`.tabs button[data-tab="${was}"]`).catch(() => {}); await p.waitForTimeout(100); }
+  return t;
+};
 const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) > .sthead`); await __page.click(`.tree .step:nth-of-type(${n}) > .sthead`); };
 
 (async () => {
@@ -186,7 +196,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
       if (sp.scrollWidth > sp.clientWidth + 2 && cs.webkitLineClamp === "none") return `${sp.textContent} (cut off)`;
       return null;
     }).filter(Boolean));
-    const tabs = async () => (await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent.trim()))).filter(t => t);
+    const tabs = async () => (await p.$$eval(".tabs button:not(.file)", els => els.map(e => e.textContent.trim()))).filter(t => t);
     for (const [w, h] of [[1536, 780], [1366, 768], [1280, 720]]) {
       await p.setViewportSize({ width: w, height: h }); await p.waitForTimeout(300);
       for (const [model, cadScene] of [["blank-solid", "extruded"], ["portal", null], ["bracket", null]]) {
@@ -194,7 +204,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
         await open(model); await p.waitForTimeout(400);
         if (cadScene) { await p.evaluate(([f, k]) => { window.__cad = f.cad[k]; window.dispatchEvent(new Event("cad-reload")); }, [fix, cadScene]); await p.waitForTimeout(400); }
         for (const t of await tabs()) {
-          await p.click(`.tabs > button:text-is("${t}")`).catch(() => {}); await p.waitForTimeout(250);
+          await p.click(`.tabs button:text-is("${t}")`).catch(() => {}); await p.waitForTimeout(250);
           const bad = await unreadable();
           report.push(`${w}x${h} ${model} ${t}: ${bad.length ? bad.join(", ") : "all named"}`);
           await p.screenshot({ path: `${out}/${w}-${model}-${t.replace(/\W+/g, "_")}.png`, clip: { x: 0, y: 0, width: w, height: 175 } });
@@ -203,7 +213,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
       // A sketch open: the sketch ribbon.
       await open("blank-solid"); await p.waitForTimeout(300);
       await p.evaluate(f => { window.__cad = f.cad.dimensioned; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(500);
-      await p.click('.tabs > button:text-is("Geometry")').catch(() => {}); await p.waitForTimeout(400);
+      await p.click('.tabs button:text-is("Geometry")').catch(() => {}); await p.waitForTimeout(400);
       const bad = await unreadable();
       report.push(`${w}x${h} sketch: ${bad.length ? bad.join(", ") : "all named"}`);
       await p.screenshot({ path: `${out}/${w}-sketch.png`, clip: { x: 0, y: 0, width: w, height: 175 } });
@@ -310,18 +320,18 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("nodes are drawn", (await p.$$(".node")).length === pf.nodes.length);
   check("supports are drawn", (await p.$$("g.sup")).length === pf.supports.length);
   check("loads are drawn with their values", (await p.$$("g.load")).length === pf.loads.length && (await p.textContent(".dsvg")).includes("kN/m"));
-  check("ribbon tabs: every module has its tab (0.10.0, the user's mock-ups); a frame has no Mesh tab", JSON.stringify(await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent))) === JSON.stringify(["Home", "Geometry", "Materials", "Loads & BCs", "Analysis", "Results", "Animate", "View", "Tools", "Help"]), JSON.stringify(await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent))));
+  check("ribbon tabs: eight main tabs, no tool tabs before a solve (0.11.15, the mock-ups the user approved); a frame has no Mesh tab", JSON.stringify(await p.$$eval(".tabs button:not(.file)", els => els.map(e => e.textContent))) === JSON.stringify(["Home", "Geometry", "Materials", "Loads", "Analysis", "View", "Help"]), JSON.stringify(await p.$$eval(".tabs button:not(.file)", els => els.map(e => e.textContent))));
   // 0.7.1: the tree is laid out in six numbered steps; each step's header opens its ribbon tab.
   check("the tree shows the six numbered steps in order", JSON.stringify(await p.$$eval(".tree .sthead > span", els => els.map(e => e.textContent))) === JSON.stringify(["Geometry", "Properties", "Supports & Loads", "Mesh", "Analysis", "Results"]));
   await p.click('.sthead:has-text("Properties")');
-  check("a step's header shows its tools in the ribbon, named on the top bar", (await p.textContent(".tabs > button.on")) === "Materials" && await p.$eval(".tree .step:nth-of-type(2)", el => el.classList.contains("here")) && (await p.$$('.ribbon button[title^="The materials of the model"]')).length === 1);
+  check("a step's header shows its tools in the ribbon, named on the top bar", (await p.textContent(".tabs button.on")) === "Materials" && await p.$eval(".tree .step:nth-of-type(2)", el => el.classList.contains("here")) && (await p.$$('.ribbon button[title^="The materials of the model"]')).length === 1);
   check("the top bar has no step tabs: the steps are in the tree (0.7.1, the user)", (await p.$$(".tabs button.step")).length === 0);
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   check("frames are in metres on the ruler", (await p.textContent(".rtxt.unitlbl")) === "m");
   check("the tree lists members and nodes", (await p.$$(".tree .ti")).length >= pf.members.length + pf.nodes.length);
   if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, "tree-portal.png") });
-  if (process.env.SHOTS) for (const t of ["Home", 1, 3, 6]) { if (typeof t === "number") await stepHead(t); else await p.click(`.tabs > button:text-is("${t}")`); await p.waitForTimeout(80); await p.screenshot({ path: path.join(process.env.SHOTS, `ribbon-${t}.png`), clip: { x: 0, y: 0, width: 1440, height: 170 } }); }
-  if (process.env.SHOTS) await p.click('.tabs > button:text-is("Home")');
+  if (process.env.SHOTS) for (const t of ["Home", 1, 3, 6]) { if (typeof t === "number") await stepHead(t); else await p.click(`.tabs button:text-is("${t}")`); await p.waitForTimeout(80); await p.screenshot({ path: path.join(process.env.SHOTS, `ribbon-${t}.png`), clip: { x: 0, y: 0, width: 1440, height: 170 } }); }
+  if (process.env.SHOTS) await p.click('.tabs button:text-is("Home")');
   check("each branch of the tree has an icon and says whether it is done", (await p.$$(".tree .tgrp summary .tic")).length >= 6 && (await p.$$(".tree .tmark.ok")).length >= 3);
   const allMembersOnScreen = await p.evaluate(() => [...document.querySelectorAll(".mem line")].every(l => { const r = l.getBoundingClientRect(), c = document.querySelector(".canvas").getBoundingClientRect(); return r.left >= c.left && r.right <= c.right && r.top >= c.top && r.bottom <= c.bottom; }));
   check("the model fits the window when opened", allMembersOnScreen);
@@ -336,7 +346,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.waitForTimeout(150);
   check("clicking a member selects it", (await p.$$(".mem.sel")).length === 1 && (await p.textContent(".insp header")).includes("Member 1"));
   check("the Inspector offers the member's section", (await p.$$(".insp select")).length >= 3);
-  check("Member Tools tab shows for a selection", await p.$eval(".ctxgrp", el => getComputedStyle(el).visibility === "visible"));
+  check("Member Tools tab shows for a selection", await p.$eval('.ctxgrp[data-ctx="format"]', el => getComputedStyle(el).visibility === "visible"));
   check("the ribbon does not move when the contextual tab appears", Math.abs((await p.$eval(".ribbon", el => el.getBoundingClientRect().top)) - ribbonTop) < 0.5);
 
   // 4. Dragging a node sends one Move snapped to the 0.5 m grid.
@@ -492,7 +502,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   for (const w of [1280, 1600, 1000]) {
     await p.setViewportSize({ width: w, height: 900 });
     for (const t of ["Home", 1, 2, 3, 4, 5, 6, "View", "Help"]) {
-      if (typeof t === "number") await stepHead(t); else await p.click(`.tabs > button:text-is("${t}")`);
+      if (typeof t === "number") await stepHead(t); else await p.click(`.tabs button:text-is("${t}")`);
       await p.waitForTimeout(60);
       const over = await p.$eval(".ribbon", el => el.scrollWidth - el.clientWidth);
       if (over > 1) check(`ribbon ${t} fits at ${w}px`, false, `overflow ${over}`);
@@ -509,43 +519,47 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   const pr2 = unpack(fix.portal_results);
   check("F5 solves and the status bar says so", (await p.textContent(".status")).includes(`Solved · ${pr2.stats.equations} equations`), await p.textContent(".status"));
   check("the deflected shape is drawn for every member", (await p.$$(".defl")).length === pr2.members.length);
-  // 0.6.4: the player. A linear result grows from no load to the whole load.
-  check("a solved model has the player, at the end of the result", (await p.$$(".player")).length === 1 && (await p.textContent(".player .plabel")).includes("100 %"), await p.textContent(".player").catch(() => "none"));
+  // 0.6.4: the player. A linear result grows from no load to the whole load. 0.11.15 (the mock-ups
+  // the user approved): Result Tools appear with the result; Animate holds Play, Pause, the moment
+  // slider, Loop and Speed; the floating panel is gone and the legend says the moment while it plays.
+  check("a solve brings Result Tools with Results and Animate, and opens Results (0.11.15)", JSON.stringify(await p.$$eval('.ctxgrp[data-ctx="results"] button', els => els.map(e => e.textContent))) === JSON.stringify(["Results", "Animate"]) && (await p.textContent(".tabs button.on")) === "Results" && (await p.textContent('.ctxgrp[data-ctx="results"] small')) === "Result Tools");
+  check("there is no floating animation panel (0.11.15)", (await p.$$(".player, .playwrap")).length === 0 && (await p.$$('.ribbon button:has-text("Animation Panel")')).length === 0);
+  await p.click('.tabs button[data-tab="animate"]'); await p.waitForTimeout(200);
+  check("Animate has Play, Pause, To the Start, Loop, Speed, the moment slider, Deformed Shape and Shape Scale (0.11.15)", await p.$$eval(".ribbon button.rb span", els => ["Play", "Pause", "To the Start", "Loop", "Deformed Shape"].every(l => els.some(e => e.textContent === l)) && els.some(e => /^Speed /.test(e.textContent)) && els.some(e => /^Shape Scale/.test(e.textContent))) && (await p.$$(".ribbon .pmoment input[type=range]")).length === 1);
+  check("the moment slider stands at the end of the result, the whole load", (await p.textContent(".ribbon .pmoment .plabel")).includes("100 %") && (await p.$$(".legend .lmoment")).length === 0, await p.textContent(".ribbon .pmoment .plabel"));
   const dEnd = await p.$eval(".defl", e => e.getAttribute("d"));
-  const slide = async v => { await p.$eval(".player input[type=range]", (el, v) => { el.value = String(v); el.dispatchEvent(new Event("input", { bubbles: true })); }, v); await p.waitForTimeout(150); };
+  const slide = async v => { await p.$eval(".ribbon .pmoment input[type=range]", (el, v) => { el.value = String(v); el.dispatchEvent(new Event("input", { bubbles: true })); }, v); await p.waitForTimeout(150); };
   await slide(500);
   const dHalf = await p.$eval(".defl", e => e.getAttribute("d"));
-  check("the slider half way draws the frame at half the load, deflecting less", (await p.textContent(".player .plabel")).includes("50 %") && dHalf !== dEnd, dHalf.slice(0, 60) + " | " + dEnd.slice(0, 60));
-  await p.click(".player .pbtn >> nth=0"); await p.waitForTimeout(500);
-  const lPlay = await p.textContent(".player .plabel");
-  await p.click(".player .pbtn >> nth=0"); await p.waitForTimeout(100);
-  check("Play moves on through the result, and pauses", lPlay !== "50 % of the load" && (await p.$$(".player .pbtn use[href='#i-play']")).length === 1, lPlay);
+  check("the ribbon's slider half way draws the frame at half the load, deflecting less (0.11.15)", (await p.textContent(".ribbon .pmoment .plabel")).includes("50 %") && dHalf !== dEnd, dHalf.slice(0, 60) + " | " + dEnd.slice(0, 60));
+  check("…and the legend says the moment in one line (0.11.15)", (await p.textContent(".legend .lmoment").catch(() => "")).includes("▶ 50 % of the load"), await p.textContent(".legend").catch(() => "no legend"));
+  const playBtn = '.ribbon button.rb:has(span:text-is("Play"))', pauseBtn = '.ribbon button.rb:has(span:text-is("Pause"))';
+  check("Pause is off while nothing plays", await p.$eval(pauseBtn, el => el.disabled));
+  await p.click(playBtn); await p.waitForTimeout(500);
+  const lPlay = await p.textContent(".ribbon .pmoment .plabel");
+  check("Play moves on through the result, and is shown pressed", lPlay !== "50 % of the load" && await p.$eval(playBtn, el => el.classList.contains("on")) && !(await p.$eval(pauseBtn, el => el.disabled)), lPlay);
+  await p.click(pauseBtn); await p.waitForTimeout(150);
+  const lPaused = await p.textContent(".ribbon .pmoment .plabel"); await p.waitForTimeout(300);
+  check("Pause stops where it is", lPaused === await p.textContent(".ribbon .pmoment .plabel") && !(await p.$eval(playBtn, el => el.classList.contains("on"))), lPaused);
+  await p.click('.ribbon button.rb:has(span:text-is("To the Start"))'); await p.waitForTimeout(150);
+  check("To the Start goes back to no load", (await p.textContent(".ribbon .pmoment .plabel")).includes("0 % of the load"), await p.textContent(".ribbon .pmoment .plabel"));
   await slide(1000);
-  check("at the end of the slider the result is drawn as solved", (await p.$eval(".defl", e => e.getAttribute("d"))) === dEnd);
-  // 0.10.5: the animation panel sits at the right of the view; Play works from the ribbon even
-  // with the panel closed (it used to be reset as it opened), and at the end with Loop off.
-  const pbox = await p.$eval(".player", el => { const r = el.getBoundingClientRect(), v = el.parentElement.closest(".view, .stage, main")?.getBoundingClientRect() ?? document.body.getBoundingClientRect(); return { right: v.right - r.right, w: r.width, left: r.left - v.left }; });
-  check("the animation panel is a card at the right of the view (0.10.5)", pbox.right < 40 && pbox.left > pbox.w, JSON.stringify(pbox));
-  await p.click(".player header .x"); await p.waitForTimeout(150);
-  check("…its × closes it (0.10.5)", (await p.$$(".player")).length === 0);
-  await p.click('.tabs > button:text-is("Animate")'); await p.waitForTimeout(150);
-  await p.click('.ribbon button:has-text("Play") >> nth=0'); await p.waitForTimeout(600);
-  check("Play on the ribbon opens the panel and plays, even when the panel was closed (0.10.5 bug)", (await p.$$(".player .pbtn use[href='#i-pause']")).length === 1 && !(await p.textContent(".player .plabel")).includes("100 %"), await p.textContent(".player").catch(() => "none"));
-  await p.click(".player .pbtn >> nth=0"); await p.waitForTimeout(100);
-  await p.$eval(".player .ploop input", el => { if (el.checked) el.click(); });
-  await slide(1000);
-  await p.click(".player .pbtn >> nth=0"); await p.waitForTimeout(400);
-  check("Play at the end with Loop off starts again from the beginning (0.10.5 bug)", (await p.$$(".player .pbtn use[href='#i-pause']")).length === 1 || !(await p.textContent(".player .plabel")).includes("100 %"), await p.textContent(".player .plabel"));
-  await p.click(".player .pbtn >> nth=0").catch(() => {}); await p.$eval(".player .ploop input", el => { if (!el.checked) el.click(); }); await slide(1000);
-  await p.click('.ribbon button:has-text("Animation Panel")'); await p.waitForTimeout(100);
-  check("Animate › Animation Panel hides and shows it (0.10.5)", (await p.$$(".player")).length === 0);
-  await p.click('.ribbon button:has-text("Animation Panel")'); await p.waitForTimeout(150);
-  check("…and shows it again", (await p.$$(".player")).length === 1);
-  await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(150);
+  check("at the end of the slider the result is drawn as solved, and the legend's line goes", (await p.$eval(".defl", e => e.getAttribute("d"))) === dEnd && (await p.$$(".legend .lmoment")).length === 0);
+  // Loop off, Play at the end starts again from the beginning (0.10.5 bug).
+  await p.click('.ribbon button.rb:has(span:text-is("Loop"))'); await p.waitForTimeout(100);
+  check("Loop turns off", !(await p.$eval('.ribbon button.rb:has(span:text-is("Loop"))', el => el.classList.contains("on"))));
+  await p.click(playBtn); await p.waitForTimeout(400);
+  check("Play at the end with Loop off starts again from the beginning (0.10.5 bug)", !(await p.textContent(".ribbon .pmoment .plabel")).includes("100 %") || await p.$eval(playBtn, el => el.classList.contains("on")), await p.textContent(".ribbon .pmoment .plabel"));
+  await p.click(pauseBtn).catch(() => {}); await p.click('.ribbon button.rb:has(span:text-is("Loop"))'); await slide(1000);
+  await p.click('.ribbon button.rb:has(span:text-matches("^Speed"))'); await p.waitForTimeout(100);
+  await p.click('.menu button:has-text("2×")'); await p.waitForTimeout(100);
+  check("Speed ▾ sets how fast it plays, and the button says it", (await p.$$('.ribbon button.rb:has(span:text-is("Speed 2×"))')).length === 1);
+  await p.click('.ribbon button.rb:has(span:text-matches("^Speed"))'); await p.click('.menu button:has-text("1×")'); await p.waitForTimeout(100);
+  await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(150);
   check("the moment diagram is drawn for every member", (await p.$$(".diag.d-m")).length === pr2.members.length);
   check("reactions are drawn at the supports", (await p.$$(".rarrow")).length >= 4);
   check("the legend shows the equilibrium check", (await p.textContent(".legend")).includes("reactions balance the loads"));
-  check("the Results step and its tools are shown after solving", await p.$eval('.tree .step:nth-of-type(6)', el => el.classList.contains("here")) && (await p.textContent(".tabs > button.on")) === "Results");
+  check("the Results step and its tools are shown after solving", await p.$eval('.tree .step:nth-of-type(6)', el => el.classList.contains("here")) && (await p.textContent(".tabs button.on")) === "Results");
   await p.click('.ribbon button[title="Shear Force"]'); await p.waitForTimeout(100);
   check("Shear Force switches the diagram", (await p.$$(".diag.d-v")).length === pr2.members.length && (await p.$$(".diag.d-m")).length === 0);
   const col = await p.$eval(`.mem[data-id="${pf.members[0].id}"] line`, el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
@@ -556,7 +570,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await go(p, "Model"); await p.waitForTimeout(150);
   await p.mouse.click(col[0], col[1]); await p.keyboard.press("ArrowUp"); await p.waitForTimeout(150);
   check("an edit marks the results out of date", (await p.$$(".legend .stalebar")).length === 1);
-  await p.click('.tabs > button:text-is("Help")'); await p.click('.ribbon button[title="Verification"]'); await p.waitForTimeout(250);
+  await p.click('.tabs button:text-is("Help")'); await p.click('.ribbon button[title="Verification"]'); await p.waitForTimeout(250);
   check("the window's text names no commercial product (Verification open)", named(await p.evaluate(() => document.body.innerText)).length === 0, named(await p.evaluate(() => document.body.innerText)).join());
   check("Help › Verification lists every benchmark, all passing", (await p.textContent(".dlg")).includes(`${fix.verification.length} of ${fix.verification.length} checks pass`));
   check("Help › Verification gives each check's tolerance (0.11.3)", (await p.$$(".dlg td.tol")).length === fix.verification.length && (await p.$eval(".dlg td.tol", el => el.textContent)) === fix.verification[0].tolerance.toExponential(0));
@@ -828,7 +842,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await open("platform");
   const pm = fix.platform.m, z0 = pm.nodes.filter(n => (n.z ?? 0) === 0).map(n => n.id);
   check("a 3D frame opens in the 3D view, with no plane bar (0.6.2: sketching replaces it)", (await p.$$(".view3d canvas")).length === 1 && (await p.$$(".planebar .seg")).length === 0);
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   check("Home shows 3D Frame chosen", await p.$eval('.ribbon button[title^="3D frames and trusses"]', el => el.classList.contains("on")));
   // 0.10.4: a design member's card: its chain, restraints and the segments the engine found.
   await p.evaluate(f => { window.__next = f.dmdemo; }, fix);
@@ -840,16 +854,16 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("a design member's card lists its segments between restraints, from the engine (0.10.4)", segs.length === fix.dmdemo_info.segments.length && segs.length === 2, JSON.stringify(segs));
   check("…and its chain of members (0.10.4)", (await p.textContent(".dmcard")).includes("Member 1 → Member 2 → Member 3 → Member 4"));
   await p.click(".ipop button.ifold").catch(() => {});
-  await p.click('.ribbon button:has-text("Sections")'); await p.waitForTimeout(400);
+  await stepHead(2); await p.click('.ribbon button:has(span:text-is("Sections"))'); await p.waitForTimeout(400);
   check("the Sections dialog shows the whole table: Z, S, r for both axes (0.10.4)", (await p.$$('.dlg .sectab tbody tr')).length === 8 && (await p.textContent(".dlg .sectab")).includes("Plastic modulus S"));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
   // 0.10.5: Help › Command Line shows how to run datum-mesh-cli and connect an AI agent.
-  await p.click('.tabs > button:text-is("Help")'); await p.waitForTimeout(150);
+  await p.click('.tabs button:text-is("Help")'); await p.waitForTimeout(150);
   await p.click('.ribbon button:has-text("Command Line")'); await p.waitForTimeout(400);
   check("Help › Command Line lists the commands to run and how to connect an AI agent (0.10.5)", (await p.$$('.dlg .clitab tr')).length === 7 && (await p.textContent(".dlg .clitab")).includes(" mcp") && (await p.textContent(".dlg .clitab")).includes(" batch "));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
-  // 0.10.4: Results › Mechanics Checks: statuses from the engine, a trace per check, what is not checked.
-  await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(200);
+  // 0.10.4: Mechanics Checks (on Geometry › Design Members before a solve, 0.11.15; Result Tools › Results after): statuses from the engine, a trace per check, what is not checked.
+  await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(200);
   await p.click('.ribbon button:has-text("Mechanics Checks")'); await p.waitForTimeout(500);
   const mrow = fix.dmdemo_checks.members[0];
   const stat = await p.$$eval('.dlg [data-table="checks"] .mrow [data-status]', els => els.map(e => e.getAttribute("data-status")));
@@ -898,17 +912,17 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   // and its results: the force against the crush and the folds played in time.
   await p.evaluate(f => { window.__next = f.crushtube; }, fix);
   await open("blank-stress"); await p.waitForTimeout(400);
-  await p.click('.tabs > button:text-is("Loads & BCs")'); await p.waitForTimeout(150);
+  await p.click('.tabs button:text-is("Loads")'); await p.waitForTimeout(150);
   check("an axisymmetric part has Move an Edge on the Loads tab (0.10.7)", (await p.$$('.ribbon button:has-text("Move an Edge")')).length === 1);
   check("the crushed tube's top edge is a moved edge, named so in the tree (0.10.7)", (await p.textContent(".tree")).includes("Moved edge"));
   await p.evaluate(() => { window.__solveKey = "crushtube_results"; document.activeElement?.blur?.(); });
   await p.keyboard.press("F5"); await p.waitForTimeout(800);
   await p.evaluate(() => { window.__solveKey = null; });
-  await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(150);
+  await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(150);
   await p.click('.ribbon button:has-text("Load–Deflection")'); await p.waitForTimeout(400);
   check("the crush's force against its movement is drawn, with its first peak (0.10.7)", (await p.$$(".dlg svg path")).length > 0 && (await p.textContent(".dlg")).includes("peak"), (await p.textContent(".dlg").catch(() => "")).slice(0, 200));
   await p.keyboard.press("Escape"); await p.waitForTimeout(100);
-  check("the folds play in time (0.10.7)", (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+  check("the folds play in time (0.10.7)", (await momentLabel()).includes("t = "), await momentLabel());
   // 0.10.22 (the audit): the explicit crush's balance is not a check (the inertia carries load):
   // the legend and the tree say so, rather than "balanced, 0 %".
   check("an explicit crush says its balance was not checked, and why (0.10.22)", (await p.textContent(".legend").catch(() => "")).includes("Not checked: in an explicit crush") && !(await p.textContent(".legend").catch(() => "")).includes("reactions balance the loads"), (await p.textContent(".legend").catch(() => "")).slice(0, 300));
@@ -939,14 +953,14 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.click('.ribbon button[title^="Draw the frame with the sketch tools"]'); await p.waitForTimeout(250);
   check("a 3D frame's New Sketch asks for a plane like a part's (0.7.5)", (await p.$$(".view3d .pickplane")).length === 1);
   await p.click('.view3d .pickplane button:has-text("Front (XZ)")'); await p.waitForTimeout(300);
-  check("the frame sketch opens with the modelling sketch tools", (await p.$$('.ribbon .grp:has(.cap:text-is("Create")) .rbw')).length >= 6);
+  check("the frame sketch opens with the modelling sketch tools", (await p.$$('.ribbon .grp:has(.cap:text-is("Draw")) .rbw')).length >= 6);
   await p.click('.ribbon button[title^="Keep the sketch"]'); await p.waitForTimeout(400);
   check("Finish Sketch on a 3D frame makes members of its lines (beams by default)", JSON.stringify(await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_members").map(c => c[1]).slice(-1)[0])) === JSON.stringify({ truss: false, plates: false }));
   // 0.6.2: Beam (one by one), pick the Front plane: the sketch canvas lies over the 3D view, square to it.
   await stepHead(1); await p.click('.ribbon button[title^="Draw beams"]'); await p.waitForTimeout(250);
   check("Beam asks for a plane, with the squares at the origin and a bar", (await p.$$(".view3d .pickbar")).length === 1);
   await p.click('.view3d .pickbar .seg button:text-is("Front")'); await p.waitForTimeout(400);
-  check("picking the Front plane opens the sketch: the 3D view behind, the sketch canvas over it, a Sketch tab and a bar", (await p.$$(".sketchstage .view3d")).length === 1 && (await p.$$(".sketchover .canvas")).length === 1 && (await p.$$('.tabs .sktab.on')).length === 1 && (await p.textContent(".sketchbar")).includes("Front plane"));
+  check("picking the Front plane opens the sketch: the 3D view behind, the sketch canvas over it, a Sketch tab and a bar", (await p.$$(".sketchstage .view3d")).length === 1 && (await p.$$(".sketchover .canvas")).length === 1 && (await p.$$('.ctxgrp[data-ctx="sketch"] button.on')).length === 1 && (await p.textContent(".sketchbar")).includes("Front plane"));
   const onFront = pm.members.filter(b => z0.includes(b.a) && z0.includes(b.b)).length;
   check("the Front sketch shows the members on it, the others faint", (await p.$$(".sketchover .dsvg .mem")).length === onFront && (await p.$$(".sketchover .dsvg .ghost")).length === pm.members.length - onFront, `${(await p.$$(".sketchover .dsvg .mem")).length} of ${onFront}`);
   const dz = await p.$$eval(".sketchbar select option", os => os.map(o => o.textContent));
@@ -969,7 +983,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.click('.sketchbar button:has-text("Finish Sketch")'); await p.waitForTimeout(250);
   await stepHead(1);
   check("Geometry shows Repeat for 3D frames", (await p.$$('.ribbon button[title^="Copy the selected members along the depth"]')).length === 1);
-  await p.click('.tabs > button:text-is("View")'); await p.waitForTimeout(100);
+  await p.click('.tabs button:text-is("View")'); await p.waitForTimeout(100);
   check("a 3D frame is drawn with its section shapes, a View choice (0.7.5)", (await p.$$('.ribbon label.chk:has-text("Section shapes") input:checked')).length === 1);
   await stepHead(1);
   // 0.9.1: the card's × lets go of the member picked before (Repeat then takes the whole frame).
@@ -1007,7 +1021,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   // 3D solids (0.3.0): the L-bracket extruded, its faces, the solve, the Results page.
   await open("bracket3d");
   check("a 3D solid opens in the 3D view, with Edit Section instead of a 3D/Section switch (0.7.4, the user)", (await p.$$(".view3d canvas")).length === 1 && (await p.$$(".planebar .seg button")).length === 0 && (await p.$$('.planebar button:text-is("Edit Section")')).length === 1);
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   check("Home shows 3D Solid chosen", await p.$eval('.ribbon button[title^="3D solids: the part"]', el => el.classList.contains("on")));
   await modelCard(); check("the Inspector has the thickness of the extrusion and the layers", (await p.textContent(".insp")).includes("Thickness (extruded along z)") && (await p.textContent(".insp")).includes("Layers through the thickness"));
   await p.click('.planebar button:text-is("Edit Section")'); await p.waitForTimeout(250);
@@ -1113,7 +1127,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.click(".bs aside .back"); await p.waitForTimeout(150);
   // 0.3.4: 3D heat conduction, and natural frequencies of 3D solids.
   await open("fin3d"); await p.waitForTimeout(300);
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   check("Home shows 3D Heat chosen", await p.$eval('.ribbon button[title^="Heat conduction in a 3D solid"]', el => el.classList.contains("on")));
   await stepHead(3); await p.waitForTimeout(100);
   const lt = await p.textContent(".ribbon");
@@ -1129,27 +1143,30 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("its Results page lists the heat flowing through each face and the sum", hp.includes("Heat balance") && hp.includes("Fixed temperature") && hp.includes("Convection") && hp.includes("Heat flux in z"), hp.slice(0, 200));
   await go(p, "Model"); await p.waitForTimeout(150);
   await open("bracket3d"); await p.waitForTimeout(200);
-  // 0.10.1 (the mock-ups): a 3D solid has Assembly and Interactions tabs; each module's tab holds what exists and its planned features.
-  const tabs3 = await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent));
-  check("a 3D solid has Assembly and Interactions tabs, in the order of the work (0.10.1)", JSON.stringify(tabs3) === JSON.stringify(["Home", "Geometry", "Assembly", "Materials", "Loads & BCs", "Interactions", "Mesh", "Analysis", "Results", "Animate", "View", "Tools", "Help"]), JSON.stringify(tabs3));
-  await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(100);
-  check("Assembly: New Part works, its planned tools beside it, dimmed (0.10.1, 0.10.3)", (await p.$$('.ribbon button:has-text("New Part")')).length === 1 && (await p.$$(".ribbon .grp.planned")).length >= 1);
-  await p.click('.tabs > button:text-is("Interactions")'); await p.waitForTimeout(100);
-  check("Interactions: Contact needs two solids, so it is off for one (0.10.1)", await p.$eval('.ribbon button[title^="Let two touching solids"]', el => el.disabled) && (await p.$$(".ribbon .grp.planned")).length >= 1);
+  // 0.11.15 (the mock-ups the user approved): a 3D solid has the eight main tabs; Assembly is the
+  // Parts and Assembly groups on Geometry, Interactions a group on Loads; planned tools beside them.
+  const tabs3 = await p.$$eval(".tabs button:not(.file)", els => els.map(e => e.textContent));
+  check("a 3D solid has the eight main tabs, in the order of the work, and no tool tabs before a solve (0.11.15)", JSON.stringify(tabs3) === JSON.stringify(["Home", "Geometry", "Materials", "Loads", "Mesh", "Analysis", "View", "Help"]), JSON.stringify(tabs3));
+  await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(150);
+  const swCaps = await p.$$eval(".ribbon .grp:not(.planned) .cap", els => els.map(e => e.textContent.trim().replace(/\?$/, "")));
+  check("a solid swept from a section: Geometry has its section tools and how it is swept, not the modelled-solid tools, planned tools beside them (0.10.1, 0.10.3; 0.11.15)", ["Section", "Shapes", "Holes", "Combine", "Modify"].every(c => swCaps.includes(c)) && !swCaps.includes("Primitives") && !swCaps.includes("Arrange") && (await p.$$('.ribbon button:has(span:text-is("Edit Section"))')).length === 1 && (await p.$$(".ribbon .grp.planned")).length >= 1, JSON.stringify(swCaps));
+  check("no two groups on a tab have the same name (0.11.15)", new Set(swCaps).size === swCaps.length, JSON.stringify(swCaps));
+  await p.click('.tabs button:text-is("Loads")'); await p.waitForTimeout(150);
+  check("Loads › Interactions: Contact needs two solids, so it is off for one (0.10.1; 0.11.15)", await p.$eval('.ribbon .grp:has(.cap:text-is("Interactions")) button[title^="Let two touching solids"]', el => el.disabled) && (await p.$$(".ribbon .grp.planned")).length >= 1);
   const icoming = await p.$$eval(".ribbon .grp.planned button.rb.planned", els => els.map(e => e.textContent));
-  check("Interactions shows tie and contact pairs as planned buttons, and not Coupling, built in 0.11.1 (0.10.1, 0.10.3)", ["Tie", "Find Contact Pairs"].every(x => icoming.some(t => t.startsWith(x))) && !icoming.some(t => t.startsWith("Coupling")), JSON.stringify(icoming));
-  await p.click('.tabs > button:text-is("Materials")'); await p.waitForTimeout(100);
+  check("Loads shows tie and contact pairs as planned buttons, and not Coupling, built in 0.11.1 (0.10.1, 0.10.3)", ["Tie", "Find Contact Pairs"].every(x => icoming.some(t => t.startsWith(x))) && !icoming.some(t => t.startsWith("Coupling")), JSON.stringify(icoming));
+  check("no planned button names a release already out: each says 1.0 or Later (0.11.15)", await p.$$eval(".ribbon .rb.planned .pv", els => els.every(e => /^(1\.0|Later|\d+)$/.test(e.textContent))), JSON.stringify(await p.$$eval(".ribbon .rb.planned .pv", els => els.map(e => e.textContent))));
+  await p.click('.tabs button:text-is("Materials")'); await p.waitForTimeout(100);
   check("the bar above the view follows the tab: the materials on Materials (0.10.1)", (await p.$$('.ctxbar [data-ctx="materials"]')).length === 1 && (await p.$$('.ctxbar [data-ctx="steps"]')).length === 0);
-  await p.click('.tabs > button:text-is("Analysis")'); await p.waitForTimeout(100);
+  check("Materials has the Materials Library and Sections (the Tools tab's, 0.11.15)", (await p.$$('.ribbon button:has(span:text-is("Materials Library"))')).length === 1 && (await p.$$('.ribbon button:has(span:text-is("Sections"))')).length === 1);
+  await p.click('.tabs button:text-is("Analysis")'); await p.waitForTimeout(100);
   check("…and the steps on Analysis", (await p.$$('.ctxbar [data-ctx="steps"]')).length === 1 && (await p.$$('.ctxbar [data-ctx="materials"]')).length === 0);
-  await p.click('.tabs > button:text-is("Animate")'); await p.waitForTimeout(100);
-  check("Animate: Play is there, off until there is a result (0.10.1)", await p.$eval('.ribbon button:has-text("Play")', el => el.disabled));
   check("a part's panel under the view has Mesh statistics (0.10.3; planned in 0.10.2)", (await p.$$eval(".status .pbtn", els => els.map(e => e.textContent))).some(t => t.startsWith("Mesh stats")));
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
   // 0.10.21 (the user): every new module is in 0.11.x; 1.0 after it.
-  check("File › Roadmap lists the whole map: 85 or more planned features (fewer as they are built: 0.11.12 built three), by release in the agreed order (0.10.1)", (await p.$$(".rmfeats li")).length >= 85 && JSON.stringify(rmv) === JSON.stringify(["0.11", "1.0"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
+  check("File › Roadmap lists the whole map: 80 or more planned features (fewer as they are built: 0.11.15 took off one built, Scale and Speed), by release in the agreed order, none promised for a release already out (0.10.1; 0.11.15)", (await p.$$(".rmfeats li")).length >= 80 && JSON.stringify(rmv) === JSON.stringify(["1.0", "Later"]), JSON.stringify(rmv) + " " + (await p.$$(".rmfeats li")).length);
   await p.keyboard.press("Escape"); await p.waitForTimeout(150);
   await stepHead(5); await p.waitForTimeout(100);
   check("Natural Frequencies works for 3D solids", !(await p.$eval('.ribbon button[title^="The lowest natural frequencies"]', el => el.disabled)));
@@ -1171,7 +1188,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("Loads offers Hold Directions for solids", (await p.$$('.ribbon button:has-text("Hold Directions")')).length === 1);
   await open("vessel3d"); await p.waitForTimeout(300);
   check("a revolved solid says so above the view", (await p.textContent(".planebar")).includes("revolved 90° about the y axis"));
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   await modelCard(); const rins = await p.textContent(".insp");
   check("the Inspector offers extruded or revolved, the angle, and layers round the turn", rins.includes("Turned through") && rins.includes("Layers round the turn") && !rins.includes("Thickness (extruded"), rins.slice(0, 300));
   await p.click(".tree .ti:has-text('Symmetry')"); await p.waitForTimeout(150);
@@ -1238,7 +1255,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.evaluate(n => [...document.querySelectorAll(".tree button.ti")].find(b => b.querySelector("span")?.textContent === n)?.click(), `Member ${bm.members.indexOf(bmem) + 1}`); await p.waitForTimeout(150);
   const ih = await p.textContent(".insp");
   check("a beam's Inspector has its hinges", ih.includes("Hinge at the start") && ih.includes("Hinge at the end"));
-  await stepHead(1); await p.click('.ribbon button[title="Sections"]'); await p.waitForTimeout(200);
+  await stepHead(2); await p.click('.ribbon button:has(span:text-is("Sections"))'); await p.waitForTimeout(200);
   await p.click('.dlg button:has-text("From the tables")'); await p.waitForTimeout(250);
   const tbl = `.dlg:has(header:has-text("Steel section tables"))`;
   const tb = await p.textContent(tbl);
@@ -1283,7 +1300,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await go(p, "Results"); await p.waitForTimeout(250);
   { const pg = await p.textContent(".page").catch(() => ""); check("an elastic-plastic part's Results page says its residual was not measured, not 0", fix.tube_results.stats.residual === null && pg.includes("not measured") && !pg.includes("0.0e+0"), pg.slice(0, 200)); }
   await go(p, "Model"); await p.waitForTimeout(150);
-  await stepHead(1); await p.click('.ribbon button:has-text("Materials")').catch(() => {}); await p.waitForTimeout(200);
+  await stepHead(2); await p.click('.ribbon button:has(span:text-is("Materials"))').catch(() => {}); await p.waitForTimeout(200);
   await p.click('.dlg .dtabs button[data-mtab="yield"]').catch(() => {}); await p.waitForTimeout(100);
   check("the material editor has hardening past yield, on its Yielding tab (0.10.2)", (await p.textContent(".dlg").catch(() => "")).includes("Hardening (past yield)"));
   check("…with the stress–strain curve the solver uses: straight to yield, then hardening (0.10.2)", (await p.$$eval(".dlg .sscurve polyline.ss", els => els.length === 1 && els[0].getAttribute("points").trim().split(" ").length === 3).catch(() => false)) && /Yield at a strain of/.test(await p.textContent(".dlg .sscurve")));
@@ -1330,7 +1347,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await stepHead(6); await p.waitForTimeout(150);
   const yfs = await p.$$eval(".legend select.fpick option", os => os.map(o => o.textContent)).catch(() => []);
   check("a yielding 3D solid can be coloured by its equivalent plastic strain", yfs.includes("Equivalent plastic strain"), yfs.join("|"));
-  check("a nonlinear solve plays through its increments: the player counts the load factor", (await p.textContent(".player .plabel").catch(() => "")).includes("load factor"), await p.textContent(".player").catch(() => "none"));
+  check("a nonlinear solve plays through its increments: the player counts the load factor", (await momentLabel()).includes("load factor"), await momentLabel());
   await p.selectOption(".legend select.fpick", { label: "Equivalent plastic strain" }).catch(() => {}); await p.waitForTimeout(300);
   if (process.env.SHOTS) await p.screenshot({ path: path.join(process.env.SHOTS, "yield3d-peeq.png") });
   await p.click('.ribbon button:has-text("Load–Deflection")'); await p.waitForTimeout(250);
@@ -1419,7 +1436,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.click('.menu button:has-text("Load–deflection curve")').catch(() => {}); await p.waitForTimeout(200);
   const sp2 = await p.evaluate(() => window.__calls.filter(c => c[0] === "send_link").slice(-1)[0]?.[1]);
   check("Send to Datum Plot sends the load–deflection curve as a table", sp2?.to === "plot" && sp2?.what?.kind === "table" && sp2.what.data.rows.length === fix.tube_results.path.load.length && sp2.what.data.columns[1].unit === "m", JSON.stringify(sp2).slice(0, 200));
-  await stepHead(1); await p.click('.ribbon button:has-text("Materials")'); await p.waitForTimeout(200);
+  await stepHead(2); await p.click('.ribbon button:has(span:text-is("Materials"))'); await p.waitForTimeout(200);
   await p.click('.dlg button:has-text("From Datum Atlas")'); await p.waitForTimeout(250);
   const atl = (await ops()).filter(o => o.Add?.item?.Material).slice(-1)[0];
   check("a material from Datum Atlas is added to the model with its source", atl?.Add.item.Material.name === "Aluminium 6061-T6" && atl.Add.item.Material.source === "ASM Handbook", JSON.stringify(atl));
@@ -1535,10 +1552,10 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.keyboard.press("F5"); await p.waitForTimeout(400);
   await p.evaluate(() => { window.__solveKey = null; });
   check("a time history's legend says when its results are, inertia included", (await p.textContent(".legend")).includes("Equilibrium at t ="));
-  check("a time history plays through its times", (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+  check("a time history plays through its times", (await momentLabel()).includes("t = "), await momentLabel());
   // 0.10.2 (the mock-ups): its graphs open in the bottom panel; the bar above the view says its time, record and damping.
   check("a time history opens its Graphs in the bottom panel: the movement against time (0.10.2, the mock-ups)", (await p.textContent(".console header button.on").catch(() => "")) === "Graphs" && (await p.$$(".gpanels .gpanel svg path")).length >= 1 && /Movement in/.test(await p.textContent(".gpanels")));
-  await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(100);
+  await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(100);
   check("…and the bar above the view says its time, record and damping", /Time.*Record.*Damping/.test(await p.textContent('.ctxbar [data-ctx="history"]').catch(() => "")));
   await p.click('.ribbon button:has-text("Dynamics")'); await p.waitForTimeout(250);
   const qhd = await p.textContent(".dlg");
@@ -1658,7 +1675,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   await p.click(".tree .ti:has-text('Top plate')"); await p.waitForTimeout(150);
   await p.click('.insp button:has-text("Edit Sketch")'); await p.waitForTimeout(250);
   const topId = tpM.parts.find(x => x.name === "Top plate").id;
-  check("Edit Sketch shows that part's sketch alone, square on, with the Sketch tab", (await p.$$(".sketchover .dsvg path.shape")).length === tpM.shapes.filter(s => s.part === topId).length && (await p.textContent(".sketchbar")).includes("Top plate") && (await p.$$('.tabs .sktab.on')).length === 1, String(await p.$$eval(".sketchover .dsvg path.shape", e => e.length)));
+  check("Edit Sketch shows that part's sketch alone, square on, with the Sketch tab", (await p.$$(".sketchover .dsvg path.shape")).length === tpM.shapes.filter(s => s.part === topId).length && (await p.textContent(".sketchbar")).includes("Top plate") && (await p.$$('.ctxgrp[data-ctx="sketch"] button.on')).length === 1, String(await p.$$eval(".sketchover .dsvg path.shape", e => e.length)));
   await p.click('.ribbon button:has-text("Rectangle")'); await p.waitForTimeout(100);
   const cvb = await p.$eval(".sketchover .canvas svg.dsvg", el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; });
   await p.mouse.click(cvb[0] + cvb[2] * 0.3, cvb[1] + cvb[3] * 0.3); await p.mouse.click(cvb[0] + cvb[2] * 0.35, cvb[1] + cvb[3] * 0.35); await p.waitForTimeout(200);
@@ -1809,7 +1826,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("the heat Results page lists the heat flows and their sum", (await p.textContent(".page")).includes("Heat into the part") && (await p.textContent(".page")).includes("Sum"));
   await go(p, "Model"); await p.waitForTimeout(150);
   // The materials library.
-  await stepHead(1); await p.click('.ribbon button[title="Materials"]'); await p.waitForTimeout(150);
+  await stepHead(2); await p.click('.ribbon button:has(span:text-is("Materials"))'); await p.waitForTimeout(150);
   await p.click(".dlg button:has-text('From the library')"); await p.waitForTimeout(250);
   const libText = await p.$eval(".mgr.lib", el => el.textContent);
   check("the library lists Atlas materials with their sources", (await p.$$(".mgr.lib .mlist button")).length === fix.library.length && libText.includes("Source:"), `${(await p.$$(".mgr.lib .mlist button")).length} of ${fix.library.length}; ${libText.slice(0, 300)}`);
@@ -1837,7 +1854,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   const probeText = (await p.$$(".probe")).length ? await p.textContent(".probe") : "";
   check("the probe shows no rounding noise", probeText.length > 0 && !/e-1\d/.test(probeText), probeText);
   // (2) Unsaved changes are offered for saving before an example replaces them.
-  await p.click(".tree .ti:has-text('Member 1')"); await p.click('.tabs > button:text-is("Home")'); await p.click('.ribbon button[title="Delete"]'); await p.waitForTimeout(150);
+  await p.click(".tree .ti:has-text('Member 1')"); await p.click('.tabs button:text-is("Home")'); await p.click('.ribbon button[title="Delete"]'); await p.waitForTimeout(150);
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.waitForSelector(".home .tile b");
   await p.click(`.home .tile:has(b:text-is("Roof truss"))`); await p.waitForTimeout(250);
@@ -1849,7 +1866,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   // (13) 0.11.15: no card over an empty canvas; the line above the view says what to do, with its button.
   check("an empty frame says what to do in the line above the view, nothing over the drawing (0.11.15)", (await p.$$(".canvas .empty, .canvas .hint")).length === 0 && /Next: sketch the members/.test(await p.textContent(".viewline")) && (await p.$$('.viewline .vlbtn:text-is("Sketch Members")')).length === 1);
   // (12) Switching to US units makes the grid a round number of feet.
-  await p.click('.tabs > button:text-is("Home")'); await p.click('.ribbon button[title^="US: "]'); await p.waitForTimeout(150);
+  await p.click('.tabs button:text-is("Home")'); await p.click('.ribbon button[title^="US: "]'); await p.waitForTimeout(150);
   const us = (await ops()).reverse().find(o => o.SetSettings);
   check("US units give a 2 ft grid for a 0.5 m one", !!us && us.SetSettings.s.units === "US" && Math.abs(us.SetSettings.s.grid - 0.6096) < 1e-12, JSON.stringify(us));
   // (6) A model with no loads: no garbage deflected shape, the legend says so.
@@ -1941,13 +1958,13 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("an emptied field changes nothing and shows the value again (0.1.1: it became 0)", (await ops()).length === nOps && (await p.inputValue(xField)) !== "");
 
   // 12. Dialogs, views and File pages open without errors; dark theme.
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   await open("portal");
-  await stepHead(1);
-  await p.click('.ribbon button[title="Sections"]'); await p.waitForTimeout(200);
+  await stepHead(2);
+  await p.click('.ribbon button:has(span:text-is("Sections"))'); await p.waitForTimeout(200);
   check("the Sections dialog shows the section's properties", (await p.textContent(".dlg")).includes("mm⁴"));
   await p.keyboard.press("Escape");
-  await p.click('.ribbon button[title="Materials"]'); await p.waitForTimeout(150);
+  await p.click('.ribbon button:has(span:text-is("Materials"))'); await p.waitForTimeout(150);
   await p.click('.dlg .dtabs button[data-mtab="elastic"]'); await p.waitForTimeout(100);
   check("the Materials dialog shows E in GPa, on its Elastic tab", (await p.textContent(".dlg")).includes("GPa"));
   // 0.11.7: the elastic model: isotropic, orthotropic or a rubber model, loaded on demand.
@@ -1967,7 +1984,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     const ortho = { ...mat, id: 902, name: "Carbon UD", elastic: { model: "orthotropic", e1: 138e9, e2: 9e9, e3: 9e9, nu12: 0.3, nu13: 0.3, nu23: 0.45, g12: 6.9e9, g13: 6.9e9, g23: 3.1e9 } };
     await p.evaluate(([f, a, b]) => { window.__next = { ...f.portal, m: { ...f.portal.m, materials: [a, b] } }; }, [fix, ogden, ortho]);
     await open("portal"); await p.waitForTimeout(300);
-    await stepHead(1); await p.click('.ribbon button[title="Materials"]'); await p.waitForTimeout(200);
+    await stepHead(2); await p.click('.ribbon button:has(span:text-is("Materials"))'); await p.waitForTimeout(200);
     await p.click('.dlg .dtabs button[data-mtab="elastic"]'); await p.waitForSelector(".dlg select[data-elastic-model]", { timeout: 3000 }).catch(() => {});
     const txt = await p.textContent(".dlg");
     check("an Ogden material shows its terms (μ in MPa, α), Add a term, and E at rest from the engine", (await p.inputValue(".dlg select[data-elastic-model]")) === "ogden" && ["μ1", "μ2", "μ3", "α1", "α3", "MPa"].every(w => txt.includes(w)) && (await p.$$(".dlg [data-ogden-add]")).length === 1 && (await p.$$(".dlg [data-rubber-e]")).length === 1, txt.slice(0, 400));
@@ -2055,11 +2072,11 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   // The start card's New Sketch shows the drawing tools, whatever tab was on (0.7.1 bug: Home stayed, and a click meant for Rectangle changed the analysis).
   await stepHead(1);
   await p.click('.ribbon button[title^="Start a sketch: click a plane"]'); await p.waitForTimeout(150);
-  await p.click('.tabs > button:text-is("Home")');
+  await p.click('.tabs button:text-is("Home")');
   check("New Sketch asks for a plane: the origin planes, or a named one (0.7.2, the user)", (await p.$$(".view3d .pickplane")).length === 1);
   await p.click('.view3d .pickplane button:has-text("Floor (XY)")'); await p.waitForTimeout(300);
   check("a plane picked starts the sketch on it", JSON.stringify(await p.evaluate(() => window.__calls.filter(c => c[0] === "cad_run").map(c => c[1]).slice(-1)[0])) === JSON.stringify({ id: "sketch.create", params: { plane: "XY" } }));
-  check("a sketch opens with the drawing tools on the ribbon, whatever tab was on (0.7.1 bug)", ["Geometry", "Sketch"].includes(await p.textContent(".tabs > button.on")) && (await p.$$('.ribbon .grp:has(.cap:text-is("Create")) .rbw')).length >= 6);
+  check("a sketch opens Sketch Tools › Sketch with the drawing tools, whatever tab was on (0.7.1 bug; 0.11.15)", (await p.textContent(".tabs button.on")) === "Sketch" && (await p.textContent('.ctxgrp[data-ctx="sketch"] small')) === "Sketch Tools" && (await p.$$('.ribbon .grp:has(.cap:text-is("Draw")) .rbw')).length >= 6);
   await p.click('.ribbon button[title^="Leave the sketch without keeping it"]'); await p.waitForTimeout(300);
   await stepHead(1);
   check("a blank 3D solid offers New Sketch, Extrude and Revolve on the Geometry ribbon", (await p.$$('.ribbon button[title^="Start a sketch: click a plane"]')).length === 1 && (await p.$$('.ribbon button[title^="Extrude the sketch selected"]')).length === 1 && (await p.$$('.ribbon button[title^="Turn the sketch selected"]')).length === 1);
@@ -2069,7 +2086,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("New Sketch › On the floor starts a sketch on XY and opens the sheet", JSON.stringify(await cadCall()) === JSON.stringify({ id: "sketch.create", params: { plane: "XY" } }) && !!(await p.$(".cadsheet svg")));
   check("the sheet fills the 3D view, not the window (0.7.1 bug)", await p.$eval(".cadsheet svg", el => { const r = el.getBoundingClientRect(), v = document.querySelector(".view3d").getBoundingClientRect(); return r.height > 300 && Math.abs(r.top - v.top) < 2 && Math.abs(r.width - v.width) < 2; }));
   check("the sheet's grid has big squares with small squares inside (0.7.2, the user)", await p.evaluate(() => { const a = document.querySelectorAll(".cadsheet .gmaj").length, b = document.querySelectorAll(".cadsheet .gmin").length; return a >= 2 && b >= 3 * a; }));
-  const shapes = await p.$$eval('.ribbon .grp:has(.cap:text-is("Create")) .rbw span', els => els.map(e => e.textContent));
+  const shapes = await p.$$eval('.ribbon .grp:has(.cap:text-is("Draw")) .rbw span', els => els.map(e => e.textContent));
   check("in a sketch the ribbon offers the six shapes", ["Line", "Arc", "Circle", "Rectangle", "Polygon", "Slot"].every(x => shapes.includes(x)), JSON.stringify(shapes));
   await p.click('.ribbon .rbw:has(.rb.bot span:text-is("Circle")) .rb.bot'); await p.waitForTimeout(100);
   check("Circle ▾ lists its three ways", JSON.stringify(await p.$$eval(".menu button", els => els.map(e => e.textContent.replace("✓", "").trim()))) === JSON.stringify(["Circle · centre and radius", "Circle · 2 points", "Circle · 3 points"]), JSON.stringify(await p.$$eval(".menu button", els => els.map(e => e.textContent))));
@@ -2257,7 +2274,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
       await p.setViewportSize({ width: w, height: vp.height }); await p.waitForTimeout(400);
       const hidden = await p.$$eval(".ribbon button.rb:not(.top):not(.split) span, .ribbon .gcol span:not(.gico)", els => els.filter(e => e.offsetParent).filter(e => { const c = getComputedStyle(e); return parseFloat(c.fontSize) < 9 || c.display === "none"; }).map(e => e.textContent));
       const folded = await p.$$eval(".ribbon .grp[data-col] > .gcol", els => els.map(e => e.textContent));
-      check(`at ${w} px every button on the Geometry ribbon shows its name; groups that do not fit fold into one named button (0.10.20, the user)`, hidden.length === 0 && (w > 1280 || folded.length > 0), JSON.stringify({ hidden, folded }));
+      check(`at ${w} px every button on the Geometry ribbon shows its name; groups that do not fit fold into one named button (0.10.20, the user)`, hidden.length === 0 && (w >= 1280 || folded.length > 0), JSON.stringify({ hidden, folded }));
       if (folded.length) {
         await p.click(".ribbon .grp[data-col]:has(.items button.rb) > .gcol >> nth=0"); await p.waitForTimeout(150);
         const shown = await p.$$eval(".ribbon .grp.gopen > .items button.rb span", els => els.filter(e => e.offsetParent).map(e => e.textContent));
@@ -2297,30 +2314,36 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     }
     check("the toolbar has no grip and cannot be hidden: always in the same place (0.11.15)", (await p.$$(".view3d .qgrip, .view3d .qtab, .view3d .qbar")).length === 0);
   }
-  // 0.10.19: the geometry tools on the Assembly tab of a modelled solid, and in the sketcher.
+  // 0.10.19: the assembly tools of a modelled solid (the Assembly tab until 0.11.15: now the Parts
+  // and Assembly groups on Geometry), and in the sketcher.
   {
-    await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(200);
-    const caps = await p.$$eval(".ribbon .grp .cap", els => els.map(e => e.textContent.trim()));
-    check("the Assembly tab of a modelled solid has Reference, Faces, Check and Clean up (0.10.19)", ["Reference", "Faces", "Check", "Clean up"].every(c => caps.some(t => t.startsWith(c))), JSON.stringify(caps));
-    await p.click('.ribbon button:has(span:text-matches("^Plane( ▾)?$"))'); await p.waitForTimeout(150);
-    const pm = await p.$$eval(".menu button", els => els.map(e => e.textContent));
-    check("Plane offers a plane off a face, midway between two faces, and off the floor, front or side", ["Off a face", "Midway between two faces", "Off the floor"].every(k => pm.some(t => t.startsWith(k))), JSON.stringify(pm));
-    await p.click('.menu button:has-text("Off a face")'); await p.waitForTimeout(150);
-    check("Off a face waits for a face and asks the offset under Sizes", (await p.$$('.ribbon label[title="Offset"] input')).length === 1);
-    await p.keyboard.press("Escape");
-    for (const l of ["Split a Face", "Delete a Face", "Replace a Face", "Axis", "Point", "Overlaps", "Exploded", "Repair"]) check(`${l} is on the Assembly tab with its name`, (await p.$$(`.ribbon button:has(span:text-matches("^${l}( ▾)?$"))`)).length >= 1);
-    check("Overlaps and Exploded need two solids", await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled) === (fix.cad.extruded.bodies.length < 2));
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(200);
+    const caps = await p.$$eval(".ribbon .grp:not(.planned) .cap", els => els.map(e => e.textContent.trim().replace(/\?$/, "")));
+    check("Geometry of a modelled solid has one Parts group with New Part, Standard Parts and Assembly ▾, and no group twice (0.10.19, 0.11.15)", caps.filter(c => c === "Parts").length === 1 && !caps.includes("Assembly") && new Set(caps).size === caps.length && (await p.$$('.ribbon .grp:has(.cap:text-is("Parts")) button.rb:has(span:text-is("Assembly"))')).length === 1, JSON.stringify(caps));
+    const asmMenu = async () => { await p.click('.ribbon button.rb:has(span:text-is("Assembly"))'); await p.waitForTimeout(150); return p.$$eval(".menu button", els => els.map(e => e.textContent.replace("✓", "").trim())); };
+    const am = await asmMenu();
+    check("Assembly ▾ offers planes (off a face, midway, offset), axes, a point, the face tools, Overlaps, Exploded and Repair", ["Plane off a Face", "Plane Midway", "Offset Plane", "Axis along an Edge", "Axis through a Hole", "Point at a Centre", "Split a Face", "Delete a Face", "Replace a Face", "Overlaps", "Exploded", "Repair"].every(k => am.some(t => t.startsWith(k))), JSON.stringify(am));
+    await p.click('.menu button:has-text("Plane off a Face")'); await p.waitForTimeout(150);
+    check("Plane off a Face waits for a face and asks the offset under Sizes", (await p.$$('.ribbon label[title="Offset"] input')).length === 1);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.mouse.click(700, 12); await p.waitForTimeout(100); await asmMenu();
+    check("Overlaps and Exploded need two solids", (await p.$eval('.menu button:has-text("Overlaps")', el => el.disabled)) === (fix.cad.extruded.bodies.length < 2));
+    await p.keyboard.press("Escape"); await p.mouse.click(700, 12); await p.waitForTimeout(100);
     // Two solids: Overlaps and Exploded come on; Exploded draws them apart.
     await p.evaluate(f => { const two = { ...f.cad.extruded, bodies: [...f.cad.extruded.bodies, ...f.cad.revolved.bodies.map(b => ({ ...b, name: "Body2" }))] }; window.__cad = two; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(400);
-    await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(300);
-    check("with two solids, Overlaps and Exploded can be used", !(await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled)));
-    await p.click('.ribbon .splitbig:has(.bot span:text-matches("^Exploded")) .rb.top'); await p.waitForTimeout(200);
-    check("Exploded draws the solids apart (its button stays on)", (await p.$$('.ribbon .splitbig.on:has(.bot span:text-matches("^Exploded"))')).length === 1);
-    await p.click('.ribbon .splitbig:has(.bot span:text-matches("^Exploded")) .rb.top'); await p.waitForTimeout(200);
-    check("and a second click puts them back together", (await p.$$('.ribbon .splitbig.on:has(.bot span:text-matches("^Exploded"))')).length === 0);
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(300);
+    await asmMenu();
+    check("with two solids, Overlaps and Exploded can be used", !(await p.$eval('.menu button:has-text("Overlaps")', el => el.disabled)) && !(await p.$eval('.menu button:has-text("Exploded")', el => el.disabled)));
+    await p.click('.menu button:has-text("Exploded")'); await p.waitForTimeout(200);
+    await asmMenu();
+    check("Exploded draws the solids apart (the menu shows it on)", (await p.$$('.menu button.on:has-text("Exploded")')).length === 1);
+    await p.click('.menu button:has-text("Exploded")'); await p.waitForTimeout(200);
+    await asmMenu();
+    check("and a second click puts them back together", (await p.$$('.menu button.on:has-text("Exploded")')).length === 0);
+    await p.keyboard.press("Escape"); await p.mouse.click(700, 12); await p.waitForTimeout(100);
     await p.evaluate(f => { window.__cad = f.cad.extruded; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
-    await p.click('.tabs > button:text-is("Assembly")'); await p.waitForTimeout(300);
-    await p.click('.ribbon button:has(span:text-is("Repair"))'); await p.waitForTimeout(300);
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(300);
+    await asmMenu(); await p.click('.menu button:has-text("Repair")'); await p.waitForTimeout(300);
     check("Repair asks which solid, the gap to sew and whether to patch holes", (await p.textContent(".dlg")).includes("Repair a solid") && (await p.$$(".dlg select option")).length === fix.cad.extruded.bodies.length);
     check("the Repair dialog's fields sit one under another (0.10.19, found in the real program)", await p.$eval(".dlg", d => { const sel = d.querySelector("select").getBoundingClientRect(), inp = d.querySelector(".form input.mono").getBoundingClientRect(); return sel.bottom <= inp.top + 1; }));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
@@ -2458,7 +2481,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
   check("a modelled solid has no 3D/Section switch in the analysis steps either", !(await p.$('.planebar button:text-is("Section")')));
   check("Supports & Loads on a solid offers Move a Face and Face Force (crushing, 0.7.3)", (await p.$$('.ribbon button:has-text("Move a Face")')).length === 1 && (await p.$$('.ribbon button:has-text("Face Force")')).length === 1);
   check("Supports & Loads on a solid offers Remote Force (0.7.7)", (await p.$$('.ribbon button:has-text("Remote Force")')).length === 1);
-  check("with one solid there is no Contact (it is between two solids, 0.8.0)", (await p.$$('.ribbon button[title^="Let two touching solids press"]')).length === 0);
+  check("with one solid Contact is off (it is between two solids, 0.8.0; on Loads › Interactions, 0.11.15)", await p.$eval('.ribbon button[title^="Let two touching solids press"]', el => el.disabled));
   await p.evaluate(() => { const b = window.__cad.bodies[0]; window.__cad = { ...window.__cad, bodies: [b, { ...b, name: "Body2" }] }; window.dispatchEvent(new Event("cad-reload")); });
   await p.waitForTimeout(300);
   check("with two solids Supports & Loads offers Contact, and the tree a Contacts branch (0.8.0)", (await p.$$('.ribbon button[title^="Let two touching solids press"]')).length === 1 && (await p.textContent(".tree")).includes("Contacts"));
@@ -2553,10 +2576,10 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     await p.waitForTimeout(300);
     await p.click('.flow button:has-text("Loads")'); await p.waitForTimeout(150);
     const items = await p.$$eval(".ribbon .grp.planned button.rb.planned", els => els.map(e => e.textContent));
-    check("a tab's planned features show after its working tools, by group, each with its release (0.10.3, the user)", items.some(t => /Load Curves.*0\.11/.test(t)) && (await p.$$(".ribbon .pdiv")).length === 1, JSON.stringify(items).slice(0, 300));
+    check("a tab's planned features show after its working tools, by group, each with its release (0.10.3, the user)", items.some(t => /Load Curves.*Later/.test(t)) && (await p.$$(".ribbon .pdiv")).length === 1, JSON.stringify(items).slice(0, 300));
     await p.$eval('.ribbon button.rb.planned[data-planned="curves"]', b => b.click()); await p.waitForTimeout(200);
     const dlg = await p.textContent(".dlg");
-    check("a planned feature opens its dialog, every field there and disabled, with its release (0.10.0, the user)", /Available in 0\.11/.test(dlg) && (await p.$$eval(".dlg fieldset.pform", f => f.length === 1 && f[0].disabled)) && (await p.$$(".dlg .pform select, .dlg .pform input")).length >= 3);
+    check("a planned feature opens its dialog, every field there and disabled, with its release (0.10.0, the user)", /Available in a later release/.test(dlg) && (await p.$$eval(".dlg fieldset.pform", f => f.length === 1 && f[0].disabled)) && (await p.$$(".dlg .pform select, .dlg .pform input")).length >= 3);
     check("a planned dialog has no OK: nothing in it can run", (await p.$$(".dlg footer .btn.pri")).length === 0);
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
     check("the bottom panel's Jobs and Python are working tabs, no longer planned, opened from the status bar (0.11.12; 0.11.15)", (await p.$$(".console header .cplanned, .status .pbtn.planned")).length === 0 && (await p.$$('.status .pbtn:text-is("Jobs")')).length === 1 && (await p.$$('.status .pbtn:text-is("Python")')).length === 1);
@@ -2568,7 +2591,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     await p.fill(".tree .tfilter input", ""); await p.waitForTimeout(120);
     check("…and cleared shows every row again", (await shownRows()).length === allRows);
     check("each step of the tree lists its planned features under Coming (0.10.0)", (await p.$$(".tree .step .tplan")).length >= 2 && (await p.$$(".tree .tplan .ti.planned")).length >= 3);
-    await p.click('.tabs > button:text-is("View")'); await p.waitForTimeout(100);
+    await p.click('.tabs button:text-is("View")'); await p.waitForTimeout(100);
     await p.click('.ribbon label.chk:has-text("Show planned features") input'); await p.waitForTimeout(150);
     check("View › Show planned features off hides every planned item (0.10.0, the user)", (await p.$$(".grp.planned, .tplan, .ti.planned, .cplanned")).length === 0);
     check("…and the status bar's Python stays: it works (0.11.12; 0.11.15 in the status bar)", (await p.$$('.status .pbtn[data-panel="python"]:not(.planned)')).length === 1);
@@ -2674,7 +2697,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     await p.click(".legend.rleg .lfold"); await p.waitForTimeout(80);
     check("…that folds to one line and opens again", await p.$eval(".legend.rleg", el => el.classList.contains("folded") && el.offsetHeight < 40));
     await p.click(".legend.rleg .lfold"); await p.waitForTimeout(80);
-    await p.click('.tabs > button:text-is("Geometry")'); await p.waitForTimeout(100);
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(100);
     await p.click('.ribbon button:has-text("Nodes & Members")'); await p.waitForTimeout(400);
     check("Geometry › Nodes & Members opens the Tables in the bottom panel, a row for each node and member (0.10.2)", (await p.$$('.ttab[data-table="nodes"] tbody tr')).length === pm.nodes.length && (await p.$$('.ttab[data-table="members"] tbody tr')).length === pm.members.length && (await p.textContent(".console header button.on")) === "Tables");
     await p.click('.ttab[data-table="members"] tbody tr:nth-child(2) td:first-child'); await p.waitForTimeout(100);
@@ -2752,9 +2775,9 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     const ft = unpack(fix.fintime_results);
     const rt = await p.textContent(".tree .rtree").catch(() => "");
     check("heat in time: the results tree lists the times kept and the heat stored (0.11.10)", rt.includes("Times") && rt.includes("t = ") && rt.includes("Heat stored since the start") && ft.frames.at.length === 7, rt.slice(0, 400));
-    check("…and the animation panel plays the temperatures in time (0.11.10)", (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+    check("…and the animation panel plays the temperatures in time (0.11.10)", (await momentLabel()).includes("t = "), await momentLabel());
     await p.click('.tree .rtree .ti:has-text("t = 0")').catch(() => {}); await p.waitForTimeout(250);
-    check("…going to the first time shows the starting temperatures (0.11.10)", (await p.textContent(".player .plabel").catch(() => "")).includes("t = 0"), await p.textContent(".player").catch(() => "none"));
+    check("…going to the first time shows the starting temperatures (0.11.10)", (await momentLabel()).includes("t = 0"), await momentLabel());
     await go(p, "Results"); await p.waitForTimeout(300);
     const tpage = await p.textContent(".respage, .page, main").catch(() => "");
     check("…Tables counts the heat going into storage in the balance (0.11.10)", tpage.includes("Into storage") && tpage.includes("Heat conduction in time"), tpage.slice(0, 300));
@@ -2789,14 +2812,14 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     check("…and on a heat model Heat in time (0.11.10)", palH.includes("Heat in time (a step)") && !palH.includes("Heat and stress together"), palH);
     // A meshed 3D solid takes thermal loads now.
     await open("elbow"); await p.waitForTimeout(500);
-    await p.click('.tabs > button:has-text("Loads")'); await p.waitForTimeout(200);
+    await p.click('.tabs button:has-text("Loads")'); await p.waitForTimeout(200);
     check("a meshed 3D solid in stress offers Temperature Change, Face Temperature and Convection (0.11.10)", !!(await p.$('.ribbon button:has-text("Temperature Change")')) && !!(await p.$('.ribbon button:has-text("Face Temperature")')) && !!(await p.$('.ribbon button:has-text("Convection")')));
     // A 3D heat result in time plays too.
     await open("elbowheat"); await p.waitForTimeout(500);
     await p.evaluate(() => { window.__solveKey = "elbowtime_results"; document.activeElement?.blur?.(); });
     await p.keyboard.press("F5"); await p.waitForTimeout(900);
     await p.evaluate(() => { window.__solveKey = null; });
-    check("heat in time in a meshed 3D solid lists its times and plays them (0.11.10)", (await p.textContent(".tree .rtree").catch(() => "")).includes("Times") && (await p.textContent(".player .plabel").catch(() => "")).includes("t = "), await p.textContent(".player").catch(() => "none"));
+    check("heat in time in a meshed 3D solid lists its times and plays them (0.11.10)", (await p.textContent(".tree .rtree").catch(() => "")).includes("Times") && (await momentLabel()).includes("t = "), await momentLabel());
     // New study: the analyses offered.
     await p.keyboard.press("Control+n"); await p.waitForTimeout(250);
     await p.click('.newstudy .kcard[data-kind="heat"]'); await p.waitForTimeout(120);
@@ -2807,7 +2830,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     if (await p.$(".bs")) await p.click(".bs aside .back").catch(() => {});
     await p.waitForTimeout(200);
     // The material's specific heat, and the library's.
-    await p.evaluate(() => { const b = [...document.querySelectorAll(".ribbon button, .tabs > button")].find(x => x.textContent.includes("Home")); b?.click(); }); await p.waitForTimeout(150);
+    await p.evaluate(() => { const b = [...document.querySelectorAll(".ribbon button, .tabs button")].find(x => x.textContent.includes("Home")); b?.click(); }); await p.waitForTimeout(150);
     await p.keyboard.press("Control+k"); await p.keyboard.type("Materials library"); await p.waitForTimeout(100); await p.keyboard.press("Enter"); await p.waitForTimeout(600);
     check("the materials library shows each material's specific heat (0.11.10; the library loads on demand)", (await p.textContent(".dlg").catch(() => "")).includes("Specific heat") && (await p.textContent(".dlg").catch(() => "")).includes("J/kg·K"), (await p.textContent(".dlg").catch(() => "")).slice(0, 300));
     while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
@@ -2828,7 +2851,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     while (await p.$(".dlg")) { await p.keyboard.press("Escape"); await p.waitForTimeout(120); }
     await p.evaluate(f => { window.__next = f.busbar; }, fix);
     await open("blank-stress"); await p.waitForTimeout(400);
-    await p.click('.tabs > button:has-text("Temperatures & Heat")'); await p.waitForTimeout(200);
+    await p.click('.tabs button:has-text("Temperatures & Heat")'); await p.waitForTimeout(200);
     check("a heat model's Temperatures & Heat tab has Electric: Voltage, Current, Charge and Charge Density (0.11.13)", await p.$$eval(".ribbon button", bs => ["Voltage", "Current", "Charge", "Charge Density"].every(l => bs.some(x => x.textContent.trim() === l))));
     const bt = await p.textContent(".tree").catch(() => "");
     check("…the bus bar's tree lists its voltage, its current and its Joule Heating step (0.11.13)", bt.includes("Voltage") && bt.includes("Current") && bt.includes("Joule heating"), bt.slice(0, 500));
@@ -2864,7 +2887,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     const cr = await p.textContent(".tree .rtree").catch(() => "");
     const cl = await p.textContent(".legend").catch(() => "");
     check("current flow: the voltage, field and current, no temperatures, and the current balance among the checks (0.11.13)", cr.includes("Voltage") && cr.includes("Electric field") && !cr.includes("Temperature") && cr.includes("Current balance") && !cr.includes("Heat balance") && cl.includes("A/mm²"), cr.slice(0, 300) + " | " + cl.slice(0, 200));
-    await p.click('.tabs > button:text-is("Results")'); await p.waitForTimeout(200);
+    await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(200);
     const rb = await p.$$eval(".ribbon button", bs => bs.map(b => b.textContent.trim()));
     check("…the Results tab's contours are Voltage and Electric Field, not the heat flux (0.11.13 bug, the real app)", rb.includes("Voltage") && rb.includes("Electric Field") && !rb.includes("Heat Flux"), rb.join("|").slice(0, 300));
     await go(p, "Results"); await p.waitForTimeout(300);
@@ -2910,7 +2933,7 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     // 0.11.12: the job queue and the Python panel, in the bottom panel, each loaded on first use.
     await open("portal"); await p.waitForTimeout(200);
     check("the job queue's and the Python panel's code is not loaded until used (0.11.12, the startup budget)", !(await p.evaluate(() => performance.getEntriesByType("resource").some(e => /\/(jobs|python)-/.test(e.name)))));
-    await p.click('.tabs > button:text-is("Analysis")'); await p.waitForTimeout(120);
+    await p.click('.tabs button:text-is("Analysis")'); await p.waitForTimeout(120);
     await p.click('.ribbon button.rb:has-text("Job Queue")'); await p.waitForTimeout(400);
     check("Analysis › Job Queue opens the Jobs tab of the bottom panel, empty at first (0.11.12)", (await p.textContent(".console header button.on").catch(() => "")) === "Jobs" && (await p.textContent(".jobs").catch(() => "")).includes("No jobs yet"));
     await p.click('.jobs button[data-job="design"]'); await p.waitForTimeout(200);
@@ -2961,6 +2984,91 @@ const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) >
     check("the planned features no longer list the job queue, Python or running many models (0.11.12)", !ftxt.includes('"Job Queue"') && !ftxt.includes('"Python Console"') && !ftxt.includes('"Run Many Models"'));
     const ht = fs.readFileSync(path.join(root, "assets", fs.readdirSync(path.join(root, "assets")).find(f => /^helptext-.*\.js$/.test(f))), "utf8");
     check("help explains the job queue and Python (0.11.12)", ht.includes("Job queue") && ht.includes("ships no Python"));
+  }
+  // 0.11.15 (the ribbon the user approved: mock-ups C–F): eight main tabs, tool tabs while they
+  // apply, no command lost, one picture per command.
+  {
+    const cadSet = async k => { await p.evaluate(([f, k]) => { window.__cad = f.cad[k]; window.dispatchEvent(new Event("cad-reload")); }, [fix, k]); await p.waitForTimeout(500); };
+    const norm = t => t.split(":")[0].trim().replace(/\s*\d*(\.\d+)?×$/, "").replace(/ × [\d.]+$/, "").trim();
+    const labels = () => p.$$eval(".ribbon button.rb, .ribbon .ribnum, .ribbon label.chk", els => els.filter(b => !b.closest(".planned, .pmore") && !b.classList.contains("split") && !b.classList.contains("bot")).map(b => {
+      const sp = b.classList.contains("top") ? b.parentElement.querySelector(".bot span") : b.querySelector(":scope > span"); let t = (sp?.textContent || b.textContent || b.title || "").replace(/\s*▾\s*$/, "").replace(/\s+/g, " ").trim();
+      return t || (b.title || "").split(":")[0];
+    }).filter(Boolean));
+    const tabsNow = () => p.$$eval(".tabs button:not(.file)", els => els.filter(e => e.offsetParent).map(e => e.textContent.trim()));
+    const RC = JSON.parse(fs.readFileSync(path.join(__dirname, "ribbon-commands.json"), "utf8"));
+    for (const [st, c] of Object.entries(RC.states)) {
+      await open(c.example); await p.waitForTimeout(300);
+      if (c.cad) await cadSet(c.cad);
+      if (c.solve) { await p.keyboard.press("F5"); await p.waitForTimeout(1200); }
+      const seen = new Set(), icons = {};
+      for (const t of await tabsNow()) {
+        await p.click(`.tabs button:not(.file):text-is("${t}")`); await p.waitForTimeout(300);
+        for (const l of await labels()) seen.add(norm(l));
+        // One picture per command on a tab (0.11.15): two buttons with different names never share a picture.
+        const pics = await p.$$eval(".ribbon button.rb:not(.split):not(.bot)", els => els.filter(b => !b.closest(".planned, .pmore")).map(b => { const sp = b.classList.contains("top") ? b.parentElement.querySelector(".bot span") : b.querySelector(":scope > span"); return [(sp?.textContent ?? "").replace(/\s*▾\s*$/, "").trim(), b.querySelector("use")?.getAttribute("href")]; }));
+        for (const [l, i] of pics) if (i && l) (icons[`${t}|${i}`] ??= new Set()).add(l);
+      }
+      // Commands now in a ▾ menu (Geometry › Parts › Assembly ▾): open it and find each.
+      await p.click('.tabs button:not(.file):text-is("Geometry")').catch(() => {}); await p.waitForTimeout(200);
+      for (const [menu, names] of Object.entries(RC.menus)) {
+        const mb = await p.$(`.ribbon button.rb:has(span:text-is("${menu}"))`); if (!mb) continue;
+        await mb.click(); await p.waitForTimeout(200);
+        const items = await p.$$eval(".menu button", els => els.map(e => e.textContent.replace("✓", "").trim()));
+        await p.keyboard.press("Escape"); await p.mouse.click(700, 12); await p.waitForTimeout(100);
+        for (const [old, item] of Object.entries(names)) if (items.some(t => t.startsWith(item))) seen.add(old);
+      }
+      const lost = c.commands.filter(x => !seen.has(x));
+      check(`every command of the old ribbon is on the new one: ${st} (${c.commands.length} commands; 0.11.15)`, lost.length === 0, JSON.stringify(lost));
+      const shared = Object.entries(icons).filter(([, ls]) => ls.size > 1).map(([k, ls]) => `${k}: ${[...ls].join(" / ")}`);
+      check(`each command on a tab has its own picture: ${st} (0.11.15)`, shared.length === 0, shared.join("; "));
+      if (c.cad) await cadSet("empty");
+    }
+    // Tool tabs only while they apply.
+    await open("portal"); await p.waitForTimeout(300);
+    check("no Result Tools before a solve (0.11.15)", (await p.$$('.ctxgrp[data-ctx="results"]')).length === 0);
+    await p.keyboard.press("F5"); await p.waitForTimeout(1200);
+    check("Result Tools come with the results and the solve opens Results (0.11.15)", (await p.$$('.ctxgrp[data-ctx="results"]')).length === 1 && (await p.textContent(".tabs button.on")) === "Results");
+    await open("portal"); await p.waitForTimeout(300);
+    check("…and go with them when another model opens, leaving a main tab on (0.11.15)", (await p.$$('.ctxgrp[data-ctx="results"]')).length === 0 && ["home", "geometry", "properties", "loads", "mesh", "solve", "view", "help"].includes(await p.$eval(".tabs button.on", e => e.dataset.tab)));
+    await open("blank-solid"); await p.waitForTimeout(300); await cadSet("extruded");
+    check("no Sketch Tools while no sketch is open (0.11.15)", (await p.$$('.ctxgrp[data-ctx="sketch"]')).length === 0);
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(150);
+    const geoCaps = await p.$$eval(".ribbon .grp .cap", els => els.map(e => e.textContent.trim()));
+    await cadSet("dimensioned"); await p.waitForTimeout(300);
+    check("a sketch brings Sketch Tools › Sketch and opens it (0.11.15)", (await p.$$('.ctxgrp[data-ctx="sketch"]')).length === 1 && (await p.textContent(".tabs button.on")) === "Sketch");
+    const skCaps = await p.$$eval(".ribbon .grp .cap", els => els.map(e => e.textContent.trim().replace(/\?$/, "")));
+    check("Sketch Tools › Sketch has Draw, Modify, Pattern, Constrain, Inspect, and Exit last (0.11.15)", ["Draw", "Modify", "Pattern", "Constrain", "Inspect", "Exit"].every(c => skCaps.includes(c)) && skCaps.filter(c => !/planned|Planned|Sizes/.test(c)).pop() === "Exit" && await p.$$eval('.ribbon .grp:has(.cap:text-is("Exit")) .rb.big span', els => els.map(e => e.textContent).join("|") === "Finish Sketch|Cancel"), JSON.stringify(skCaps));
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(200);
+    check("while sketching, Geometry keeps its own tools and offers the way back to the sketch (0.11.15)", (await p.$$('.ribbon button:has(span:text-is("Back to the Sketch"))')).length === 1 && (await p.$$('.ribbon .grp:has(.cap:text-is("Draw"))')).length === 0 && geoCaps.some(c => c.startsWith("Create")));
+    await p.click('.ribbon button:has(span:text-is("Back to the Sketch"))'); await p.waitForTimeout(200);
+    check("…which opens Sketch Tools again", (await p.textContent(".tabs button.on")) === "Sketch");
+    await cadSet("finished"); await p.waitForTimeout(300);
+    check("finishing the sketch takes Sketch Tools away and goes back to Geometry (0.11.15)", (await p.$$('.ctxgrp[data-ctx="sketch"]')).length === 0 && (await p.textContent(".tabs button.on")) === "Geometry");
+    await cadSet("empty");
+    // A heat model keeps the Loads tab's heat name; steady heat does not play, so no Animate.
+    await open("fin"); await p.waitForTimeout(300);
+    check("a heat model's Loads tab is Temperatures & Heat (0.11.15)", (await tabsNow()).includes("Temperatures & Heat") && !(await tabsNow()).includes("Loads"));
+    await p.keyboard.press("F5"); await p.waitForTimeout(1200);
+    check("steady heat has Result Tools › Results but no Animate: nothing moves (0.11.15)", JSON.stringify(await p.$$eval('.ctxgrp[data-ctx="results"] button', els => els.map(e => e.textContent))) === JSON.stringify(["Results"]));
+    // Tools and Interactions are gone as tabs; their commands live on.
+    check("no Tools, Assembly, Interactions, Results or Animate among the main tabs (0.11.15)", !(await p.$$eval(".tabs > button:not(.file)", els => els.map(e => e.textContent))).some(t => ["Tools", "Assembly", "Interactions", "Results", "Animate"].includes(t)));
+    await p.click('.tabs button:text-is("Help")'); await p.waitForTimeout(150);
+    check("Help has Verification and Python (the Tools tab's and the rail's, 0.11.15)", (await p.$$('.ribbon button:has(span:text-is("Verification"))')).length === 1 && (await p.$$('.ribbon button:has(span:text-is("Python"))')).length === 1);
+    // Bugs found while redrawing the pictures (0.11.15): Measure showed the distributed-load picture,
+    // Shell the 3D Solid one and Draft Chamfer's; Display Groups and Report Builder, built in 0.10.21,
+    // still had planned buttons of the same name "for 0.11".
+    const pic = async (tabSel, label) => { await p.click(tabSel); await p.waitForTimeout(200); return p.$eval(`.ribbon button.rb:has(span:text-is("${label}")) use`, u => u.getAttribute("href")).catch(() => null); };
+    await open("blank-solid"); await p.waitForTimeout(300); await cadSet("extruded");
+    const mPic = await pic('.tabs button:text-is("Geometry")', "Measure"), shPic = await pic('.tabs button:text-is("Geometry")', "Shell"), drPic = await pic('.tabs button:text-is("Geometry")', "Draft");
+    check("Measure, Shell and Draft have pictures of their own, not Distributed load's, 3D Solid's or Chamfer's (0.11.15 bug)", mPic === "#i-measure" && shPic === "#i-shell" && drPic === "#i-draft", JSON.stringify([mPic, shPic, drPic]));
+    await cadSet("empty");
+    await open("bracket"); await p.waitForTimeout(300); await p.keyboard.press("F5"); await p.waitForTimeout(1200);
+    await p.click('.tabs button:text-is("Results")'); await p.waitForTimeout(300);
+    const plannedNames = await p.$$eval(".ribbon .rb.planned span", els => els.map(e => e.textContent));
+    check("no planned button has the name of a built one: Display Groups, Report Builder, Export Results (0.11.15 bug)", !plannedNames.some(n => ["Display Groups", "Report Builder", "Export Results"].includes(n)), JSON.stringify(plannedNames));
+    await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(150);
+    await p.selectOption(".legend select.fpick", "umag"); await p.waitForTimeout(200);
+    check("picking a result to show opens Result Tools › Results (0.11.15)", (await p.textContent(".tabs button.on")) === "Results");
   }
   check("every view opens without errors", errors.length === 0, errors.join(" | "));
   // Every word the window can show is in its bundle (help, dialogs, menus, messages).

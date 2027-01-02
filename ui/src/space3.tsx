@@ -11,7 +11,7 @@ import { palette, curField, fieldsFor, rangeOf, ColourBar, shownVals, solidMask,
 import { fmt, unit, Q } from "./units";
 import { setPlane, plane, solid } from "./plane3";
 import { C, imbalanceOf } from "./cmds";
-import { Icon } from "./ui";
+import { Icon, MomentLine } from "./ui";
 import { dynDialog } from "./steps";
 import { LegendHead, MarksToggle } from "./viewline";
 
@@ -68,6 +68,7 @@ export const SpaceLegend = () => {
       <div class="legend rleg" classList={{ folded: legendFolded() }}><button class="lfold" title={legendFolded() ? "Show the legend" : "Fold the legend away"} onClick={() => setLegendFolded(!legendFolded())}>{legendFolded() ? "▸ Legend" : "▾"}</button>
         <Show when={stale()}><div class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={C.solve}>Solve again (F5)</button></div></Show>
         <LegendHead name={qd()[1].split(" (")[0]} unit={q3() === "util" ? "%" : q3() === "none" ? undefined : unit(qd()[2])} />
+        <MomentLine />
         <div><b>Colour by</b><select class="fpick" value={q3()} onChange={e => setQ3(e.currentTarget.value as Q3)}>{Q3S.map(([k, l]) => <option value={k} selected={k === q3()}>{l}</option>)}</select></div>
         <Show when={range3()}>{rg => <span class="cbar"><span class="cb">{cols().map((c, k) => <i style={{ background: c, "--bh": `${Math.max(3, Math.min(13, 160 / cols().length))}px` }}><Show when={k % Math.ceil(cols().length / 4) === 0}><small>{q3() === "util" ? `${num((rg()[0] + (rg()[1] - rg()[0]) * k / cols().length) * 100, 2)}%` : num(+fmt(qd()[2], rg()[0] + (rg()[1] - rg()[0]) * k / cols().length, 3).split(" ")[0].replace("−", "-"), 3)}</small></Show></i>)}<b><small>{q3() === "util" ? `${num(rg()[1] * 100, 2)}%` : num(+fmt(qd()[2], rg()[1], 3).split(" ")[0].replace("−", "-"), 3)}</small></b></span><em>{q3() === "util" ? "" : unit(qd()[2])}</em></span>}</Show>
         <Show when={r()!.slack?.length}><div><b>Slack</b><span>{r()!.slack!.length} tension-only or compression-only member{r()!.slack!.length > 1 ? "s" : ""}, carrying nothing (faint)</span></div></Show>
@@ -139,6 +140,7 @@ export const SolidLegend = () => {
       <div class="legend rleg" classList={{ folded: legendFolded() }}><button class="lfold" title={legendFolded() ? "Show the legend" : "Fold the legend away"} onClick={() => setLegendFolded(!legendFolded())}>{legendFolded() ? "▸ Legend" : "▾"}</button>
         <Show when={stale()}><div class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={C.solve}>Solve again (F5)</button></div></Show>
         <LegendHead name={fd().name} unit={unit(fd().q)} />
+        <MomentLine />
         <div class="lmax"><span>max {fmt(fd().q, fld()?.max ?? 0)} · min {fmt(fd().q, fld()?.min ?? 0)}</span></div>
         <ColourBar d={fd()} range={fld() ? rangeOf(fd(), shownVals(fld()!.v, r()!.surface.tris, solidMask(r()!.surface))) : null} colours={cols()} edit />
         <Show when={!allShown()}><div class="shownline"><Icon n="view" /><span>Showing {shownSet().name ?? "some pieces"}; the colours span it</span><button class="lnk" onClick={() => setShownSet({ show: null, within: null, name: null })}>Show all</button></div></Show>

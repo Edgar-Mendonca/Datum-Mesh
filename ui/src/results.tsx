@@ -9,7 +9,7 @@ import { toS, scale } from "./canvas";
 import { fmt, unit } from "./units";
 import { C, imbalanceOf } from "./cmds";
 import { engineAxis } from "./axes";
-import { Icon } from "./ui";
+import { Icon, MomentLine } from "./ui";
 import { dynDialog } from "./steps";
 import { LegendHead } from "./viewline";
 
@@ -133,6 +133,7 @@ export const ResultsLegend = () => {
       <div class="legend rleg" classList={{ folded: legendFolded() }}><button class="lfold" title={legendFolded() ? "Show the legend" : "Fold the legend away"} onClick={() => setLegendFolded(!legendFolded())}>{legendFolded() ? "▸ Legend" : "▾"}</button>
         <Show when={stale()}><div class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={C.solve}>Solve again (F5)</button></div></Show>
         <LegendHead name={diagInfo()?.name ?? (show().util ? "Utilisation" : "Deflected shape")} unit={diagInfo() ? unit(diagInfo()!.q) : show().util ? "%" : unit("len")} />
+        <MomentLine />
         <Show when={diagInfo()}>{d => <div><span>max {fmt(d().q, clean(d().max, d().big))} · min {fmt(d().q, clean(d().min, d().big))}</span><small>{show().diagram === "m" ? "Drawn on the tension side." : "Positive drawn on the member's left side (looking from start to end); tension positive."}</small></div>}</Show>
         <Show when={show().deformed}><div><b>Deflected shape</b><span>{r()!.path ? <>largest {fmt("len", dmax())} · drawn true to size{show().scale !== 1 ? ` × ${num(show().scale, 3)}` : ""} (large deflection)</> : deformFactor(m()!, r()!) > 0 ? <>largest {fmt("len", dmax())} · drawn × {num(deformFactor(m()!, r()!), 3)}</> : "nothing moves: there are no loads"}</span>
           <input type="range" min="0.1" max="5" step="0.1" value={show().scale} onInput={e => C.show({ scale: +e.currentTarget.value })} title="Exaggeration" /></div></Show>

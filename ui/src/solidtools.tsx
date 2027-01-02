@@ -2,9 +2,9 @@
 // Measure what is clicked (one face or edge, or the distance and angle between two), the mass of
 // the solids, and STEP in and out (STL out). Each is one command of the geometry engine.
 import { For, Show, createSignal } from "solid-js";
-import { openDialog, toast, model, setOut } from "./store";
-import { cad, setCad, cadRun, cadQuery, pick3, turnBack, setTurnBack, CadHit, CadScene, setMeshOld } from "./cad";
-import { invoke, Out } from "./api";
+import { openDialog, closeDialog, toast, model, setOut } from "./store";
+import { cad, setCad, cadRun, cadQuery, pick3, turnBack, setTurnBack, CadHit, CadScene, setMeshOld, bodyNames } from "./cad";
+import { invoke, Out, parseNum } from "./api";
 import { Dialog } from "./ui";
 
 const sketches = () => (cad()?.sketches ?? []).filter(s => s.curves.some(c => !c.construction));
@@ -189,3 +189,68 @@ export const contactDialog = () => {
     </Dialog>;
   });
 };
+
+// 0.11.15: the Arrange dialogs and Parameters moved here from the ribbon, so the window starts smaller.
+/** Ticks for the solids an Arrange tool works on (all of them to start with). */
+const BodyTicks = (p: { on: () => string[]; set: (v: string[]) => void }) => (
+  <div class="row wrap"><For each={bodyNames()}>{n => <label class="chk"><input type="checkbox" checked={p.on().includes(n)} onChange={e => p.set(e.currentTarget.checked ? [...p.on(), n] : p.on().filter(x => x !== n))} />{n}</label>}</For></div>
+);
+const NumIn = (p: { l: string; v: () => number; set: (v: number) => void; u?: string }) => (
+  <label class="fld">{p.l}<input class="mono" value={p.v()} onChange={e => { const v = parseNum(e.currentTarget.value); if (v !== null) p.set(v); else e.currentTarget.value = String(p.v()); }} /><span class="unit">{p.u ?? "mm"}</span></label>
+);
+const needBodies = () => { if (!bodyNames().length) { toast("Make a solid first: New Sketch, a closed shape, then Extrude."); return false; } return true; };
+/** Arrange › Move / Copy. */
+export const moveDialog = () => {
+  if (!needBodies()) return;
+  const [bs, setBs] = createSignal(bodyNames()), [x, setX] = createSignal(0), [y, setY] = createSignal(0), [z, setZ] = createSignal(0), [a, setA] = createSignal(0), [copy, setCopy] = createSignal(false);
+  openDialog(() => <Dialog title="Move / Copy solids" help="modelling">
+    <BodyTicks on={bs} set={setBs} />
+    <div class="row"><NumIn l="X" v={x} set={setX} /><NumIn l="Y" v={y} set={setY} /><NumIn l="Z" v={z} set={setZ} /><NumIn l="Turn about Z" u="°" v={a} set={setA} /></div>
+    <label class="chk"><input type="checkbox" checked={copy()} onChange={e => setCopy(e.currentTarget.checked)} />Make a copy (keep the originals where they are)</label>
+    <div class="row end"><button class="btn pri" onClick={async () => { if (await cadRun("solid.move", { bodies: bs(), translate: [x(), y(), z()], ...(a() ? { axis: [0, 0, 1], angle: a() } : {}), copy: copy() })) closeDialog(); }}>OK</button></div>
+  </Dialog>);
+};
+/** Arrange › Mirror. */
+export const mirrorDialog = () => {
+  if (!needBodies()) return;
+  const [bs, setBs] = createSignal(bodyNames()), [pl, setPl] = createSignal<"YZ" | "XZ" | "XY">("YZ"), [join, setJoin] = createSignal(false);
+  openDialog(() => <Dialog title="Mirror solids" help="modelling">
+    <BodyTicks on={bs} set={setBs} />
+    <div class="row"><span>In the plane</span><For each={[["YZ", "Y–Z (across X)"], ["XZ", "X–Z (across Y)"], ["XY", "X–Y (across Z)"]] as const}>{([k, l]) => <label class="chk"><input type="radio" name="mpl" checked={pl() === k} onChange={() => setPl(k)} />{l}</label>}</For></div>
+    <label class="chk"><input type="checkbox" checked={join()} onChange={e => setJoin(e.currentTarget.checked)} />Join the copy to the original</label>
+    <div class="row end"><button class="btn pri" onClick={async () => { if (await cadRun("solid.mirror", { bodies: bs(), plane: pl(), combine: join() })) closeDialog(); }}>OK</button></div>
+  </Dialog>);
+};
+/** Arrange › Pattern: rows and columns, or copies round an axis. */
+export const patternDialog = () => {
+  if (!needBodies()) return;
+  const [bs, setBs] = createSignal(bodyNames()), [kind, setKind] = createSignal<"rect" | "circ">("rect");
+  const [n1, setN1] = createSignal(3), [s1, setS1] = createSignal(50), [n2, setN2] = createSignal(1), [s2, setS2] = createSignal(50), [n, setN] = createSignal(6), [ax, setAx] = createSignal<"X" | "Y" | "Z">("Z"), [ang, setAng] = createSignal(360);
+  openDialog(() => <Dialog title="Pattern of solids" help="modelling">
+    <BodyTicks on={bs} set={setBs} />
+    <div class="row"><label class="chk"><input type="radio" name="pk" checked={kind() === "rect"} onChange={() => setKind("rect")} />Rows and columns</label><label class="chk"><input type="radio" name="pk" checked={kind() === "circ"} onChange={() => setKind("circ")} />Round an axis</label></div>
+    <Show when={kind() === "rect"} fallback={<div class="row"><NumIn l="Copies (with the original)" u="" v={n} set={setN} /><NumIn l="Over" u="°" v={ang} set={setAng} /><span>about</span><For each={["X", "Y", "Z"] as const}>{k => <label class="chk"><input type="radio" name="pax" checked={ax() === k} onChange={() => setAx(k)} />{k}</label>}</For></div>}>
+      <div class="row"><NumIn l="Along X: count" u="" v={n1} set={setN1} /><NumIn l="spacing" v={s1} set={setS1} /></div>
+      <div class="row"><NumIn l="Along Y: count" u="" v={n2} set={setN2} /><NumIn l="spacing" v={s2} set={setS2} /></div></Show>
+    <div class="row end"><button class="btn pri" onClick={async () => {
+      const ok = kind() === "rect" ? await cadRun("solid.pattern.rectangular", { bodies: bs(), dir1: [1, 0, 0], count1: n1(), spacing1: s1(), ...(n2() > 1 ? { dir2: [0, 1, 0], count2: n2(), spacing2: s2() } : {}) })
+        : await cadRun("solid.pattern.circular", { bodies: bs(), axis: ax(), count: n(), angle: ang() });
+      if (ok) closeDialog(); }}>OK</button></div>
+  </Dialog>);
+};
+/** Configure › Parameters: named sizes for dimensions and features. */
+export const parametersDialog = async () => {
+  const [list, setList] = createSignal<any[]>([]);
+  const load = async () => { const r = await cadQuery<any>("parameters.list"); setList(Array.isArray(r) ? r : (r?.parameters ?? [])); };
+  await load();
+  const [name, setName] = createSignal(""), [expr, setExpr] = createSignal("");
+  openDialog(() => <Dialog title="Parameters" help="sketchplane">
+    <table class="kv"><thead><tr><th>Name</th><th>Expression</th><th>Value</th></tr></thead><tbody>
+      <For each={list()}>{x => <tr><td class="mono">{x.name}</td><td><input class="mono" value={x.expression ?? x.expr ?? ""} onChange={async e => { if (await cadRun("parameters.change", { name: x.name, expression: e.currentTarget.value })) load(); }} /></td><td class="mono">{x.value ?? ""}</td></tr>}</For>
+      <Show when={!list().length}><tr><td colspan={3} class="muted">No parameters yet: add one below, then type its name in a dimension (W / 2).</td></tr></Show>
+    </tbody></table>
+    <div class="row"><input class="mono" placeholder="name (W)" value={name()} onInput={e => setName(e.currentTarget.value)} /><input class="mono" placeholder="expression (40 mm)" value={expr()} onInput={e => setExpr(e.currentTarget.value)} />
+      <button class="btn pri sm" onClick={async () => { if (name() && expr() && await cadRun("parameters.add", { name: name(), expression: expr() })) { setName(""); setExpr(""); load(); } }}>Add</button></div>
+  </Dialog>);
+};
+

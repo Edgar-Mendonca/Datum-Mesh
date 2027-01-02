@@ -1,15 +1,16 @@
-// Playing results (0.6.4), loaded with the results. A panel at the right of the view (0.10.5; a
-// bar over the drawing before) plays the solution:
+// Playing results (0.6.4), loaded with the results. Result Tools › Animate on the ribbon (0.11.15;
+// a floating panel at the right of the view from 0.10.5, a bar over the drawing before) plays the solution:
 // a linear static result grows from no load to the full load; a nonlinear one goes through its
 // increments, a time history through its times (both from the engine's frames), and a mode swings.
 // Play, pause, a slider to any moment, the speed and looping. The results are not copied into the
 // drawing code: the player hands the store a view of them at its position (`setPlayView`), and the
 // canvas and the 3D view draw that as they draw any result.
-import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { Results, num } from "./api";
-import { rawResults, setPlayView, modeOn, modes, setPhase, animate, setAnimate, stale, setPlayerShown, setPlayerUp } from "./store";
+import { rawResults, setPlayView, modeOn, modes, setPhase, animate, setAnimate, stale, setPlayMoment, show, openMenu } from "./store";
+import { B, G, S } from "./ribbon";
+import { C } from "./cmds";
 import { fmt } from "./units";
-import { Icon } from "./ui";
 
 type Frames = { what: "load" | "time"; field: string; at: number[]; disp: [number, number, number][][]; v: number[][]; more?: { key: string; v: number[][] }[] };
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -78,7 +79,7 @@ export const atPos = (r: Results, p: number): Results => {
 };
 
 /** The value the slider stands at, in words: a share of the load, or a time. */
-const label = () => {
+export const label = () => {
   const r = rawResults(), F = framesOf(r), p = pos();
   if (modeOn()) return "the mode swinging";
   if (!F) return `${Math.round(p * 100)} % of the load`;
@@ -87,7 +88,7 @@ const label = () => {
 };
 
 /** The result the player's position belongs to. A new result starts at its end, still; mounting
- * the panel never resets it (0.10.5: Play pressed on the ribbon while the panel was still loading
+ * the player never resets it (0.10.5: Play pressed on the ribbon while the panel was still loading
  * was undone when it arrived, so the first Play after a solve often did nothing). */
 let seen: Results | null = null;
 const fresh = () => { const r = rawResults(); if (r !== seen) { seen = r; setPlaying(false); setPos(1); } };
@@ -102,10 +103,18 @@ export const play = () => {
 /** Back to the start, still. */
 export const toStart = () => { fresh(); setPlaying(false); setPos(0); if (modeOn()) setPhase(0); };
 
-/** The panel: play or pause, the slider, the speed, looping. */
+/** Pause where it is. */
+export const pause = () => setPlaying(false);
+/** Go to a moment, 0 (the start) to 1 (the result as solved), paused. */
+export const goTo = (p: number) => { fresh(); setPlaying(false); setPos(Math.min(1, Math.max(0, p))); if (modeOn()) setPhase(Math.sin(pos() * 2 * Math.PI)); };
+/** Is there something to play now? */
+const live = () => (playable(rawResults()) && !stale()) || (modeOn() && !!modes());
+
+/** The player itself (0.11.15: no panel of its own): hands the drawing the result at its position,
+ * runs the clock, and says the moment for the legend. Mounted with the results (main.tsx). */
 export const Player = () => {
   setPlayView(() => (r: Results) => atPos(r, pos()));
-  onCleanup(() => { setPlayView(null); setPlaying(false); setPos(1); });
+  onCleanup(() => { setPlayView(null); setPlaying(false); setPos(1); setPlayMoment(null); });
   createEffect(fresh);
   // The clock: a whole run takes 3 s at speed 1 (a mode swings once in 1.2 s).
   createEffect(() => {
@@ -126,20 +135,28 @@ export const Player = () => {
   });
   // Modes keep their own swinging until the player takes over.
   createEffect(() => { if (modeOn() && playing() && animate()) setAnimate(false); });
-  const Up = (p: { children: unknown }) => { onMount(() => setPlayerUp(true)); onCleanup(() => setPlayerUp(false)); return <>{p.children}</>; };
-  return (
-    <Show when={(playable(rawResults()) && !stale()) || (modeOn() && modes())}>
-      <Up><div class="player" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
-        <header><b>Animation</b><button class="x" title="Close the animation panel (Animate › Animation Panel opens it again)" onClick={() => { setPlaying(false); setPlayerShown(false); }}>×</button></header>
-        <div class="prow">
-          <button class="pbtn" title={playing() ? "Pause" : "Play the result: from no load to the whole load, through the increments, the time history or the heat in time"} onClick={play}><Icon n={playing() ? "pause" : "play"} /></button>
-          <button class="pbtn" title="Back to the start" onClick={toStart}><Icon n="first" /></button>
-          <span class="plabel mono">{label()}</span>
-        </div>
-        <input type="range" min="0" max="1000" value={Math.round(pos() * 1000)} title="Go to any moment" onInput={e => { fresh(); setPlaying(false); setPos(+e.currentTarget.value / 1000); if (modeOn()) setPhase(Math.sin(pos() * 2 * Math.PI)); }} />
-        <div class="prow small"><label>Speed <select title="Speed" onChange={e => setSpeed(+e.currentTarget.value)}>{[0.25, 0.5, 1, 2, 4].map(s => <option value={s} selected={s === speed()}>{s}×</option>)}</select></label>
-          <label class="ploop" title="Start again at the end"><input type="checkbox" checked={loop()} onChange={e => setLoop(e.currentTarget.checked)} />Loop</label></div>
-      </div></Up>
-    </Show>
-  );
+  // The legend's line: the moment while playing or short of the end.
+  createEffect(() => setPlayMoment(live() && (playing() || pos() < 1 - 1e-9) ? label() : null));
+  return null;
 };
+
+/** Result Tools › Animate (0.11.15, the mock-ups the user approved): Play, Pause, To the Start,
+ *  Loop and Speed; a wide slider to any moment (the load of a static result, the increment of a
+ *  nonlinear one, the time of a history, the swing of a mode); the deformed shape and its scale. */
+export const AnimateGroups = () => {
+  const off = () => !live();
+  return <>
+    <G l="Play" h="animate"><B big i="play" l="Play" on={playing()} off={off()} run={play} title="Play the result: a static one grows from no load, a nonlinear one goes through its increments, a time history through its times, a mode swings (pressed again: pause)" />
+      <B big i="pause" l="Pause" off={off() || !playing()} run={pause} title="Stop where it is; Play goes on from there" />
+      <S><B i="first" l="To the Start" off={off()} run={toStart} title="Back to the start, still" /><B i="loop" l="Loop" on={loop()} off={off()} run={() => setLoop(!loop())} title="Play again from the start at the end, or stop there" />
+        <B i="speed" l={`Speed ${speed()}×`} off={off()} dd={e => openMenu(e, [0.25, 0.5, 1, 2, 4].map(x => ({ label: `${x}×`, on: speed() === x, run: () => setSpeed(x) })))} title="How fast it plays" /></S></G>
+    <G l="Moment" h="animate"><div class="pmoment" title="Go to any moment">
+      <span class="plabel mono">{live() ? label() : "nothing to play"}</span>
+      <input type="range" min="0" max="1000" value={Math.round(pos() * 1000)} disabled={off()} aria-label="Moment" onInput={e => goTo(+e.currentTarget.value / 1000)} />
+      <small>{modeOn() ? "the mode's swing" : (rawResults() as Any)?.frames?.what === "time" ? "the time" : (rawResults() as Any)?.frames ? "the increments of the load" : "the load, from none to all of it"}</small></div></G>
+    <Show when={rawResults()?.kind !== "heat" && rawResults()?.kind !== "solidheat"}>
+      <G l="Show" h="animate"><S><B i="deform" l="Deformed Shape" on={show().deformed} off={!rawResults()} run={() => C.show({ deformed: !show().deformed })} />
+        <B i="scale" l={`Shape Scale × ${+show().scale.toPrecision(3)}`} off={!rawResults()} dd={e => openMenu(e, [0.5, 1, 2, 5].map(x => ({ label: `× ${x}`, on: show().scale === x, run: () => C.show({ scale: x }) })))} title="How much the movement is enlarged, over the scale the drawing picks" /></S></G></Show>
+  </>;
+};
+export default AnimateGroups;
