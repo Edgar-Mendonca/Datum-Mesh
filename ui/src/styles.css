@@ -1746,3 +1746,4 @@ img.rbview { max-width: 100%; height: auto; border: 1px solid #d5dde3; }
 .ribbon .help, .ribbon .grp .cap .help { border-radius: 0; }
 /* The tab row keeps the height of a tool tab's band, so the ribbon never moves when one appears. */
 .tabs { min-height: 41.875px; }
+.tabs button:focus:not(:focus-visible) { outline: none; }
