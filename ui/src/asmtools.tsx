@@ -1,11 +1,11 @@
-// The assembly tools on the Geometry tab of a modelled solid (0.10.19; their own tab until 0.11.15): reference planes, axes and
+// The assembly tools of a modelled solid, under Geometry › Parts › Assembly ▾ (0.10.19; their own tab until 0.11.15): reference planes, axes and
 // points; a face split, deleted or replaced; overlaps between solids, the exploded view; and
 // repairing an imported solid. Loaded when the tab is opened (the window's startup stays small).
 import { For, Show, createSignal } from "solid-js";
-import { B, G, S, MmNum, offsetPlaneDialog } from "./ribbon";
+import { offsetPlaneDialog } from "./ribbon";
 import { Dialog, Row } from "./ui";
-import { toast, openDialog, openMenu } from "./store";
-import { cad, cadRun, cadQuery, cad3Tool, pick3, CadHit, planeOff, setPlaneOff, exploded, setExploded } from "./cad";
+import { toast, openDialog, openMenu, Item } from "./store";
+import { cad, cadRun, cadQuery, cad3Tool, pick3, CadHit, planeOff, exploded, setExploded } from "./cad";
 
 type Tool = { label: string; hint: string; needs: "face" | "edge"; two?: string; menu?: (h: CadHit, plane: unknown) => [string, object]; run?: (h: CadHit, first: CadHit | null) => [string, object] | null };
 // A face is named by its point, its solid and its index (the engine needs all three for an exact pick).
@@ -42,22 +42,26 @@ export const geoClick = async (h: CadHit, t: string) => {
 };
 
 /** The Assembly tab's groups for a modelled solid. */
-const AsmGroups = () => {
-  const on = (...ks: string[]) => ks.includes(cad3Tool() ?? "");
-  const two = () => (cad()?.bodies.length ?? 0) < 2;
-  return <>
-    <G l="Assembly" h="parts"><B big i="plane" l="Plane" on={on("g:planeoff", "g:planemid")} dd={e => openMenu(e, [{ label: "Off a face…", run: () => pick3("g:planeoff") }, { label: "Midway between two faces…", run: () => pick3("g:planemid") }, { label: "Off the floor, front or side…", run: () => offsetPlaneDialog() }])} title="A reference plane to sketch on, split by or cut with" />
-      <S><B i="axis" l="Axis" on={on("g:axisedge", "g:axiscyl")} dd={e => openMenu(e, [{ label: "Along an edge", run: () => pick3("g:axisedge") }, { label: "Through a hole or cylinder", run: () => pick3("g:axiscyl") }])} title="A reference axis: along an edge, or down the middle of a hole" />
-        <B i="point" l="Point" on={on("g:pointctr")} run={() => pick3("g:pointctr")} title={GEO3["g:pointctr"].hint} />
-        <B i="offplane" l="Offset Plane" run={() => offsetPlaneDialog()} title="A plane parallel to the floor, front or side, set off by a distance: sketch on it" /></S>
-      <S><For each={[["g:splitface", "splitface", "Split a Face"], ["g:deleteface", "delface", "Delete a Face"], ["g:replaceface", "replaceface", "Replace a Face"]] as const}>{([k, i, l]) => <B i={i} l={l} on={on(k)} run={() => pick3(k)} title={GEO3[k].hint} />}</For></S>
-      <S><B i="overlaps" l="Overlaps" off={two()} run={overlapsDialog} title="Find solids that overlap one another, and by how much (needs two solids or more)" />
-      <B i="exploded" l="Exploded" on={exploded() > 0} off={two()} run={() => setExploded(exploded() ? 0 : 1)} dd={e => openMenu(e, ([["Together", 0], ["A little apart", 0.4], ["Apart", 1], ["Far apart", 2]] as const).map(([l, v]) => ({ label: l, on: exploded() === v, run: () => setExploded(v) })))} title="Draw the solids apart from one another, to see how they fit (the view only; the model is not moved)" />
-      <B i="repair" l="Repair" off={!(cad()?.bodies.length)} run={repairDialog} title="Repair an imported solid: sew its gaps, and patch its holes if asked" /></S></G>
-    <Show when={cad3Tool() === "g:planeoff"}><G l="Sizes"><S><MmNum l="Offset" title="Offset" v={planeOff} set={setPlaneOff} /></S></G></Show>
-  </>;
+/** Parts › Assembly ▾ (0.11.15: one menu in the Parts group instead of four groups): reference
+ *  geometry, the face tools, checks and repair. Each item names what it makes or does. */
+export const asmItems = (): Item[] => {
+  const two = (cad()?.bodies.length ?? 0) < 2, none = !(cad()?.bodies.length);
+  return [
+    { label: "Plane off a Face", icon: "plane", on: cad3Tool() === "g:planeoff", run: () => pick3("g:planeoff") },
+    { label: "Plane Midway between Two Faces", icon: "plane", on: cad3Tool() === "g:planemid", run: () => pick3("g:planemid") },
+    { label: "Offset Plane (off the floor, front or side)…", icon: "offplane", run: () => offsetPlaneDialog() },
+    { label: "Axis along an Edge", icon: "axis", on: cad3Tool() === "g:axisedge", run: () => pick3("g:axisedge") },
+    { label: "Axis through a Hole", icon: "axis", on: cad3Tool() === "g:axiscyl", run: () => pick3("g:axiscyl") },
+    { label: "Point at a Centre", icon: "point", on: cad3Tool() === "g:pointctr", run: () => pick3("g:pointctr") },
+    "-",
+    ...([["g:splitface", "splitface", "Split a Face"], ["g:deleteface", "delface", "Delete a Face"], ["g:replaceface", "replaceface", "Replace a Face"]] as const).map(([k, i, l]) => ({ label: l, icon: i, on: cad3Tool() === k, run: () => pick3(k) })),
+    "-",
+    { label: "Overlaps…", icon: "overlaps", off: two, run: overlapsDialog },
+    { label: exploded() > 0 ? "Exploded (on: click to put them together)" : "Exploded", icon: "exploded", on: exploded() > 0, off: two, run: () => setExploded(exploded() ? 0 : 1) },
+    { label: "Repair…", icon: "repair", off: none, run: repairDialog },
+  ];
 };
-export default AsmGroups;
+
 
 type Overlap = { a: string; b: string; volume_mm3?: number };
 /** Solids that overlap one another, and by how much (the engine intersects each pair). */

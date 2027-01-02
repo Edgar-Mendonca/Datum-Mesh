@@ -1035,7 +1035,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const tabs3 = await p.$$eval(".tabs button:not(.file)", els => els.map(e => e.textContent));
   check("a 3D solid has the eight main tabs, in the order of the work, and no tool tabs before a solve (0.11.15)", JSON.stringify(tabs3) === JSON.stringify(["Home", "Geometry", "Materials", "Loads", "Mesh", "Analysis", "View", "Help"]), JSON.stringify(tabs3));
   await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(150);
-  check("Geometry: New Part and Standard Parts under Parts, planned tools beside them, dimmed (0.10.1, 0.10.3; 0.11.15)", (await p.$$('.ribbon .grp:has(.cap:text-is("Parts")) button:has-text("New Part")')).length === 1 && (await p.$$('.ribbon button:has(span:text-is("Standard Parts"))')).length === 1 && (await p.$$(".ribbon .grp.planned")).length >= 1);
+  const swCaps = await p.$$eval(".ribbon .grp:not(.planned) .cap", els => els.map(e => e.textContent.trim().replace(/\?$/, "")));
+  check("a solid swept from a section: Geometry has its section tools and how it is swept, not the modelled-solid tools, planned tools beside them (0.10.1, 0.10.3; 0.11.15)", ["Section", "Shapes", "Holes", "Combine", "Modify"].every(c => swCaps.includes(c)) && !swCaps.includes("Primitives") && !swCaps.includes("Arrange") && (await p.$$('.ribbon button:has(span:text-is("Edit Section"))')).length === 1 && (await p.$$(".ribbon .grp.planned")).length >= 1, JSON.stringify(swCaps));
+  check("no two groups on a tab have the same name (0.11.15)", new Set(swCaps).size === swCaps.length, JSON.stringify(swCaps));
   await p.click('.tabs button:text-is("Loads")'); await p.waitForTimeout(150);
   check("Loads › Interactions: Contact needs two solids, so it is off for one (0.10.1; 0.11.15)", await p.$eval('.ribbon .grp:has(.cap:text-is("Interactions")) button[title^="Let two touching solids"]', el => el.disabled) && (await p.$$(".ribbon .grp.planned")).length >= 1);
   const icoming = await p.$$eval(".ribbon .grp.planned button.rb.planned", els => els.map(e => e.textContent));
@@ -2153,7 +2155,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
       await p.setViewportSize({ width: w, height: vp.height }); await p.waitForTimeout(400);
       const hidden = await p.$$eval(".ribbon button.rb:not(.top):not(.split) span, .ribbon .gcol span:not(.gico)", els => els.filter(e => e.offsetParent).filter(e => { const c = getComputedStyle(e); return parseFloat(c.fontSize) < 9 || c.display === "none"; }).map(e => e.textContent));
       const folded = await p.$$eval(".ribbon .grp[data-col] > .gcol", els => els.map(e => e.textContent));
-      check(`at ${w} px every button on the Geometry ribbon shows its name; groups that do not fit fold into one named button (0.10.20, the user)`, hidden.length === 0 && (w > 1280 || folded.length > 0), JSON.stringify({ hidden, folded }));
+      check(`at ${w} px every button on the Geometry ribbon shows its name; groups that do not fit fold into one named button (0.10.20, the user)`, hidden.length === 0 && (w >= 1280 || folded.length > 0), JSON.stringify({ hidden, folded }));
       if (folded.length) {
         await p.click(".ribbon .grp[data-col]:has(.items button.rb) > .gcol >> nth=0"); await p.waitForTimeout(150);
         const shown = await p.$$eval(".ribbon .grp.gopen > .items button.rb span", els => els.filter(e => e.offsetParent).map(e => e.textContent));
@@ -2197,27 +2199,32 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   // and Assembly groups on Geometry), and in the sketcher.
   {
     await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(200);
-    const caps = await p.$$eval(".ribbon .grp .cap", els => els.map(e => e.textContent.trim()));
-    check("Geometry of a modelled solid has Parts and Assembly (reference geometry, faces, checks, repair; 0.10.19, 0.11.15)", ["Parts", "Assembly"].every(c => caps.some(t => t.startsWith(c))), JSON.stringify(caps));
-    await p.click('.ribbon button:has(span:text-matches("^Plane( ▾)?$"))'); await p.waitForTimeout(150);
-    const pm = await p.$$eval(".menu button", els => els.map(e => e.textContent));
-    check("Plane offers a plane off a face, midway between two faces, and off the floor, front or side", ["Off a face", "Midway between two faces", "Off the floor"].every(k => pm.some(t => t.startsWith(k))), JSON.stringify(pm));
-    await p.click('.menu button:has-text("Off a face")'); await p.waitForTimeout(150);
-    check("Off a face waits for a face and asks the offset under Sizes", (await p.$$('.ribbon label[title="Offset"] input')).length === 1);
-    await p.keyboard.press("Escape");
-    for (const l of ["Split a Face", "Delete a Face", "Replace a Face", "Axis", "Point", "Overlaps", "Exploded", "Repair"]) check(`${l} is on Geometry › Assembly with its name`, (await p.$$(`.ribbon button:has(span:text-matches("^${l}( ▾)?$"))`)).length >= 1);
-    check("Overlaps and Exploded need two solids", await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled) === (fix.cad.extruded.bodies.length < 2));
+    const caps = await p.$$eval(".ribbon .grp:not(.planned) .cap", els => els.map(e => e.textContent.trim().replace(/\?$/, "")));
+    check("Geometry of a modelled solid has one Parts group with New Part, Standard Parts and Assembly ▾, and no group twice (0.10.19, 0.11.15)", caps.filter(c => c === "Parts").length === 1 && !caps.includes("Assembly") && new Set(caps).size === caps.length && (await p.$$('.ribbon .grp:has(.cap:text-is("Parts")) button.rb:has(span:text-is("Assembly"))')).length === 1, JSON.stringify(caps));
+    const asmMenu = async () => { await p.click('.ribbon button.rb:has(span:text-is("Assembly"))'); await p.waitForTimeout(150); return p.$$eval(".menu button", els => els.map(e => e.textContent.replace("✓", "").trim())); };
+    const am = await asmMenu();
+    check("Assembly ▾ offers planes (off a face, midway, offset), axes, a point, the face tools, Overlaps, Exploded and Repair", ["Plane off a Face", "Plane Midway", "Offset Plane", "Axis along an Edge", "Axis through a Hole", "Point at a Centre", "Split a Face", "Delete a Face", "Replace a Face", "Overlaps", "Exploded", "Repair"].every(k => am.some(t => t.startsWith(k))), JSON.stringify(am));
+    await p.click('.menu button:has-text("Plane off a Face")'); await p.waitForTimeout(150);
+    check("Plane off a Face waits for a face and asks the offset under Sizes", (await p.$$('.ribbon label[title="Offset"] input')).length === 1);
+    await p.keyboard.press("Escape"); await p.waitForTimeout(100);
+    await p.mouse.click(700, 12); await p.waitForTimeout(100); await asmMenu();
+    check("Overlaps and Exploded need two solids", (await p.$eval('.menu button:has-text("Overlaps")', el => el.disabled)) === (fix.cad.extruded.bodies.length < 2));
+    await p.keyboard.press("Escape"); await p.mouse.click(700, 12); await p.waitForTimeout(100);
     // Two solids: Overlaps and Exploded come on; Exploded draws them apart.
     await p.evaluate(f => { const two = { ...f.cad.extruded, bodies: [...f.cad.extruded.bodies, ...f.cad.revolved.bodies.map(b => ({ ...b, name: "Body2" }))] }; window.__cad = two; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(400);
     await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(300);
-    check("with two solids, Overlaps and Exploded can be used", !(await p.$eval('.ribbon button:has(span:text-is("Overlaps"))', el => el.disabled)));
-    await p.click('.ribbon .rbw .rb:not(.split):has(span:text-is("Exploded"))'); await p.waitForTimeout(200);
-    check("Exploded draws the solids apart (its button stays on)", (await p.$$('.ribbon .rb.on:has(span:text-is("Exploded"))')).length === 1);
-    await p.click('.ribbon .rbw .rb:not(.split):has(span:text-is("Exploded"))'); await p.waitForTimeout(200);
-    check("and a second click puts them back together", (await p.$$('.ribbon .rb.on:has(span:text-is("Exploded"))')).length === 0);
+    await asmMenu();
+    check("with two solids, Overlaps and Exploded can be used", !(await p.$eval('.menu button:has-text("Overlaps")', el => el.disabled)) && !(await p.$eval('.menu button:has-text("Exploded")', el => el.disabled)));
+    await p.click('.menu button:has-text("Exploded")'); await p.waitForTimeout(200);
+    await asmMenu();
+    check("Exploded draws the solids apart (the menu shows it on)", (await p.$$('.menu button.on:has-text("Exploded")')).length === 1);
+    await p.click('.menu button:has-text("Exploded")'); await p.waitForTimeout(200);
+    await asmMenu();
+    check("and a second click puts them back together", (await p.$$('.menu button.on:has-text("Exploded")')).length === 0);
+    await p.keyboard.press("Escape"); await p.mouse.click(700, 12); await p.waitForTimeout(100);
     await p.evaluate(f => { window.__cad = f.cad.extruded; window.dispatchEvent(new Event("cad-reload")); }, fix); await p.waitForTimeout(300);
     await p.click('.tabs button:text-is("Geometry")'); await p.waitForTimeout(300);
-    await p.click('.ribbon button:has(span:text-is("Repair"))'); await p.waitForTimeout(300);
+    await asmMenu(); await p.click('.menu button:has-text("Repair")'); await p.waitForTimeout(300);
     check("Repair asks which solid, the gap to sew and whether to patch holes", (await p.textContent(".dlg")).includes("Repair a solid") && (await p.$$(".dlg select option")).length === fix.cad.extruded.bodies.length);
     check("the Repair dialog's fields sit one under another (0.10.19, found in the real program)", await p.$eval(".dlg", d => { const sel = d.querySelector("select").getBoundingClientRect(), inp = d.querySelector(".form input.mono").getBoundingClientRect(); return sel.bottom <= inp.top + 1; }));
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
@@ -2862,6 +2869,15 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
         // One picture per command on a tab (0.11.15): two buttons with different names never share a picture.
         const pics = await p.$$eval(".ribbon button.rb:not(.split):not(.bot)", els => els.filter(b => !b.closest(".planned, .pmore")).map(b => { const sp = b.classList.contains("top") ? b.parentElement.querySelector(".bot span") : b.querySelector(":scope > span"); return [(sp?.textContent ?? "").replace(/\s*▾\s*$/, "").trim(), b.querySelector("use")?.getAttribute("href")]; }));
         for (const [l, i] of pics) if (i && l) (icons[`${t}|${i}`] ??= new Set()).add(l);
+      }
+      // Commands now in a ▾ menu (Geometry › Parts › Assembly ▾): open it and find each.
+      await p.click('.tabs button:not(.file):text-is("Geometry")').catch(() => {}); await p.waitForTimeout(200);
+      for (const [menu, names] of Object.entries(RC.menus)) {
+        const mb = await p.$(`.ribbon button.rb:has(span:text-is("${menu}"))`); if (!mb) continue;
+        await mb.click(); await p.waitForTimeout(200);
+        const items = await p.$$eval(".menu button", els => els.map(e => e.textContent.replace("✓", "").trim()));
+        await p.keyboard.press("Escape"); await p.mouse.click(700, 12); await p.waitForTimeout(100);
+        for (const [old, item] of Object.entries(names)) if (items.some(t => t.startsWith(item))) seen.add(old);
       }
       const lost = c.commands.filter(x => !seen.has(x));
       check(`every command of the old ribbon is on the new one: ${st} (${c.commands.length} commands; 0.11.15)`, lost.length === 0, JSON.stringify(lost));

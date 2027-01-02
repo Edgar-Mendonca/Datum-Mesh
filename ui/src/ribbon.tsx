@@ -7,7 +7,6 @@ import { localAxes, setLocalAxes, sectionsOn, setSectionsOn, rawResults, modeOn 
 import { memberTruss, setMemberTruss, memberPlates, setMemberPlates } from "./cad";
 import { hasSolids, meshSolids } from "./study";
 import { For, Show, JSX, createSignal, createMemo, createEffect, createRoot, on, onMount, lazy, Suspense } from "solid-js";
-const AsmGroups = lazy(() => import("./asmtools"));
 const ResultsGroups = lazy(() => import("./resulttools"));
 const SketchGroups = lazy(() => import("./sketchtools"));
 const AnimateGroups = lazy(() => import("./player").then(k => ({ default: k.AnimateGroups })));
@@ -21,12 +20,12 @@ import { Icon, Dialog } from "./ui";
 import { PlannedGroups, showPlanned, setShowPlanned } from "./planned";
 import { Help, helpCard, helpTopics } from "./help";
 import { invoke, Example, isFrame, isSolidA, isSwept } from "./api";
-import { onPlane, plateT, setPlateT } from "./plane3";
+import { onPlane, plateT, setPlateT, setPlane } from "./plane3";
 import { parseNum } from "./api";
 import { toU, fromU, unit } from "./units";
 import { setPlanePick } from "./cad";
-import { partsOpen, setPartsOpen } from "./panels";
-import { cad3Tool, pick3, TOOLS3, holeD3, setHoleD3, holeDepth, setHoleDepth, fillet3R, setFillet3R, chamfer3D, setChamfer3D, shellT, setShellT, pressD, setPressD, draftA, setDraftA } from "./cad";
+import { partsOpen, setPartsOpen, setPopWhat, setInspOpen } from "./panels";
+import { planeOff, setPlaneOff, cad3Tool, pick3, TOOLS3, holeD3, setHoleD3, holeDepth, setHoleDepth, fillet3R, setFillet3R, chamfer3D, setChamfer3D, shellT, setShellT, pressD, setPressD, draftA, setDraftA } from "./cad";
 import { cad, cadRun, cadQuery, activeSketch, pickTool, ways, newSketch, extrudeDir, setExtrudeDir, revolveAxis, setRevolveAxis } from "./cad";
 
 const GH = "https://github.com/Edgar-Mendonca/Datum-Mesh";
@@ -101,6 +100,7 @@ const size3 = (): Field[] => {
   if (t === "shell3") return [["Wall", "mm", false, shellT, setShellT]];
   if (t === "draft3") return [["Draft angle", "°", false, draftA, setDraftA]];
   if (t === "press3") return [["Distance", "mm", false, pressD, setPressD]];
+  if (t === "g:planeoff") return [["Offset", "mm", false, planeOff, setPlaneOff]];
   return [];
 };
 const NumIn = (p: { l: string; v: () => number; set: (v: number) => void; u?: string }) => (
@@ -150,20 +150,20 @@ const CadSolidGroups = () => <>
   <G l="Arrange" pin><S><B i="move" l="Move / Copy" run={() => ST().then(k => k.moveDialog())} title="Move, turn or copy solids" />
     <B i="mirror" l="Mirror" run={() => ST().then(k => k.mirrorDialog())} title="Mirror solids in a plane, as a copy (or joined)" />
       <B i="pattern" l="Pattern" run={() => ST().then(k => k.patternDialog())} title="Copies of solids in rows and columns, or round an axis" /></S></G>
-  <PartsGroup />
+  <PartsGroup asm />
   <G l="Inspect" h="modelling"><S><B i="measure" l="Measure" on={cad3Tool() === "measure3"} run={() => pick3("measure3")} title={TOOLS3.measure3.hint} />
     <B i="massprops" l="Mass" run={() => ST().then(k => k.massDialog())} title="Each solid's volume, area, centre of mass and mass" />
       <B i="fx" l="Parameters" run={() => ST().then(k => k.parametersDialog())} title="Named sizes (W = 40) that dimensions and features can use" /></S></G>
   <SolidImport />
-  <Suspense><AsmGroups /></Suspense>
   <Show when={size3().length}><G l="Sizes"><S><For each={size3()}>{f => <MmNum l={f[0]} u={f[1]} int={f[2]} title={f[0]} v={f[3]} set={f[4]} />}</For></S></G></Show>
   <G l="Edit"><S><B i="undo" l="Undo" off={!cad()?.undo} run={() => cadRun("edit.undo")} title="Undo the last change to the solids" /><B i="redo" l="Redo" off={!cad()?.redo} run={() => cadRun("edit.redo")} title="Redo" /><B i="select" l="Select" on={!cad3Tool()} run={() => pick3(null)} title="Pick faces, edges and solids (Esc)" /></S></G>
 </>;
 
 /** Parts (0.11.15: the Assembly tab's, now a group on Geometry): a new part sketched on a plane, the
  *  parts moved, turned or patterned, and the standard parts (bolts, nuts, washers, pins). */
-const PartsGroup = () => <G l="Parts" h="parts" pin><B big i="newpart" l="New Part" run={() => import("./sketchmode").then(k => k.newSketch())} title="Pick a plane and sketch a new part on it; then extrude or revolve it" />
-  <S><B i="bolt" l="Standard Parts" on={partsOpen()} run={() => setPartsOpen(!partsOpen())} title="Standard parts: bolts, nuts, washers and pins, ready to drop into a 3D model" /></S>
+const PartsGroup = (p: { asm?: boolean }) => <G l="Parts" h="parts" pin><B big i="newpart" l="New Part" run={() => import("./sketchmode").then(k => k.newSketch())} title="Pick a plane and sketch a new part on it; then extrude or revolve it" />
+  <S><B i="bolt" l="Standard Parts" on={partsOpen()} run={() => setPartsOpen(!partsOpen())} title="Standard parts: bolts, nuts, washers and pins, ready to drop into a 3D model" />
+    <Show when={p.asm}><B i="assembly" l="Assembly" on={cad3Tool()?.startsWith("g:")} dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); import("./asmtools").then(k => openMenu({ x: r.left, y: r.bottom + 2 }, k.asmItems())); }} title="Reference planes, axes and points; split, delete or replace a face; overlaps, the exploded view and repair" /></Show></S>
 </G>;
 
 /** Tell Me / command search (Ctrl+K). */
@@ -311,7 +311,7 @@ const formatMembers = (f: (s: any) => object) => { const m = model()!, s = new S
 /** Sketch tools on the selected shapes (Geometry and Format tabs). */
 /** The shapes a sketch is drawn with (plane parts, and a part's sketch, 0.6.2). */
 export const SketchDraw = () => <>
-          <G l="Part" h="shapes"><T big i="rect" l="Rectangle" t="rect" /><S><T i="circle" l="Circle" t="circle" /><T i="poly" l="Polygon" t="poly" /></S></G>
+          <G l="Shapes" h="shapes"><T big i="rect" l="Rectangle" t="rect" /><S><T i="circle" l="Circle" t="circle" /><T i="poly" l="Polygon" t="poly" /></S></G>
           <G l="Holes" h="holes"><S><T i="hrect" l="Rectangular Hole" t="hrect" /><T i="hcircle" l="Round Hole" t="hcircle" /></S></G>
           <G l="Ready-made" h="sketch"><S><B i="slot" l="Slot…" run={() => K.makeShape("slot")} /><B i="rrect" l="Rounded Rectangle…" run={() => K.makeShape("rounded")} /><B i="ngon" l="Regular Polygon…" run={() => K.makeShape("polygon")} /></S></G>
           <SketchTools />
@@ -326,6 +326,26 @@ const SketchTools = () => <>
   <G l="Modify" h="sketch"><S><B i="roundcorners" l="Round Corners…" run={() => K.corners(true)} title="Fillet: round corners of the selected polygon" /><B i="bevelcorners" l="Bevel Corners…" run={() => K.corners(false)} title="Chamfer: bevel corners of the selected polygon" /><B i="offset" l="Offset…" run={K.offset} title="A new outline parallel to the selected shape's" /></S>
     <S><B i="linpattern" l="Linear Pattern…" run={() => K.pattern(false)} title="Copies of the selected shapes in a row" /><B i="cpattern" l="Circular Pattern…" run={() => K.pattern(true)} title="Copies of the selected shapes around a centre" /></S></G>
 </>;
+
+/** A 3D solid swept from a section (its shapes), or modelled with the sketch and features (its
+ *  solids in the geometry engine, or nothing yet); a model can be both. */
+const swept = () => !!model()?.shapes.length;
+const modelled = () => !model()?.shapes.length || !!cad()?.bodies.length;
+/** A solid swept from a section (0.11.15): the section's tools, how it is swept, and a way to start
+ *  modelling; with modelled solids too, the section's tools in one group. */
+const SweptGroups = (p: { both: boolean }) => {
+  const card = () => { setSel([]); setPopWhat("model"); setInspOpen(true); };
+  return <>
+    <Show when={!p.both}><G l="Sketch" h="sketchplane"><B big i="sketch" l="New Sketch" run={() => { pick3(null); setPlanePick(true); }} title="Start a modelled solid beside the section: click a plane at the origin, sketch, then Extrude" /></G></Show>
+    <G l="Section" h="solid"><B big i="sketchout" l="Edit Section" run={() => setPlane("xy")} title="Change the outline the solid is extruded or turned from: the section, square on" />
+      <S><B i="extrude" l="Extrude or Revolve…" run={card} title="How far the section is extruded, or the angle it is turned through: the model's card" />
+        <B i="solid" l="3D View" run={() => setPlane("3d")} title="Back to the solid in 3D" /></S>
+      <Show when={p.both}><S><B i="rect" l="Shapes" dd={e => openMenu(e, [{ label: "Rectangle", run: () => C.tool("rect") }, { label: "Circle", run: () => C.tool("circle") }, { label: "Polygon", run: () => C.tool("poly") }, { label: "Rectangular Hole", run: () => C.tool("hrect") }, { label: "Round Hole", run: () => C.tool("hcircle") }, "-", { label: "Slot…", run: () => K.makeShape("slot") }, { label: "Rounded Rectangle…", run: () => K.makeShape("rounded") }, { label: "Regular Polygon…", run: () => K.makeShape("polygon") }])} title="Draw the section's shapes and holes" />
+        <B i="union" l="Section Tools" dd={e => openMenu(e, [{ label: "Union", run: () => K.combine("union") }, { label: "Subtract", run: () => K.combine("subtract") }, { label: "Intersect", run: () => K.combine("intersect") }, "-", { label: "Round Corners…", run: () => K.corners(true) }, { label: "Bevel Corners…", run: () => K.corners(false) }, { label: "Offset…", run: K.offset }, { label: "Linear Pattern…", run: () => K.pattern(false) }, { label: "Circular Pattern…", run: () => K.pattern(true) }])} title="Combine the section's shapes, round or bevel corners, offset, pattern" /></S></Show></G>
+    <Show when={!p.both}><SketchDraw /></Show>
+    <Show when={!p.both}><SolidImport /></Show>
+  </>;
+};
 
 export const Ribbon = () => {
   const m = () => model();
@@ -346,7 +366,9 @@ export const Ribbon = () => {
       <Show when={tab() === "geometry"}>
         <Show when={activeSketch()}><G l="Sketch" h="sketchplane"><B big i="sketchtab" l="Back to the Sketch" run={() => setTab("sketch")} title="A sketch is open: its tools are on Sketch Tools › Sketch (Finish Sketch there, or Cancel)" /></G></Show>
         <Show when={frame()} fallback={<>
-          <Show when={isSolidA(m()?.analysis) && !m()?.parts?.length}><CadSolidGroups /></Show>
+          {/* 0.11.15: only the tools the solid's kind takes: a modelled solid its features, a solid swept from a section its section tools (both: the section in one group). */}
+          <Show when={isSolidA(m()?.analysis) && !m()?.parts?.length && modelled()}><CadSolidGroups /></Show>
+          <Show when={isSolidA(m()?.analysis) && !m()?.parts?.length && swept()}><SweptGroups both={modelled()} /></Show>
           <Show when={isSolidA(m()?.analysis) && m()?.parts?.length}>
             <G l="Features" h="modelling"><B big i="extrude" l="Extrude" run={() => Mo().then(k => k.editSweep())} title="Extrude or revolve the selected part, with a preview: how far, and which way" />
               <S><T i="hole3" l="Hole" t="hole3" title="Click a part's front or back face: a round hole right through it" /><T i="fillet" l="Fillet" t="fillet3" title="Click a part near an edge along its depth: the edge is rounded" /><T i="chamfer" l="Chamfer" t="chamfer3" title="Click a part near an edge along its depth: the edge is bevelled" /></S>
@@ -356,7 +378,7 @@ export const Ribbon = () => {
             <G l="Arrange" h="modelling"><S><B i="moveparts" l="Move or Copy…" run={() => Mo().then(k => k.moveParts())} title="Move the selected parts, or copy them in a row" /><B i="turnparts" l="Turn or Pattern…" run={() => Mo().then(k => k.turnParts())} title="Turn the selected parts about an axis, or copy them round it" /><B i="mirror" l="Mirror…" run={() => Mo().then(k => k.mirrorParts())} title="Mirror the selected parts in a plane" /></S></G>
           </Show>
           <Show when={!isSolidA(m()?.analysis) && !activeSketch()}><G l="Sketcher" h="sketchplane"><B big i="sketchout" l="Sketch the Outline" run={() => import("./cad").then(k => k.openOutline())} title="Draw the part's outline and holes with the sketcher: dimensions, constraints, sizes typed as you draw. Finish Sketch makes them the part (supports and loads follow their edges)" /></G></Show>
-          <Show when={!(isSolidA(m()?.analysis) && (m()?.parts?.length || !m()?.shapes.length)) && !activeSketch()}><SketchDraw /></Show>
+          <Show when={!isSolidA(m()?.analysis) && !activeSketch()}><SketchDraw /></Show>
           <Show when={!activeSketch() && isSolidA(m()?.analysis) && !!m()?.parts?.length}><SolidImport /></Show>
           <Show when={!activeSketch() && !isSolidA(m()?.analysis)}><G l="Import" h="import"><B big i="dxf" l="DXF" run={K.importDxf} title="Import a section drawn in CAD (ASCII DXF): its closed outlines become shapes and holes" /><B big i="importmesh" l="Mesh" dd={(e: MouseEvent) => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); openMenu({ x: r.left, y: r.bottom + 2 }, [["Coordinates in millimetres", 1e-3], ["Coordinates in metres", 1], ["Coordinates in inches", 0.0254]].map(([l, u]) => ({ label: `${l} (.msh, .inp)…`, run: () => C.importMesh(u as number) }))); }} title="A part of any shape: a tetrahedral mesh from a mesher (Gmsh .msh, CalculiX-format .inp), as a new 3D solid" /></G></Show>
         </>}>
@@ -366,24 +388,24 @@ export const Ribbon = () => {
               dd={e => openMenu(e, [...([["On the ground (XY)", "XY"], ["On the front (XZ)", "XZ"], ["On the side (YZ)", "YZ"]] as const).map(([l, pl]) => ({ label: l, run: () => { pick3(null); newSketch(pl); } })),
                 ...(cad()?.planes ?? []).map(({ name: n }) => ({ label: `On ${n}`, run: () => { pick3(null); newSketch({ named: n }); } }))])} />
             <B big i="grid" l="Levels" run={() => import("./solidtools").then(k => k.levelsDialog())} title="Levels (a plane at each floor to sketch its beams on) and a grid of column lines on the ground" />
-            <S><B i="asbeam" l="Lines become Beams" on={!memberTruss()} run={() => setMemberTruss(false)} /><B i="astruss" l="Lines become Truss Bars" on={memberTruss()} run={() => setMemberTruss(true)} /><B i="toplates" l="Closed Shapes become Plates" on={memberPlates()} run={() => setMemberPlates(!memberPlates())} title="A closed outline drawn on its own (a rectangle, polygon or circle, its corners touching nothing else) becomes a plate (a slab or wall), not members round it" /></S><S><B i="planesketch" l="Members & Plates" run={() => import("./sketchmode").then(k => k.newSketch())} title="Pick a plane and draw members and plates on it one by one (the plane sketch of 0.6.2)" /></S></G></Show>
+            <S><B i="asbeam" l="Lines become Beams" on={!memberTruss()} run={() => setMemberTruss(false)} /><B i="astruss" l="Lines become Truss Bars" on={memberTruss()} run={() => setMemberTruss(true)} /><B i="toplates" l="Closed Shapes become Plates" on={memberPlates()} run={() => setMemberPlates(!memberPlates())} title="A closed outline drawn on its own (a rectangle, polygon or circle, its corners touching nothing else) becomes a plate (a slab or wall), not members round it" /></S></G></Show>
           <Show when={!activeSketch()}>
-          <G l="Draw" h="members"><T big i="beam" l="Beam" t="beam" title="Draw beams: click two points; it continues from the last" /><T big i="truss" l="Truss Bar" t="truss" /><S><T i="node" l="Node" t="node" /><B i="nodeat" l="Node at…" run={() => D.nodeAt()} /></S></G>
+          <G l="Draw" h="members"><T big i="beam" l="Beam" t="beam" title="Draw beams: click two points; it continues from the last" /><T big i="truss" l="Truss Bar" t="truss" /><S><T i="node" l="Node" t="node" /><B i="nodeat" l="Node at…" run={() => D.nodeAt()} /><Show when={sp()}><B i="planesketch" l="Members & Plates" run={() => import("./sketchmode").then(k => k.newSketch())} title="Pick a plane and draw members and plates on it one by one (the plane sketch of 0.6.2)" /></Show></S></G>
           <G l="Edit" h="members"><B big i="splitm" l="Split" run={() => import("./frameedit").then(k => k.splitDialog())} title="Split the selected members into equal pieces, or at a distance; their loads go with the pieces" />
             <S><B i="reversem" l="Reverse" run={() => import("./frameedit").then(k => k.reverseMembers())} title="Turn the selected members end for end; hinges, offsets and loads follow" /><B i="mergem" l="Merge Members" run={() => import("./frameedit").then(k => k.mergeMembers())} title="Join two selected members in line into one" /><B i="mergen" l="Merge Nodes…" run={() => import("./frameedit").then(k => k.mergeNodesDialog())} title="Make nodes closer than a tolerance into one" /></S></G>
           <G l="Design Members" h="members"><B big i="designmember" l="Form Design Member" run={() => import("./design").then(k => k.formDesignMember())} title="Join the selected members, end to end in a straight line, into one beam or column to check" />
             <S><B i="checks" l="Mechanics Checks" run={() => import("./design").then(k => k.checksDialog())} title="Stress against yield, the Euler load and deflection of every design member, with the formulas and values; from mechanics, not a design code (also on Result Tools › Results)" />
               <B i="drift" l="Storey Drift" run={() => import("./design").then(k => k.checksDialog("drift"))} title="Each storey's movement against the one below, over its height, against your limit" />
               <B i="probe" l="Values Along" run={() => import("./design").then(k => k.valuesDialog())} off={!(m()?.design_members ?? []).length} title="Axial force, shear, moment and deflection at any distance along a design member, both sides of a jump" /></S></G>
-          <Show when={sp()}><G l="Orientation" h="space"><B big i="orient" l="Orientation" run={() => import("./frameedit").then(k => k.orientDialog())} title="Turn the selected members' sections about their own axes: to an angle, or so the depth faces a point or a direction" />
+          <Show when={sp()}><G l="3D" h="space"><B big i="orient" l="Orientation" run={() => import("./frameedit").then(k => k.orientDialog())} title="Turn the selected members' sections about their own axes: to an angle, or so the depth faces a point or a direction" />
+            <B big i="repeat" l="Repeat" run={() => D.repeat()} title="Copy the selected members along the depth and join the copies (bays of a building)" />
             <S><B i="localaxes" l="Local Axes" on={localAxes()} run={() => setLocalAxes(!localAxes())} title="Draw each member's local axes: x along it, y the section's depth, z" /></S></G></Show>
           <Show when={sp() && onPlane()}><FramePlates /></Show>
-          <Show when={sp()}><G l="3D" h="space"><B big i="repeat" l="Repeat" run={() => D.repeat()} title="Copy the selected members along the depth and join the copies (bays of a building)" /></G></Show>
-          <G l="Tables" h="tables"><B big i="table" l="Nodes & Members" run={() => import("./console").then(k => k.showTables())} title="The nodes and members in tables under the view: type into them, and click a row to pick it" />
-            <S><B i="paste" l="Paste from a Sheet" run={() => import("./tables").then(k => k.pasteSheet())} title="Add the nodes or members copied from a spreadsheet: x, y (z) for a node; x, y to x, y for a member; or two node numbers such as N1 and N2" /></S></G>
+          <G l="Tables" h="tables"><S><B i="table" l="Nodes & Members" run={() => import("./console").then(k => k.showTables())} title="The nodes and members in tables under the view: type into them, and click a row to pick it" />
+            <B i="paste" l="Paste from a Sheet" run={() => import("./tables").then(k => k.pasteSheet())} title="Add the nodes or members copied from a spreadsheet: x, y (z) for a node; x, y to x, y for a member; or two node numbers such as N1 and N2" /></S></G>
           </Show>
         </Show>
-        <Show when={!activeSketch() && !isSolidA(m()?.analysis)}><G l="Snap" h="snap"><S><label class="chk"><input type="checkbox" checked={opts().snap} onChange={e => setOpts({ ...opts(), snap: e.currentTarget.checked })} />Snap to grid</label><label class="chk"><input type="checkbox" checked={opts().grid} onChange={e => setOpts({ ...opts(), grid: e.currentTarget.checked })} />Show grid</label></S></G></Show>
+        <Show when={!activeSketch() && !isSolidA(m()?.analysis) && !sp()}><G l="Snap" h="snap"><S><label class="chk"><input type="checkbox" checked={opts().snap} onChange={e => setOpts({ ...opts(), snap: e.currentTarget.checked })} />Snap to grid</label><label class="chk"><input type="checkbox" checked={opts().grid} onChange={e => setOpts({ ...opts(), grid: e.currentTarget.checked })} />Show grid</label></S></G></Show>
       </Show>
       <Show when={tab() === "mesh"}>
         <Show when={hasSolids()}>
@@ -408,8 +430,8 @@ export const Ribbon = () => {
           <G l="Loads" h="loads"><T big i="force" l="Force" t="load:force" />
             <Show when={frame()} fallback={<S><T i="pressure" l="Pressure" t="load:pressure" /><T i="edgeforce" l={solid3() ? "Face Force" : "Edge Force"} t="load:traction" /><Show when={solid3()}><T i="settle" l="Move a Face" t="load:settlement" title="Move a face by a set amount (a crusher's platen, a pull test); with a crushing step the force it takes is drawn against the movement" /><T i="remote" l="Remote Force" t="load:remote" title="A force and moment acting at a point off the face (a pin, a coupling, a load on an arm), carried onto the face you click" /></Show><Show when={["axi", "strain"].includes(m()?.analysis ?? "")}><T i="settle" l="Move an Edge" t="load:settlement" title="Move an edge by a set amount (a crusher's platen): with a crushing step in time the part folds, and the force it takes is drawn against the movement" /></Show><Show when={m()?.analysis !== "axi" && !solid3()}><T i="pin" l="Pin Load" t="load:bearing" title="Pin Load: click a hole's edge; the pin presses on the side it pushes into" /></Show><B i="gravity" l="Gravity" run={() => C.body("gravity")} /></S>}>
               <T big i="dist" l="Distributed" t="load:dist" /><S><T i="moment" l="Moment" t="load:moment" /><B i="gravity" l="Self-weight" run={() => C.body("gravity")} /><T i="settle" l="Settlement" t="load:settlement" title="Move a support: click a supported node; set how far in the Inspector" /></S><S><T i="memberpoint" l="Point on Member" t="load:concentrated" title="A force at a point along a member: click the member where it acts; set the place and size in the Inspector" /><T i="memberpart" l="Part of Member" t="load:patch" title="A distributed load over part of a member, even or tapering, per length of the member or of its projection: click the member" /></S><S><T i="mass" l="Mass" t="load:mass" title="A mass at a node, for natural frequencies and dynamics (in every load case; no weight in a static solve)" /><Show when={sp()}><T i="platepress" l="Plate Pressure" t="load:platepressure" title="Pressure on a plate: click inside it (positive pushes a floor down)" /></Show></S></Show></G>
-            <Show when={solid3() && !!m()?.volume}><G l="Reference Points" h="refpoints"><T big i="refpoint" l="Reference Point" t="ref:rigid" title="Click a face: a point at its middle, tied to it rigidly (change it in the Inspector), to load, hold, spring or weigh the face through" />
-              <S><T i="refdist" l="Distributing Point" t="ref:distributing" title="Click a face: a point whose force and moment are spread over the face, which stays free to deform" /><B i="damper" l="Spring or Damper" run={() => import("./setup").then(k => k.springDialog())} title="A spring and dashpot from a reference point to the ground, or between two reference points" /><B i="pointmass" l="Point Mass" run={() => import("./setup").then(k => k.massDialog())} title="A mass on a reference point: inertia in natural frequencies, weight under gravity" /></S><S><B i="beampoint" l="Beam to a Point" run={() => import("./joints").then(k => k.beamDialog())} title="A beam from a reference point on the solid to a free point" /></S></G></Show>
+            <Show when={solid3() && !!m()?.volume}><G l="Reference Points" h="refpoints"><S><T i="refpoint" l="Reference Point" t="ref:rigid" title="Click a face: a point at its middle, tied to it rigidly (change it in the Inspector), to load, hold, spring or weigh the face through" />
+              <T i="refdist" l="Distributing Point" t="ref:distributing" title="Click a face: a point whose force and moment are spread over the face, which stays free to deform" /><B i="beampoint" l="Beam to a Point" run={() => import("./joints").then(k => k.beamDialog())} title="A beam from a reference point on the solid to a free point" /></S><S><B i="damper" l="Spring or Damper" run={() => import("./setup").then(k => k.springDialog())} title="A spring and dashpot from a reference point to the ground, or between two reference points" /><B i="pointmass" l="Point Mass" run={() => import("./setup").then(k => k.massDialog())} title="A mass on a reference point: inertia in natural frequencies, weight under gravity" /></S></G></Show>
             <Show when={solid3() && !!m()?.volume}><G l="In Time" h="explicit"><B big i="up" l="Velocity" run={() => C.body("velocity")} dd={e => openMenu(e, [{ label: "The whole solid starts moving", run: () => C.body("velocity") }, { label: "A face starts moving (click it)…", run: () => C.tool("load:velocity") }])} title="A starting velocity for explicit dynamics (elastic): the whole solid, or a face (▾)" /></G></Show>
             <Show when={solid3()}><G l="Interactions" h="contact"><B big i="contact" l="Contact" off={(cad()?.bodies.length ?? 0) < 2} run={() => import("./solidtools").then(k => k.contactDialog())} title={`Let two touching solids press and slide on each other (with friction) instead of being joined${(cad()?.bodies.length ?? 0) < 2 ? " (needs two solids)" : ""}${(m()?.contacts?.length ?? 0) ? `; ${m()!.contacts!.length} so far` : ""}`} /></G></Show>
         </Show>
@@ -417,8 +439,8 @@ export const Ribbon = () => {
           <G l="Heat" h="heat"><T big i="temp" l="Temperature" t="sup:temperature" /><S><T i="flux" l="Heat Flux" t="load:flux" /><T i="convection" l="Convection" t="load:convection" /><B i="heatgen" l="Heat Generation" run={() => C.body("heat")} /></S></G>
         </Show>
         <Show when={!frame()}><G l="Electric" h="electric"><T big i="volt" l="Voltage" t="sup:voltage" /><S><T i="current" l="Current" t="load:current" /><T i="charge" l="Charge" t="load:charge" /><B i="chargeden" l="Charge Density" run={() => C.body("charge")} /></S></G></Show>
-        <Show when={!heat() && !isSwept(m())}><G l="Thermal" h="thermal"><B big i="tchange" l="Temperature Change" run={() => C.body("warming")} title="A uniform change of temperature: thermal stress" />
-          <Show when={!frame()}><S><T i="tedge" l={solid3() ? "Face Temperature" : "Edge Temperature"} t="sup:temperature" title="Hold an edge at a temperature; the temperatures inside are solved first, then the thermal stress" /><T i="convection" l="Convection" t="load:convection" /></S></Show></G></Show>
+        <Show when={!heat() && !isSwept(m())}><G l="Thermal" h="thermal"><Show when={!frame()} fallback={<B big i="tchange" l="Temperature Change" run={() => C.body("warming")} title="A uniform change of temperature: thermal stress" />}><S><B i="tchange" l="Temperature Change" run={() => C.body("warming")} title="A uniform change of temperature: thermal stress" />
+          <T i="tedge" l={solid3() ? "Face Temperature" : "Edge Temperature"} t="sup:temperature" title="Hold an edge at a temperature; the temperatures inside are solved first, then the thermal stress" /><T i="convection" l="Convection" t="load:convection" /></S></Show></G></Show>
         <G l="Load Cases" h="cases"><S><CasePicker /><B i="cases" l="Cases and Combinations…" run={casesDialog} title="Name the load cases and give each combination its factors" /><B i="combogen" l="Combinations by Rule…" off={!m()?.cases?.length} run={() => import("./cases").then(k => k.combosByRule())} title="Make the combinations from the load cases: each variable case leading in turn, with your factors" /></S></G>
       </Show>
       <Show when={tab() === "properties"}>
@@ -456,7 +478,7 @@ export const Ribbon = () => {
           <S><B i="assignsec" l="Section ▾" dd={e => openMenu(e, (m()?.sections ?? []).map(x => ({ label: x.name, run: () => formatMembers(() => ({ section: x.id })) })))} /><B i="assign" l="Material ▾" dd={e => openMenu(e, (m()?.materials ?? []).map(x => ({ label: x.name, run: () => formatMembers(() => ({ material: x.id })) })))} /></S></G></Show>
       </Show>
       <Show when={tab() === "help"}>
-        <G l="Learn"><B big i="start" l="Getting Started" run={() => D.gettingStarted()} /><B big i="glossary" l="Glossary" run={() => D.glossary()} /><B big i="help" l="What Is This Tool?" dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); helpTopics().then(all => openMenu({ x: r.left, y: r.bottom + 2 }, all.map(([k, h]) => ({ label: h.t, run: () => helpCard(k) })))); }} /><B big i="keys" l="Shortcuts" run={() => D.shortcuts()} /><B big i="search" l="Tell Me" run={palette} /><B big i="hints" l="Show Hints Again" run={() => import("./hint").then(k => { k.showHintsAgain(); toast("The hint cards will show again where they apply.", true); })} title="Bring back the hint cards closed with Don't show again" /></G>
+        <G l="Learn"><B big i="start" l="Getting Started" run={() => D.gettingStarted()} /><B big i="glossary" l="Glossary" run={() => D.glossary()} /><B big i="help" l="What Is This Tool?" dd={e => { const r = (e.currentTarget as HTMLElement).getBoundingClientRect(); helpTopics().then(all => openMenu({ x: r.left, y: r.bottom + 2 }, all.map(([k, h]) => ({ label: h.t, run: () => helpCard(k) })))); }} /><B big i="keys" l="Shortcuts" run={() => D.shortcuts()} /><B big i="search" l="Tell Me" run={palette} /></G>
         <G l="Trust"><B big i="verify" l="Verification" run={() => D.verification()} /></G>
         <G l="Automate"><B big i="cli" l="Command Line" run={() => D.cliHelp()} title="Datum Mesh without its window: the command line, scripts and AI agents (MCP)" /><B big i="python" l="Python" run={() => import("./console").then(k => k.showTab("python"))} title="Drive Datum Mesh from your own Python scripts (in the bottom panel)" /></G>
         <G l="Datum Mesh on GitHub"><B big i="github" l="GitHub" run={() => call("open_url", { url: GH })} /><B big i="tag" l="Releases" run={() => call("open_url", { url: `${GH}/releases` })} /><B big i="bug" l="Report an Issue" run={() => call("open_url", { url: `${GH}/issues/new` })} /></G>
