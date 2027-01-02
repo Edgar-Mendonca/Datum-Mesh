@@ -1807,5 +1807,5 @@ img.rbview { max-width: 100%; height: auto; border: 1px solid #d5dde3; }
 .console > header > .cchev { font-size: 15px; }
 .cdot { border-radius: 0; }
 /* 0.11.15: the status bar keeps one line at 1280 px: words shorten, buttons and badges do not wrap. */
-.status > span:not(.pbtns):not(.sbadges):not(.grow) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.status .pbtns, .status .sbadges, .status .pbtn, .status > button { flex: none; white-space: nowrap; }
+.status > span:not(.pbtns):not(.sbadges):not(.grow):not(.zoomv) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.status .pbtns, .status .sbadges, .status .pbtn, .status .zoomv, .status > button { flex: none; white-space: nowrap; }
