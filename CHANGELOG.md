@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.11.15 — 2027-01-02
+
+A simpler window: fewer tabs, tool tabs that appear when they are needed, one way to move through the steps, no pop-ups over the model, and the family's square look.
+
+- **Eight main tabs** instead of up to thirteen: Home, Geometry, Materials, Loads (Temperatures & Heat for heat models), Mesh, Analysis, View, Help. Assembly became the Parts group on Geometry (New Part, Standard Parts, Assembly ▾), Interactions a group on Loads, and the Tools tab went: the materials library and sections to Materials, Verification and Python to Help, Options to File. Each tab shows only what the model takes: a solid swept from a section gets its section tools, a modelled solid its feature tools (Geometry of a swept solid: 17 groups to 8). Nothing folds at 1440 px; at 1280 px at most two groups on three tabs. Every command is still there: a UI check walks the ribbon against the list of the old one.
+- **Tool tabs.** RESULT TOOLS (Results, Animate) appear on the right once there are results; SKETCH TOOLS (Sketch) while a sketch is open, with Finish and Cancel last.
+- **Animation in the ribbon.** The floating Animation panel is gone: Result Tools › Animate has Play, Pause, To the Start, Loop, Speed, a slider for the moment (the load, an increment, a time, a mode's swing), Deformed Shape and Shape Scale; the legend says where the animation stands ("▶ 49 % of the load").
+- **One linked step rail.** The six steps only; a step opens its ribbon tab and its part of the tree, and a tab lights its step. Results is dimmed until there are results. The rail's Tools, the tree's Model/Results tabs and the column of small icons beside the view are gone (their commands are on the ribbon, in File, the status bar and Ctrl+K).
+- **The line above the view.** Where you are (model › item) and the next step with one button ("Next: add a support  LOADS →", "Next: Solve (F5)"); after a solve the balance and safety factor; while sketching the dimensions and degrees of freedom left, with Finish Sketch. It replaces the pop-up hints.
+- **View toolbar** at the bottom centre, square, that nothing covers: Select, Rotate, Pan, Zoom (what a left-button drag does), Fit, Iso, Front, Top, Right, Section, Edges.
+- **Legend header**: the result, its unit, the step and case, so a screenshot explains itself; the result picker and other controls below the colour scale.
+- **Max and min markers**: square markers on 3D solids and 2D parts at the points the tree lists, with their values; click one for its node and coordinates; a box on the legend hides them.
+- **The bottom panel in the status bar**: Messages (with a count of new warnings), Solver, Log, Mesh stats or Tables, Jobs and Python are buttons; the panel opens for a solve that takes a while and folds away when it ends.
+- **Icons**: one picture per command (117 new), in the Petrol accent; square corners on the ribbon, tabs, menus, badges, toolbar, markers and cards.
+- **Planned features**: items that are built no longer show as planned, and no badge names a release that is already out.
+
+Fixed while testing: Measure, Shell and Draft had other commands' pictures; Display Groups and Report Builder were built but still listed as planned; a clicked tab kept a focus ring; the status bar wrapped at 1280 px; the properties card could cover the view toolbar; the memory readout was cut short after a solve.
+
+Not built or not verified: markers on frames (the engine does not report extreme points for them); a Zoom drag in 2D; the mouse modes were checked by which button is on, not by dragging in the real app; the dark theme of the new frame; a moment line for the natural-modes bar.
+
 ## 0.11.14 — 2027-01-01
 
 A new Home page, laid out like the other Datum apps, with every example shown as a picture of its solved result; and the memory the program uses, in the status bar.

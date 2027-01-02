@@ -38,6 +38,7 @@
     }
   ],
   "highlights": [
+    "0.11.15: a simpler window: eight main tabs, Result Tools and Sketch Tools that appear when needed, animation in the ribbon, one linked step rail, the next step shown above the view, max and min marked on the model",
     "0.11.14: a new Home page with every example shown as a picture of its solved result, filters by kind, and memory use in the status bar",
     "0.11.13: current flow, electrostatics and Joule heating, and our own Booleans: union, subtract, intersect and split (the fifth stage of our own geometry engine)",
     "0.11.12: a job queue that runs analyses while you work, Python to drive the program, and our own first features: extrude, revolve, holes, patterns and the timeline (the fourth stage of our own geometry engine)",
@@ -93,17 +94,9 @@
   ],
   "roadmap": [
     {
-      "v": "0.11.15",
-      "title": "A simpler window",
-      "when": "Next",
-      "items": [
-        "0.11.15 Eight main tabs, Result Tools and Sketch Tools that appear when needed, animation in the ribbon, one linked step rail, the next step shown above the view, max and min marked on the model, the family's icons"
-      ]
-    },
-    {
       "v": "0.11.16–0.12.0",
       "title": "More physics, and our own geometry engine by default",
-      "when": "After",
+      "when": "Next",
       "items": [
         "0.11.16 Acoustics, piezoelectrics; fillets, chamfers, shell, draft (G6)",
         "0.11.17 Explicit dynamics; STEP import (G7)",
