@@ -1,6 +1,6 @@
 # Datum Mesh side by side with CalculiX
 
-The same mesh, material, supports and loads solved by Datum Mesh 0.11.13 and by CalculiX (This is Version 2.21), an open solver run as a separate program for this check only. The CalculiX input is written from the mesh: pressures as CalculiX face loads, an edge force split 1/6, 2/3, 1/6 on each quadratic edge, so Datum Mesh's own load vectors are checked too. "Difference" is the largest difference of the movement at any node over the largest movement (for frequencies, the relative difference). Written by `cargo test -p datum-core --lib ccx -- --ignored` (`crates/core/src/ccx.rs`). SI units.
+The same mesh, material, supports and loads solved by Datum Mesh 0.11.14 and by CalculiX (This is Version 2.21), an open solver run as a separate program for this check only. The CalculiX input is written from the mesh: pressures as CalculiX face loads, an edge force split 1/6, 2/3, 1/6 on each quadratic edge, so Datum Mesh's own load vectors are checked too. "Difference" is the largest difference of the movement at any node over the largest movement (for frequencies, the relative difference). Written by `cargo test -p datum-core --lib ccx -- --ignored` (`crates/core/src/ccx.rs`). SI units.
 
 | Case | Quantity | Datum Mesh | CalculiX | Difference |
 | --- | --- | --- | --- | --- |
