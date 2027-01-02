@@ -205,7 +205,8 @@ export const TitleBar = (p: { update: string | null }) => (
       <Show when={p.update}><button class="upd" onClick={() => setBackstage("about")}>Update {p.update} available</button></Show>
       <button class="theme" title="Theme: Auto follows Windows" onClick={() => setTheme(theme() === "auto" ? "light" : theme() === "light" ? "dark" : "auto")}>Theme · {theme()}</button>
     </div>
-    <nav class="tabs">
+    {/* A tab clicked with the mouse takes no focus (the real app drew a ring round it); the keyboard still reaches every tab. */}
+    <nav class="tabs" onMouseDown={e => { if ((e.target as HTMLElement).closest("button")) e.preventDefault(); }}>
       <button class="file" onClick={() => setBackstage("home")}>File</button>
       {/* 0.11.15 (the mock-ups the user approved): eight main tabs; the rest are tool tabs on the right, shown while they apply. */}
       <For each={MAIN_TABS()}>{([k, l]) => <button data-tab={k} classList={{ on: tab() === k }} onClick={() => setTab(k)}>{l}</button>}</For>
