@@ -2,13 +2,13 @@
 // solved, the deflected shape coloured by a result, with a probe that reads the values under the
 // pointer. Turn with the left button, pan with the right, zoom with the wheel. Clicking picks
 // nodes and members (and places supports and loads); drawing happens on a working plane.
-import { sectionsOn, isShown, planesAsked, localAxes, openMenu } from "./store";
-import { Hint } from "./hint";
+import { sectionsOn, isShown, planesAsked, localAxes, openMenu, marksOn, setMarkPick } from "./store";
+import { MarkCard, ModeIcon } from "./viewline";
 import { Icon } from "./ui";
 import type { SectionShape } from "./api";
 import { SketchCanvas } from "./sketchsheet";
 import type { CadScene } from "./cad";
-import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, pick3, setMeshOld, exploded } from "./cad";
+import { cad, activeSketch, newSketch, cad3Tool, cad3Click, CadHit, sheetView, planePick, setPlanePick, turnBack, setMeshOld, exploded } from "./cad";
 import { Timeline, bodyMenu } from "./history";
 import { showMesh, geoMesh, meshSolids } from "./study";
 import { ExtrudePanel, extrudePanel, bodyKey, changePanel, toggleRegion, usedRegions, showSize } from "./extrude";
@@ -20,9 +20,9 @@ import { LineSegmentsGeometry } from "three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 import { Model, SpaceMember, Target, clean, isSolidA, solidDisp, invoke, setFaces } from "./api";
 import { solved, sketch, sketchPick, setSketchPick, model, sel, setSel, tool, setTool, act, spaceRes, stale, show, themeTick, opts, toast, setEdgeSel, modes, modeOn, modeSel, phase, solidRes, shownLoad } from "./store";
-import { palette, nb, curField, rangeOf, outsideGrey, GREY, solidMask, shownVals } from "./parts";
+import { palette, nb, curField, rangeOf, outsideGrey, GREY, solidMask, shownVals, extremes } from "./parts";
 import { outline, edgePts, inside } from "./geom";
-import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember, popShown } from "./panels";
+import { defaultLoad, defaultSupport, MEMBER_ONLY, placeOnMember } from "./panels";
 import { fmt, unit } from "./units";
 import { scale, pan } from "./canvas";
 import { sketchFrame, placeOn } from "./sketchmode";
@@ -74,14 +74,12 @@ export const View3D = () => {
   const store = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* private window: not kept */ } return null; };
   const [vstyle, setVstyle] = createSignal<string>(store("datum.vstyle") ?? "edges");
   const [vcut, setVcut] = createSignal<"" | "x" | "y" | "z">("");
-  const [qpos, setQpos] = createSignal<{ x: number; y: number } | null>((() => { try { return JSON.parse(store("datum.qbar") ?? "null"); } catch { return null; } })());
-  const [qhide, setQhide] = createSignal(store("datum.qhide") === "1");
+  /** 0.11.15: what the left button's drag does: select (no turning), rotate, pan or zoom. */
+  const [vmode, setVmode] = createSignal<"select" | "rotate" | "pan" | "zoom">("rotate");
+  /** Bumped after each frame is drawn, so the markers follow the camera. */
+  const [camTick, setCamTick] = createSignal(0);
   let cutPlane: THREE.Plane | null = null;
-  let qdrag: { dx: number; dy: number; w: number; h: number; hr: DOMRect } | null = null;
-  // 0.10.20 (the user: the card did not open properly): docked on the right, the bar steps to the
-  // left of the properties card while the card is open, so the card keeps its full height.
-  createEffect(() => document.documentElement.classList.toggle("qdock", isSolidA(model()?.analysis) && !activeSketch() && !qhide() && !qpos() && popShown()));
-  onCleanup(() => document.documentElement.classList.remove("qdock"));
+  createEffect(() => { const m = vmode(); if (!controls) return; controls.mouseButtons.LEFT = m === "select" ? (null as unknown as THREE.MOUSE) : m === "pan" ? THREE.MOUSE.PAN : m === "zoom" ? THREE.MOUSE.DOLLY : THREE.MOUSE.ROTATE; });
   /** The view bar's style and cut, put on what is drawn (before each frame; cheap when nothing changes). */
   const viewLook = () => {
     const st = vstyle();
@@ -135,7 +133,7 @@ export const View3D = () => {
   const lineMats: LineMaterial[] = [];
   const size = () => [host?.clientWidth || 1, host?.clientHeight || 1];
   let frame = 0;
-  const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; camera.updateMatrixWorld(); gizmo(); adaptFloor(); viewLook(); renderer.render(scene, cam()); }); };
+  const draw = () => { if (frame) return; frame = requestAnimationFrame(() => { frame = 0; camera.updateMatrixWorld(); gizmo(); adaptFloor(); viewLook(); renderer.render(scene, cam()); setCamTick(t => t + 1); }); };
 
   // The stage (0.6.1): a floor grid fixed in size, fading into the distance, the axes (Z up, as
   // shown: red X, green Y, blue Z) and, while nothing is drawn or a plane is to be picked, the
@@ -1395,11 +1393,9 @@ export const View3D = () => {
       <Show when={isSolidA(model()?.analysis) && !activeSketch()}><Timeline /></Show>
       <Show when={isSolidA(model()?.analysis) && !activeSketch()}><ExtrudePanel /></Show>
       <Show when={activeSketch()}><div class="cadover" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onPointerMove={e => e.stopPropagation()}><SketchCanvas /></div></Show>
-      <Show when={isSolidA(model()?.analysis) && !model()?.shapes.length && !model()?.volume && !model()?.parts?.length && !cad()?.sketches.length && !cad()?.bodies.length && !planePick()}><Hint id="build-part" title="Build a part">Click one of the three planes at the origin and choose New Sketch: the view turns to face it. Draw a closed shape (shapes inside it become holes), then Finish Sketch and extrude it.</Hint></Show>
       <Show when={planePick()}><div class="pickplane" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}><b>New Sketch</b><span>Click a plane at the origin or a flat face of a solid, or</span>
         <For each={[["XY", "Floor (XY)"], ["XZ", "Front (XZ)"], ["YZ", "Side (YZ)"]] as const}>{([k, l]) => <button class="btn sm" onClick={() => { setPlanePick(false); newSketch(k); }}>{l}</button>}</For>
         <button class="btn sm" onClick={() => setPlanePick(false)}>Cancel</button></div></Show>
-      <Show when={model()?.analysis === "space" && !model()?.nodes.length && !sketch() && !activeSketch() && !planePick() && !cad()?.sketches.length}><Show when={!picking()}><Hint id="draw-frame3d" title="Draw a 3D frame">New Sketch, then click one of the three planes at the origin: the view turns to it. Draw the frame with lines (and arcs), sized with dimensions as for a part; Finish Sketch makes them beams (or truss bars), joined where they meet. Sketch on the next plane for the next frame. Or draw members one by one with Beam and Truss Bar.<button class="btn pri" onClick={() => { pick3(null); setPlanePick(true); }}>New Sketch</button></Hint></Show></Show>
       <SweepPanel />
       <Show when={picking()}><div class="draw3 pickbar" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
         <b>New sketch</b><span class="muted">{model()?.parts?.length ? "Pick a plane: a square at the origin, a flat face of a part, or" : "Pick a plane: click a square at the origin, or"}</span>
@@ -1430,28 +1426,37 @@ export const View3D = () => {
           <Show when={cubeZone()}>{z => <polygon class="zone" points={z().pts}><title>{z().name}</title></polygon>}</Show>
         </svg>
       </div>
-      <div class="zoomctl"><button title="Fit the whole model in view (F)" onClick={() => fit(true)}>Fit</button></div>
-      <Show when={isSolidA(model()?.analysis) && !activeSketch()}>
-        <Show when={!qhide()} fallback={<button class="qtab" title="Show the view bar" onClick={() => { setQhide(false); store("datum.qhide", "0"); }}>View ▸</button>}>
-          <div class="qbar" style={qpos() ? { left: `${qpos()!.x}px`, top: `${qpos()!.y}px`, right: "auto", bottom: "auto" } : {}} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
-            <div class="qgrip" title="Drag to move the bar" onPointerDown={e => {
-              if ((e.target as HTMLElement).tagName === "BUTTON") return;
-              const g = e.currentTarget as HTMLElement, bar = g.parentElement!, hr = host.getBoundingClientRect(), br = bar.getBoundingClientRect();
-              qdrag = { dx: e.clientX - br.left, dy: e.clientY - br.top, w: br.width, h: br.height, hr };
-              g.setPointerCapture(e.pointerId); e.preventDefault();
-            }} onPointerMove={e => {
-              const d = qdrag; if (!d) return;
-              setQpos({ x: Math.round(Math.max(0, Math.min(d.hr.width - d.w, e.clientX - d.hr.left - d.dx))), y: Math.round(Math.max(0, Math.min(d.hr.height - d.h, e.clientY - d.hr.top - d.dy))) });
-            }} onPointerUp={() => { if (qdrag && qpos()) store("datum.qbar", JSON.stringify(qpos())); qdrag = null; }}>⋮⋮<button title="Hide the view bar (View ▸ brings it back)" onClick={() => { setQhide(true); store("datum.qhide", "1"); }}>×</button></div>
-            <button title="Fit the whole model in view (F)" onClick={() => fit(true)}><Icon n="fit" /><span>Fit</span></button>
-            <button title="The corner view of the whole model" onClick={() => fit()}><Icon n="home" /><span>Iso</span></button>
-            <button title="Look from the front" onClick={() => lookFrom([0, 0, 1])}><Icon n="vfront" /><span>Front</span></button>
-            <button title="Look from the top" onClick={() => lookFrom([0, 1, 0])}><Icon n="vtop" /><span>Top</span></button>
-            <button title="Look from the right" onClick={() => lookFrom([1, 0, 0])}><Icon n="vright" /><span>Right</span></button>
+      <MarkCard />
+      <Show when={marksOn() && !activeSketch() && !modeOn() && solidRes() && isSolidA(model()?.analysis) ? extremes(curField().key) : null}>{e => {
+        // 0.11.15: square markers at the largest and smallest values (the tree's "max … at …"), on the
+        // shape as drawn; click one for its node and where it is.
+        const r = () => solidRes()!;
+        const pos = (i: number): P3 => { const p = r().surface.nodes[i], d = solidDisp(r())[i] ?? [0, 0, 0]; return [p[0] + d[0] * solidF, p[1] + d[1] * solidF, p[2] + d[2] * solidF]; };
+        const mk = (k: "max" | "min") => { camTick(); const i = k === "max" ? e().maxI : e().minI, v = new THREE.Vector3(...pos(i)).project(cam()), [w, h] = size(); return { i, x: (v.x + 1) / 2 * w, y: (1 - v.y) / 2 * h, hid: v.z > 1 || v.z < -1, v: k === "max" ? e().max : e().min, at: k === "max" ? e().maxAt : e().minAt }; };
+        return <For each={["max", "min"] as const}>{k => <Show when={!mk(k).hid}><button class={`mmk ${k}`} data-mark={k} style={{ left: `${mk(k).x}px`, top: `${mk(k).y}px` }} title={`${k === "max" ? "Largest" : "Smallest"} ${curField().name.toLowerCase()} at surface node ${mk(k).i + 1}: click for more`}
+          onPointerDown={ev => ev.stopPropagation()} onPointerUp={ev => ev.stopPropagation()} onClick={ev => { ev.stopPropagation(); const m = mk(k); setMarkPick({ k, v: m.v, q: curField().q, what: `surface node ${m.i + 1} of ${r().surface.nodes.length.toLocaleString()}`, at: `${m.at} ${unit("coord")}`, x: m.x, y: m.y }); }}>
+          <i /><span>{k === "max" ? "Max" : "Min"} {fmt(curField().q, mk(k).v, 4)}</span></button></Show>}</For>;
+      }}</Show>
+      {/* 0.11.15 (the user): one square toolbar at the bottom centre that nothing covers: what the
+          left button's drag does, then the views, the section cut and how solids are drawn. */}
+      <Show when={!activeSketch() && !cadFacing()}>
+        <div class="vbar" role="toolbar" aria-label="The view" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
+          <button classList={{ on: vmode() === "select" }} title="Select: click to pick; dragging does not turn the view (the right button pans, the wheel zooms)" onClick={() => setVmode("select")}><Icon n="select" /><span>Select</span></button>
+          <button classList={{ on: vmode() === "rotate" }} title="Rotate: drag with the left button to turn the view; a click still picks" onClick={() => setVmode("rotate")}><ModeIcon n="rotate" /><span>Rotate</span></button>
+          <button classList={{ on: vmode() === "pan" }} title="Pan: drag with the left button to move the view" onClick={() => setVmode("pan")}><ModeIcon n="pan" /><span>Pan</span></button>
+          <button classList={{ on: vmode() === "zoom" }} title="Zoom: drag with the left button up or down to zoom (the wheel always zooms)" onClick={() => setVmode("zoom")}><ModeIcon n="zoom" /><span>Zoom</span></button>
+          <i class="vsep" />
+          <button title="Fit the whole model in view (F)" onClick={() => fit(true)}><Icon n="fit" /><span>Fit</span></button>
+          <button title="The corner view of the whole model" onClick={() => fit()}><Icon n="home" /><span>Iso</span></button>
+          <button title="Look from the front" onClick={() => lookFrom([0, 0, 1])}><Icon n="vfront" /><span>Front</span></button>
+          <button title="Look from the top" onClick={() => lookFrom([0, 1, 0])}><Icon n="vtop" /><span>Top</span></button>
+          <button title="Look from the right" onClick={() => lookFrom([1, 0, 0])}><Icon n="vright" /><span>Right</span></button>
+          <Show when={isSolidA(model()?.analysis)}>
+            <i class="vsep" />
             <button classList={{ on: !!vcut() }} title={`Section: cut the model through its middle (now ${vcut() ? `square to ${vcut().toUpperCase()}` : "off"}); click again for the next axis, then off`} onClick={() => placeCut(vcut() === "" ? "x" : vcut() === "x" ? "y" : vcut() === "y" ? "z" : "")}><Icon n="vcut" /><span>{vcut() ? `Cut ${vcut().toUpperCase()}` : "Section"}</span></button>
             <button title={`How the solids are drawn: ${VSTYLES.find(v => v[0] === vstyle())?.[1]} (click for the next)`} onClick={() => { const i = VSTYLES.findIndex(v => v[0] === vstyle()), nx = VSTYLES[(i + 1) % VSTYLES.length][0]; setVstyle(nx); store("datum.vstyle", nx); draw(); }}><Icon n="vstyle" /><span>{({ edges: "Edges", shaded: "Shaded", wire: "Wire", xray: "See-thru" } as Record<string, string>)[vstyle()]}</span></button>
-          </div>
-        </Show>
+          </Show>
+        </div>
       </Show>
     </div>
   );

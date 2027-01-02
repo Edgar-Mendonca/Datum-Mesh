@@ -1,8 +1,9 @@
-// The bottom panel (0.9.1): Messages (everything the window said, kept), the Solver monitor (the
+// The bottom panel (0.9.1; 0.11.15 folded into the status bar: its buttons there open it on a
+// tab, it opens by itself for a solve and folds away when the solve ends): Messages (everything the window said, kept), the Solver monitor (the
 // solve as it runs: load increments, Newton iterations and how far from balance each is,
 // increments cut back, time reached; Stop) and the Log (the same as plain lines, to copy).
 // The engine reports its progress (`datum_core::progress`); the shell sends it as `solver` events.
-import { For, Show, Switch, Match, createSignal, createMemo, createEffect, createRoot, JSX, lazy, Suspense } from "solid-js";
+import { For, Show, Switch, Match, createSignal, createMemo, createEffect, createRoot, lazy, Suspense } from "solid-js";
 import { notes, setNotes, note, model, results } from "./store";
 import { isFrame } from "./api";
 import { invoke, listen, num } from "./api";
@@ -20,8 +21,13 @@ export type Run = {
 const [run, setRun] = createSignal<Run | null>(null);
 export { run };
 const [lines, setLines] = createSignal<string[]>([]);
-const [tab, setTab] = createSignal<"messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python">("messages");
-const [open, setOpen] = createSignal(false);
+type Tab = "messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python";
+const [tab, setTab] = createSignal<Tab>("messages");
+const [open, setOpenRaw] = createSignal(false);
+/** 0.11.15: opened by a solve (not by you), so it folds away again when the solve ends. */
+let byRun = false;
+const setOpen = (v: boolean) => { byRun = false; setOpenRaw(v); window.dispatchEvent(new Event("resize")); };
+export { open as panelOpen };
 /** The Tables (0.10.2): loaded when first opened. */
 const FrameTables = lazy(() => import("./tables").then(k => ({ default: k.FrameTables })));
 const MeshStats = lazy(() => import("./meshstats").then(k => ({ default: k.MeshStats })));
@@ -36,7 +42,7 @@ createRoot(() => createEffect(() => { const h = (results() as { dynamic?: { kind
 /** Analysis › Model Check (0.10.3): the check's list in the panel under the view, so the items a row selects stay in sight. */
 export const showCheck = () => { setTab("check"); setOpen(true); if (height() < 260) setHeight(260); window.dispatchEvent(new Event("resize")); };
 export const showTables = () => showTab("tables");
-export const showTab = (t: string) => { setTab(t as "log"); setOpen(true); if (height() < 220) setHeight(220); window.dispatchEvent(new Event("resize")); };
+export const showTab = (t: string) => { setTab(t as Tab); setOpen(true); if (height() < 220) setHeight(220); window.dispatchEvent(new Event("resize")); };
 const store = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { /* private window */ } return null; };
 const [height, setHeight] = createSignal(Math.min(480, Math.max(120, +(store("dm.console.h") ?? 200) || 200)));
 const [seen, setSeen] = createSignal(0);
@@ -55,13 +61,15 @@ export const beginRun = (what: string) => {
   cur = { what, t0: Date.now(), t1: 0, status: "running", stage: "", target: 0, lambda: 0, it: 0, residual: NaN, resid: [], incs: [], cuts: 0, pending: 0, time: null, stopAsked: false };
   push(); note(`${what}: started`);
   clearInterval(tick); tick = window.setInterval(() => setNow(Date.now()), 250);
-  setTimeout(() => { if (cur?.status === "running" && Date.now() - cur.t0 >= 900 && !open()) { setTab("solver"); setOpen(true); } }, 1000);
+  setTimeout(() => { if (cur?.status === "running" && Date.now() - cur.t0 >= 900 && !open()) { setTab("solver"); setOpen(true); byRun = true; } }, 1000);
 };
 /** The solve ended: done, or failed with `why`. */
 export const endRun = (ok: boolean, why = "") => {
   if (!cur) return;
   cur.t1 = Date.now(); cur.status = !ok ? "failed" : cur.stopAsked ? "stopped" : "done";
   clearInterval(tick); setNow(cur.t1);
+  // Opened by the solve: folds away once it finished (a failure stays open, to read why).
+  if (byRun && cur.status !== "failed") setTimeout(() => { if (byRun && cur?.status !== "running") setOpen(false); }, 700);
   note(`${cur.what}: ${cur.status === "failed" ? `failed. ${why}` : cur.status === "stopped" ? "stopped at your request" : "finished"} after ${dur(cur.t1 - cur.t0)}`, cur.status === "failed" ? "error" : "info");
   push();
 };
@@ -144,34 +152,41 @@ const Messages = () => <Show when={notes().length} fallback={<p class="muted cem
 
 const Log = () => <div class="clog"><pre>{lines().join("\n") || "The solver's log shows here when you solve."}</pre></div>;
 
+const TABS = (): [Tab, string, string][] => {
+  const fr = isFrame(model()?.analysis), hist = (results() as { dynamic?: { kind: string } } | null)?.dynamic?.kind === "history";
+  return [["messages", "Messages", "What the window told you, kept with its time"], ["solver", "Solver monitor", "The solve as it runs: increments, iterations, balance; Stop"], ["log", "Log", "The solver's lines, to copy"],
+    ...(fr ? [["tables", "Tables", "Nodes, members and results in tables"], ["check", "Model check", "The model check's findings"]] as [Tab, string, string][] : []),
+    ...(hist ? [["graphs", "Graphs", "The time history's graphs"]] as [Tab, string, string][] : []),
+    ...(model() && !fr ? [["tables", "Mesh statistics", "How good the mesh's elements are"]] as [Tab, string, string][] : []),
+    ["jobs", "Jobs", "Solves queued to run one after another"], ["python", "Python", "Drive Datum Mesh from your own scripts"]];
+};
+const unread = createRoot(() => createMemo(() => notes().slice(seen()).filter(n => n.level !== "info").length));
+const pick = (t: Tab) => { if (open() && tab() === t) setOpen(false); else { setTab(t); setOpen(true); } if (t === "messages") setSeen(notes().length); };
+
+/** In the status bar (0.11.15): one button per tab of the bottom panel; a count of new warnings on Messages. */
+export const PanelButtons = () => <span class="pbtns" role="group" aria-label="The bottom panel">
+  <For each={TABS()}>{([k, l, t]) => <button class="pbtn" data-panel={k} classList={{ on: open() && tab() === k }} title={`${t} (the bottom panel)`} onClick={() => pick(k)}>{l === "Solver monitor" ? "Solver" : l === "Mesh statistics" ? "Mesh stats" : l}<Show when={k === "messages" && unread()}><i class="cbadge">{unread()}</i></Show><Show when={k === "solver" && run()?.status === "running"}><i class="cdot live" /></Show></button>}</For>
+</span>;
+
 export const Console = () => {
-  const unread = createMemo(() => notes().slice(seen()).filter(n => n.level !== "info").length);
-  const show = (t: "messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python") => { if (open() && tab() === t) setOpen(false); else { setTab(t); setOpen(true); } if (t === "messages") setSeen(notes().length); };
   const grip = (e: PointerEvent) => {
     const y0 = e.clientY, h0 = height(), el = e.currentTarget as HTMLElement; el.setPointerCapture(e.pointerId);
     const mv = (m: PointerEvent) => setHeight(Math.min(window.innerHeight * 0.6, Math.max(90, h0 + y0 - m.clientY)));
     const up = () => { el.removeEventListener("pointermove", mv); el.removeEventListener("pointerup", up); store("dm.console.h", String(Math.round(height()))); window.dispatchEvent(new Event("resize")); };
     el.addEventListener("pointermove", mv); el.addEventListener("pointerup", up);
   };
-  const T = (p: { t: "messages" | "solver" | "log" | "tables" | "graphs" | "check" | "jobs" | "python"; children: JSX.Element }) => <button classList={{ on: open() && tab() === p.t }} onClick={() => show(p.t)}>{p.children}</button>;
-  return <section class="console" classList={{ open: open() }} style={open() ? { height: `${height()}px` } : {}}>
-    <Show when={open()}><div class="cgrip" onPointerDown={grip} title="Drag to make the panel taller or shorter" /></Show>
+  return <Show when={open()}><section class="console open" style={{ height: `${height()}px` }}>
+    <div class="cgrip" onPointerDown={grip} title="Drag to make the panel taller or shorter" />
     <header>
-      <T t="messages">Messages<Show when={unread()}><i class="cbadge">{unread()}</i></Show></T>
-      <T t="solver">Solver monitor</T>
-      <T t="log">Log</T>
-      <Show when={isFrame(model()?.analysis)}><T t="tables">Tables</T><T t="check">Model check</T></Show>
-      <Show when={(results() as { dynamic?: { kind: string } } | null)?.dynamic?.kind === "history"}><T t="graphs">Graphs</T></Show>
-      <Show when={model() && !isFrame(model()?.analysis)}><T t="tables">Mesh statistics</T></Show>
-      <T t="jobs">Jobs</T><T t="python">Python</T>
+      <For each={TABS()}>{([k, l, t]) => <button classList={{ on: tab() === k }} title={t} onClick={() => pick(k)}>{l}<Show when={k === "messages" && unread()}><i class="cbadge">{unread()}</i></Show></button>}</For>
       <span class="grow" />
       <Show when={run()}>{r => <span class="cnow"><span classList={{ cdot: true, live: r().status === "running", bad: r().status === "failed" }} />{STATUS[r().status]} · {elapsed(r())}<Show when={progress(r()) !== null}><span class="cbar sm"><i style={{ width: `${Math.min(100, progress(r())! * 100)}%` }} /></span></Show></span>}</Show>
       <Show when={run()?.status === "running"}><button class="btn sm" disabled={run()?.stopAsked} onClick={stopRun} title="End the solve at its next load increment or time step, keeping what it reached">Stop</button></Show>
-      <Show when={tab() === "log" && open()}><button class="btn sm" onClick={() => navigator.clipboard?.writeText(lines().join("\n")).then(() => note("The log is on the clipboard."), () => {})}>Copy</button></Show>
-      <Show when={tab() === "messages" && open() && notes().length}><button class="btn sm" onClick={() => { setNotes([]); setSeen(0); }}>Clear</button></Show>
-      <button class="cchev" onClick={() => { setOpen(!open()); window.dispatchEvent(new Event("resize")); }} title={open() ? "Hide the panel" : "Show the panel"} aria-label={open() ? "Hide the panel" : "Show the panel"}>{open() ? "▾" : "▴"}</button>
+      <Show when={tab() === "log"}><button class="btn sm" onClick={() => navigator.clipboard?.writeText(lines().join("\n")).then(() => note("The log is on the clipboard."), () => {})}>Copy</button></Show>
+      <Show when={tab() === "messages" && notes().length}><button class="btn sm" onClick={() => { setNotes([]); setSeen(0); }}>Clear</button></Show>
+      <button class="cchev" onClick={() => setOpen(false)} title="Fold the panel away (its buttons are in the status bar)" aria-label="Fold the panel away">×</button>
     </header>
-    <Show when={open()}><div class="conbody"><Switch>
+    <div class="conbody"><Switch>
       <Match when={tab() === "messages"}><Messages /></Match>
       <Match when={tab() === "solver"}><Monitor /></Match>
       <Match when={tab() === "log"}><Log /></Match>
@@ -182,6 +197,6 @@ export const Console = () => {
       <Match when={tab() === "check"}><Messages /></Match>
       <Match when={tab() === "jobs"}><Suspense fallback={<p class="muted cempty">Loading…</p>}><JobsPanel /></Suspense></Match>
       <Match when={tab() === "python"}><Suspense fallback={<p class="muted cempty">Loading…</p>}><PythonPanel /></Suspense></Match>
-    </Switch></div></Show>
-  </section>;
+    </Switch></div>
+  </section></Show>;
 };

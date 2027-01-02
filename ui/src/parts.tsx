@@ -3,14 +3,28 @@
 // paths built once in model coordinates and redrawn with one transform on pan and zoom. Also the
 // deformed shape, mesh lines, min/max markers, a probe that reads any point, the legend, the
 // results tables and the mesh statistics. The engine computes every value; this only draws them.
-import { legendFolded, setLegendFolded } from "./store";
+import { legendFolded, setLegendFolded, marksOn, setMarkPick } from "./store";
 import { For, Show, createMemo, createEffect, createSignal, createRoot, on, lazy } from "solid-js";
 import { Pt, P3, Mesh, PartResults, PlaneResults, Field, num, clean } from "./api";
-import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, meshStale, view, setView, themeTick, modes, modeSel, modeOn, phase, modesStale, solvedFor } from "./store";
+import { model, partRes, solidRes, show, setShow, stale, cursor, opts, meshed, meshStale, view, setView, themeTick, modes, modeSel, modeOn, phase, modesStale } from "./store";
 import { modeAmp } from "./modes";
 import { toS, scale, pan } from "./canvas";
 import { Q, fmt, unit } from "./units";
 import { Icon } from "./ui";
+import { toD } from "./axes";
+import { LegendHead, MarksToggle } from "./viewline";
+
+/** Where a result is largest and smallest (0.10.21 in the tree; 0.11.15 shared with the markers):
+ *  the node of the engine's field and its place as drawn. Only picked out, never calculated. */
+export const extremes = (key: string) => {
+  const pr = partRes(), sr = solidRes();
+  const f = ((sr ?? pr)?.fields as { key: string; v: number[] }[] | undefined)?.find(x => x.key === key);
+  const nodes: number[][] | undefined = sr ? (sr.surface?.nodes as number[][]) : (pr?.mesh.nodes as number[][] | undefined);
+  if (!f || !nodes || f.v.length !== nodes.length || !f.v.length) return null;
+  let a = 0, b = 0; f.v.forEach((v, i) => { if (v > f.v[a]) a = i; if (v < f.v[b]) b = i; });
+  const at = (i: number) => { const p = nodes[i], q = p.length === 3 ? toD(p as [number, number, number]) : p; return `(${q.map(c => fmt("coord", c).split(" ")[0]).join(", ")})`; };
+  return { max: f.v[a], maxAt: at(a), maxI: a, min: f.v[b], minAt: at(b), minI: b, solid: !!sr };
+};
 
 // ---------- fields ----------
 export type FieldDef = { key: string; name: string; short: string; q: Q; heat?: boolean; el?: boolean; strain?: boolean; reverse?: boolean; nodal?: boolean };
@@ -337,23 +351,29 @@ export const PartLayer = (p: { size: [number, number] }) => {
   return <canvas ref={cv} class="contours" classList={{ stale: modeOn() ? modesStale() : stale() && view() !== "mesh", on: view() === "mesh" ? !!meshPicture() : showResults() || !!modePic() }} style={{ width: `${p.size[0]}px`, height: `${p.size[1]}px` }} />;
 };
 
-/** Where the largest and smallest values are, marked on the drawing. */
+/** Where the largest and smallest values are, marked on the drawing (0.11.15: square markers with
+ *  their values; click one for its node or element and where it is; View or the legend hides them). */
 export const PartMarkers = () => {
   const marks = createMemo(() => {
-    const r = partRes(), pic = picture(); if (!r || !pic || !showResults()) return [];
+    const r = partRes(), pic = picture(); if (!r || !pic || !showResults() || !marksOn()) return [];
     const d = curField(), el = isElem(d), f = fieldOf(r, d.key, el)!;
     let imin = -1, imax = -1;
     f.v.forEach((v, i) => { if (d.key === "sf" && !(v > 0)) return; if (imin < 0 || v < f.v[imin]) imin = i; if (imax < 0 || v > f.v[imax]) imax = i; });
     if (imin < 0) return [];
+    const nodal = !el || f === r.fields.find(x => x.key === d.key);
     const at = (i: number): Pt => {
-      if (!el || f === r.fields.find(x => x.key === d.key)) return [pic.pos[2 * i], pic.pos[2 * i + 1]];
+      if (nodal) return [pic.pos[2 * i], pic.pos[2 * i + 1]];
       const t = r.mesh.tris[i]; return [(pic.pos[2 * t[0]] + pic.pos[2 * t[1]] + pic.pos[2 * t[2]]) / 3, (pic.pos[2 * t[0] + 1] + pic.pos[2 * t[1] + 1] + pic.pos[2 * t[2] + 1]) / 3];
     };
-    return [["max", at(imax), f.v[imax]], ["min", at(imin), f.v[imin]]] as [string, Pt, number][];
+    const where = (i: number) => { if (nodal) { const p = r.mesh.nodes[i]; return `(${p.map(c => fmt("coord", c).split(" ")[0]).join(", ")}) ${unit("coord")}`; } const t = r.mesh.tris[i], c = [0, 1].map(k => (r.mesh.nodes[t[0]][k] + r.mesh.nodes[t[1]][k] + r.mesh.nodes[t[2]][k]) / 3); return `centre (${c.map(x => fmt("coord", x).split(" ")[0]).join(", ")}) ${unit("coord")}`; };
+    return ([["max", imax], ["min", imin]] as ["max" | "min", number][]).map(([k, i]) => ({ k, p: at(i), v: f.v[i], what: nodal ? `node ${i + 1}` : `element ${i + 1}`, at: where(i) }));
   });
   // When the two marks are close, the smallest's label goes to the left so they do not overlap.
-  const close = () => { const ms = marks(); if (ms.length < 2) return false; const a = toS(ms[0][1]), b = toS(ms[1][1]); return Math.abs(a[0] - b[0]) < 170 && Math.abs(a[1] - b[1]) < 18; };
-  return <For each={marks()}>{([k, p, v]) => { const s = () => toS(p), left = () => (k === "min" && close()) || s()[0] > (document.querySelector(".canvas")?.clientWidth ?? 1e9) - 170; return <g class={`mm ${k}`}><path d={`M${s()[0]} ${s()[1]}l-5 -9h10z`} /><text x={s()[0] + (left() ? -8 : 8)} y={s()[1] - 8} text-anchor={left() ? "end" : "start"}>{k} {fmt(curField().q, v, 4)}</text></g>; }}</For>;
+  const close = () => { const ms = marks(); if (ms.length < 2) return false; const a = toS(ms[0].p), b = toS(ms[1].p); return Math.abs(a[0] - b[0]) < 170 && Math.abs(a[1] - b[1]) < 18; };
+  return <For each={marks()}>{mk => { const s = () => toS(mk.p), left = () => (mk.k === "min" && close()) || s()[0] > (document.querySelector(".canvas")?.clientWidth ?? 1e9) - 170;
+    const label = () => `${mk.k === "max" ? "Max" : "Min"} ${fmt(curField().q, mk.v, 4)}`;
+    return <g class={`mm ${mk.k}`} data-mark={mk.k} onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()} onClick={e => { e.stopPropagation(); setMarkPick({ k: mk.k, v: mk.v, q: curField().q, what: mk.what, at: mk.at, x: s()[0], y: s()[1] }); }}>
+      <rect class="mq" x={s()[0] - 5} y={s()[1] - 5} width={10} height={10} /><text x={s()[0] + (left() ? -11 : 11)} y={s()[1] + 4} text-anchor={left() ? "end" : "start"}>{label()}</text><title>{`${label()} at ${mk.what}, ${mk.at}: click for more`}</title></g>; }}</For>;
 };
 
 /** Values under the pointer, from the drawing triangle it is over. */
@@ -416,13 +436,13 @@ export const PartLegend = () => {
     <Show when={r() && view() !== "mesh" && !modeOn()}>
       <div class="legend rleg" classList={{ folded: legendFolded() }}><button class="lfold" title={legendFolded() ? "Show the legend" : "Fold the legend away"} onClick={() => setLegendFolded(!legendFolded())}>{legendFolded() ? "▸ Legend" : "▾"}</button>
         <Show when={stale()}><div class="stalebar"><Icon n="info" /> The model changed since it was solved. <button class="btn sm pri" onClick={() => import("./cmds").then(c => c.C.solve())}>Solve again (F5)</button></div></Show>
-        <Show when={solvedFor()}><div><b>Load case</b><span>{solvedFor()}</span></div></Show>
+        <LegendHead name={d().name} unit={unit(d().q)} />
         <div class="lrow">
-          <select class="fpick" value={d().key} onChange={e => setShow({ ...show(), field: e.currentTarget.value })} title="The result to colour the part by">
-            <For each={fieldsFor(r()!.kind === "heat" ? "heat" : model()!.analysis)}>{f => <option value={f.key} selected={f.key === d().key}>{f.name}</option>}</For>
-          </select>
           <ColourBar d={d()} range={picture()?.range ?? null} colours={palette(opts().contours, d().reverse)} edit />
         </div>
+        <div class="lrow"><select class="fpick" value={d().key} onChange={e => setShow({ ...show(), field: e.currentTarget.value })} title="The result to colour the part by">
+            <For each={fieldsFor(r()!.kind === "heat" ? "heat" : model()!.analysis)}>{f => <option value={f.key} selected={f.key === d().key}>{f.name}</option>}</For>
+          </select></div>
         <Show when={!allShown()}><div class="shownline"><Icon n="view" /><span>Showing {shownSet().name ?? "some pieces"}; the colours span it</span><button class="lnk" onClick={() => setShownSet({ show: null, within: null, name: null })}>Show all</button></div></Show>
         <div class="lrow small">
           <span class="seg"><button classList={{ on: !show().elem }} onClick={() => setShow({ ...show(), elem: false })} title="Values averaged where elements meet">Smoothed</button><button classList={{ on: show().elem }} disabled={!!d().nodal} onClick={() => setShow({ ...show(), elem: true })} title="Each element's own value: where these differ much from the smoothed picture, the mesh is too coarse">Per element</button></span>
@@ -433,6 +453,7 @@ export const PartLegend = () => {
           </Show>
           <span class="muted">{r()!.mesh.tris.length.toLocaleString()} elements · {(r()!.mesh.nodes.length - (r()!.mesh.split?.length ?? 0)).toLocaleString()} nodes</span>
         </div>
+        <MarksToggle />
         <div class="eqline" classList={{ bad: r()!.imbalance > 1e-6 }}><Icon n={r()!.imbalance > 1e-6 || (r() as PlaneResults).unchecked ? "info" : "check"} /><span>{(r() as PlaneResults).unchecked ? "Balance " + (r() as PlaneResults).unchecked : r()!.kind === "heat" ? `${flowWord(r())} ${r()!.imbalance > 1e-6 ? "in and out do not balance" : "balance: what flows in flows out"}` : r()!.imbalance > 1e-6 ? "Reactions do not balance the loads" : "Equilibrium: reactions balance the loads"}</span><button class="lnk" onClick={() => setView("results")}>Details</button></div>
         <Show when={(r() as PlaneResults).accuracy}>{a => <AccLine a={a()} />}</Show>
       </div>

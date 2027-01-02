@@ -603,7 +603,7 @@ tr.behind td { background: var(--err-bg); }
 .vmini td { padding: 2px 4px; border-bottom: 1px solid var(--line2); }
 
 /* the diagram */
-.zoomctl { position: absolute; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--line); font: 11px var(--mono); }
+.zoomctl { display: none; position: absolute; right: 10px; bottom: 10px; display: flex; align-items: center; gap: 2px; background: var(--panel); border: 1px solid var(--line); font: 11px var(--mono); }
 .zoomctl button { padding: 3px 8px; }
 .zoomctl button:hover { background: var(--pale); }
 .zoomctl span { min-width: 42px; text-align: center; color: var(--muted); }
@@ -1683,16 +1683,6 @@ html.picmode .center .legend, html.picmode .hint, html.picmode #toast, html.picm
 .stepadd > b { font-size: 11px; letter-spacing: .05em; text-transform: uppercase; color: var(--text2); }
 .stepadd .ibtns { margin: 0; }
 /* 0.10.18 (the user): the quick view bar, floating over the 3D view; moved by its grip, hidden by ×. */
-.qbar { position: absolute; right: 12px; bottom: 44px; z-index: 3; display: flex; flex-direction: column; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
-.qbar > button { display: flex; flex-direction: column; align-items: center; gap: 0; width: 46px; padding: 3px 0 2px; border: 1px solid transparent; border-radius: 5px; background: none; color: var(--text); cursor: pointer; }
-.qbar > button svg { width: 18px; height: 18px; }
-.qbar > button span { font-size: 9.5px; line-height: 10px; color: var(--text2); }
-.qbar > button:hover { background: var(--line2); }
-.qbar > button.on { background: color-mix(in srgb, var(--blue) 14%, transparent); border-color: var(--blue); }
-.qgrip { display: flex; align-items: center; justify-content: space-between; height: 14px; padding: 0 2px 0 6px; font-size: 10px; letter-spacing: -2px; color: var(--text2); cursor: grab; user-select: none; }
-.qgrip button { border: 0; background: none; padding: 0 2px; font-size: 13px; line-height: 1; letter-spacing: 0; color: var(--text2); cursor: pointer; }
-.qtab { position: absolute; right: 12px; bottom: 44px; z-index: 3; padding: 3px 8px; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--text2); cursor: pointer; }
-.qdock .qbar, .qdock .qtab { right: calc(max(var(--insp-w, 300px), 320px) + 26px); top: 44px; bottom: auto; }
 .cadsheet .openend { fill: none; stroke: #D64545; stroke-width: 2; pointer-events: none; }
 /* Print page header and footer: left, middle and right (classes built in print.tsx). */
 .phead .ps1 { font-weight: 600; font-size: 15px; }
@@ -1760,3 +1750,73 @@ img.rbview { max-width: 100%; height: auto; border: 1px solid #d5dde3; }
 .pyout { margin: 0; padding: 8px 10px; overflow: auto; font: 12px/1.45 var(--mono); white-space: pre-wrap; }
 .pyout .err { color: var(--red, #B3261E); }
 .pyout .end { color: var(--muted); border-top: 1px solid var(--line); margin-top: 4px; padding-top: 4px; }
+
+/* 0.11.15 (the user): the frame round the view. One rail of six steps, linked to the ribbon and the
+   tree; one line above the view; one square toolbar at the bottom centre; the bottom panel folded
+   into the status bar; square markers and cards (the Datum look is boxy). */
+.flow { padding: 4px 0; }
+.flow button.dim { opacity: .45; cursor: default; }
+.flow button.dim:hover { background: none; color: var(--text2); }
+.tree .thead { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); font: 600 10.5px var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--text); flex: none; }
+.tree .thead .grow { flex: 1; }
+.tree .thead .tall { font: 10.5px var(--mono); letter-spacing: 0; text-transform: none; color: var(--muted); padding: 2px 4px; }
+.tree .thead .tall:hover { color: var(--blue); }
+.tree .thead .help { flex: none; width: 18px; height: 18px; padding: 0; }
+.tree .tbody.only > .step:not(.here) { display: none; }
+.viewline { flex: none; min-height: 32px; gap: 10px; padding: 3px 10px; flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.viewline .vlwhere { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.viewline .vlwhere b { font-weight: 600; }
+.viewline .vlsep { font-style: normal; color: var(--muted); }
+.viewline .vlhere { overflow: hidden; text-overflow: ellipsis; }
+.viewline .grow { flex: 1; }
+.viewline .btn.sm { border-radius: 0; font: 500 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; }
+.viewline .vlnext, .viewline .vlchecks, .viewline .vlsketch { color: var(--text2); overflow: hidden; text-overflow: ellipsis; }
+.viewline .vlchecks { color: var(--ok-fg); }
+.viewline .vlchecks.bad, .viewline .vlsketch.bad { color: var(--err-fg); }
+.viewline .vlsketch.ok { color: var(--ok-fg); }
+.viewline .vlbtn { flex: none; height: 22px; padding: 0 10px; background: var(--blue); color: var(--bg2); border: 0; border-radius: 0; font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+.viewline .vlbtn:hover { background: var(--blue2); }
+.vbar { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 5; display: flex; align-items: stretch; background: var(--panel); border: 1px solid var(--line3); border-radius: 0; box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.vbar > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 50px; padding: 5px 6px 4px; border: 0; border-radius: 0; background: none; color: var(--text); cursor: pointer; }
+.vbar > button svg { width: 18px; height: 18px; }
+.vbar > button span { font-size: 10px; line-height: 11px; color: var(--text2); white-space: nowrap; }
+.vbar > button:hover { background: var(--pale); }
+.vbar > button.on { background: var(--sel); box-shadow: inset 0 -2px 0 var(--blue); }
+.vbar > button.on span { color: var(--blue2); }
+.vbar .vsep { width: 1px; background: var(--line); margin: 6px 2px; }
+.view3d .timeline { bottom: 66px; }
+.ipop { max-height: calc(100% - 52px - 62px); border-radius: 0; }
+.mmk { position: absolute; z-index: 4; display: flex; align-items: center; gap: 6px; transform: translate(-6px, -6px); padding: 0; border: 0; background: none; cursor: pointer; }
+.mmk i { width: 12px; height: 12px; border: 2px solid #fff; box-shadow: 0 0 0 1px #1B2733; flex: none; }
+.mmk.max i { background: #D64545; }
+.mmk.min i { background: #2F6FD0; }
+.mmk span { font: 600 11.5px var(--mono); color: #F1F5F8; background: #1B2733; padding: 2px 6px; white-space: nowrap; }
+.mm { cursor: pointer; }
+.mm .mq { stroke: #fff; stroke-width: 2; paint-order: stroke; }
+.mm.max .mq { fill: #D64545; }
+.mm.min .mq { fill: #2F6FD0; }
+.mm.max path, .mm.min path { display: none; }
+.mm text { pointer-events: auto; }
+.markcard { position: absolute; z-index: 8; display: flex; flex-direction: column; gap: 2px; min-width: 190px; padding: 0 10px 8px; background: var(--panel); border: 1px solid var(--line3); border-radius: 0; box-shadow: 0 4px 14px rgba(0,0,0,.16); font-size: 12px; }
+.markcard header { display: flex; align-items: center; justify-content: space-between; margin: 0 -10px 4px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
+.markcard .x { font-size: 15px; color: var(--muted); padding: 0 2px; }
+.legend.rleg { border-radius: 0; }
+.legend.rleg .lhead { display: flex; flex-direction: column; gap: 2px; padding-right: 18px; }
+.legend.rleg .lhead b { color: #C9D6E2; letter-spacing: .12em; }
+.legend.rleg .lhead .lcase { font: 12px var(--sans); color: #F1F5F8; }
+.legend.rleg .lhead .lmoment { font: 11.5px var(--mono); color: #9CD3E6; }
+.legend.rleg .lmax span { font: 600 12px var(--mono); }
+.legend.rleg .lmarks { display: flex; align-items: center; gap: 6px; font-size: 11.5px; }
+.legend.rleg .seg, .legend.rleg select, .legend.rleg .fpick, .legend.rleg .stalebar { border-radius: 0; }
+.probe, .sb, .cbadge { border-radius: 0; }
+.status .pbtns { display: inline-flex; gap: 4px; }
+.status .pbtn { display: inline-flex; align-items: center; gap: 5px; height: 18px; padding: 0 7px; border: 1px solid var(--line); border-radius: 0; background: var(--bg2); color: var(--text2); font: 11px var(--mono); }
+.status .pbtn:hover { color: var(--blue); border-color: var(--blue); }
+.status .pbtn.on { color: var(--blue2); border-color: var(--blue); background: var(--sel); }
+.status .pbtn .cbadge { position: static; }
+.status .pbtn .cdot { width: 7px; height: 7px; }
+.console > header > .cchev { font-size: 15px; }
+.cdot { border-radius: 0; }
+/* 0.11.15: the status bar keeps one line at 1280 px: words shorten, buttons and badges do not wrap. */
+.status > span:not(.pbtns):not(.sbadges):not(.grow):not(.zoomv) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.status .pbtns, .status .sbadges, .status .pbtn, .status .zoomv, .status > button { flex: none; white-space: nowrap; }

@@ -1,15 +1,15 @@
 // Commands: what the ribbon, menus, keys and Tell Me run.
 import { batch } from "solid-js";
 import { Out, Analysis, Mesh, invoke, fromWire, unwire, modesFromWire, num, isFrame, isBuckle, isSolidA, isSwept } from "./api";
-import { setOut, act, call, note, sel, setSel, edgeSel, setBackstage, loadOut, toast, setView, view, setTool, tool, model, setEdgeSel, results, setResults, setStale, solving, setSolving, setTab, show, setShow, Show, meshed, setMeshed, setMeshStale, setModes, setModesStale, setModeSel, setModeOn , active, whichName, setSolvedFor } from "./store";
+import { showMarks, marksOn, setOut, act, call, note, sel, setSel, edgeSel, setBackstage, loadOut, toast, setView, view, setTool, tool, model, setEdgeSel, results, setResults, setStale, solving, setSolving, setTab, show, setShow, Show, meshed, setMeshed, setMeshStale, setModes, setModesStale, setModeSel, setModeOn , active, whichName, setSolvedFor } from "./store";
 import { fieldAfterSolve, flowWord } from "./parts";
 import { fit, zoomBy, cancelDraft } from "./canvas";
-import { defaultLoad } from "./panels";
+import { defaultLoad, setPartsOpen } from "./panels";
 import * as D from "./dialogs";
 import * as K from "./sketch";
 import { niceGrid } from "./units";
 import { mapFields } from "./axes";
-import { beginRun, endRun } from "./console";
+import { beginRun, endRun, showTab } from "./console";
 
 /** A model just opened or made (0.6.1): a 3D one opens in the 3D view, with nothing being drawn. */
 const fresh3d = () => import("./plane3").then(p => { p.setPlane("3d"); setTool("select"); });
@@ -180,4 +180,7 @@ export const ALL_CMDS: [string, () => void, string?][] = [
   ["SI units", () => C.units("SI")], ["US units", () => C.units("US")],
   ["Zoom in", C.zoomIn], ["Zoom out", C.zoomOut], ["Fit to window", fit, "F"], ["Options", () => setBackstage("options")], ["Check for updates", () => setBackstage("about")], ["Roadmap", () => setBackstage("roadmap")],
   ["Keyboard shortcuts", () => D.shortcuts(), "F1"], ["Getting started", () => D.gettingStarted()], ["Glossary", () => D.glossary()],
+  // 0.11.15: the rail's old Tools (standard parts, the materials library, Python) are here too.
+  ["Standard parts (bolts, nuts, washers, pins)", () => setPartsOpen(true)], ["Materials library", () => D.library()], ["Python (the bottom panel)", () => showTab("python")],
+  ["Max and min markers on the model", () => showMarks(!marksOn())],
 ];

@@ -10,7 +10,7 @@ const SetupInsp = lazy(() => import("./setup").then(k => ({ default: k.SetupInsp
 const MassMore = lazy(() => import("./setup").then(k => ({ default: k.MassMore })));
 import { For, Show, JSX, createMemo, createSignal, createEffect, createRoot, lazy, Suspense } from "solid-js";
 import { Model, Node, Member, Shape, Support, Load, Contact, SupportKind, LoadKind, Target, Geom, Part, num, parseNum, isFrame, isSolidA } from "./api";
-import { toast, setBackstage, tab, setTab, model, sel, setSel, edgeSel, setEdgeSel, act, setTool, results, stale, setView, meshed, partRes, solidRes, caseOf, openMenu, setActivePart, isShown, toggleShown } from "./store";
+import { toast, tab, setTab, model, sel, setSel, edgeSel, setEdgeSel, act, setTool, results, stale, setView, meshed, partRes, solidRes, caseOf, openMenu, setActivePart, isShown, toggleShown } from "./store";
 import { stepsDialog, METHOD } from "./steps";
 import { Q, toU, fromU, unit, fmt } from "./units";
 import { Help } from "./help";
@@ -23,7 +23,6 @@ import { PlannedRows } from "./planned";
  *  with ×, leaving the whole workspace to the model. */
 export const [inspOpen, setInspOpen] = createSignal(false);
 /** The tree shows the model, or the results (0.10.0). */
-export const [treeTab, setTreeTab] = createSignal<"model" | "results">("model");
 /** What the card shows with nothing picked: the model's settings, or the results summary. */
 export const [popWhat, setPopWhat] = createSignal<"model" | "results">("model");
 const exists = (id: number) => { const m = model(); return !!m && [m.nodes, m.members, m.shapes, m.supports, m.loads, m.parts ?? [], m.contacts ?? [], m.design_members ?? [], m.sets ?? [], m.refs ?? [], m.springs ?? [], m.beams ?? []].some(xs => (xs as { id: number }[]).some(x => x.id === id)); };
@@ -170,7 +169,7 @@ const Row2 = (p: { icon: string; label: string; sub?: string; run?: () => void; 
 );
 const SUP_ICON: Record<string, string> = { fixed: "fixed", pinned: "pinned", rollerx: "roller", rollery: "roller", roller: "roller", symmetry: "symmetry", spring: "spring", temperature: "temp", voltage: "volt", hold: "roller" };
 const LOAD_ICON: Record<string, string> = { force: "force", moment: "moment", dist: "dist", patch: "memberpart", concentrated: "memberpoint", pressure: "pressure", traction: "edgeforce", bearing: "pin", gravity: "gravity", flux: "flux", convection: "convection", heat: "heatgen", current: "volt", charge: "volt", warming: "temp", mass: "mass", settlement: "settle", remote: "force", velocity: "up" };
-const STEP_NAME: Record<string, string> = { linear: "Linear (small deflections)", newton: "Large deflection", arc: "Past limit loads", spectrum: "Response spectrum", history: "Time history", large: "Large deformation", largeplastic: "Crushing and collapse", explicit: "Explicit dynamics (elastic)", heattime: "Heat in time", current: "Current flow", electrostatic: "Electrostatics", joule: "Joule heating" };
+export const STEP_NAME: Record<string, string> = { linear: "Linear (small deflections)", newton: "Large deflection", arc: "Past limit loads", spectrum: "Response spectrum", history: "Time history", large: "Large deformation", largeplastic: "Crushing and collapse", explicit: "Explicit dynamics (elastic)", heattime: "Heat in time", current: "Current flow", electrostatic: "Electrostatics", joule: "Joule heating" };
 const plural = (n: number, one: string, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
 // 0.7.1: the tree is laid out in numbered steps, in the order a model is made; each step's
@@ -195,38 +194,40 @@ export const flowSteps = (): FlowStep[] => {
     { n: 6, t: "Results", short: "Results", icon: "contour", done: !!results() && !stale(), why: results() ? "Out of date: solve again (F5)" : "Solve (F5) to see the results" },
   ];
 };
-/** Go to a step: its ribbon tab, its place in the tree, the view of the model (0.9.1). */
+/** 0.11.15 (the user): the rail, the ribbon and the tree are linked. The step a ribbon tab belongs
+ *  to (its tool tabs too: Sketch under Geometry, Animate under Results); null for Home, View, Help. */
+const TAB_STEP: Record<string, number> = { geometry: 0, sketch: 0, assembly: 0, format: 0, properties: 1, loads: 2, interactions: 2, mesh: 3, solve: 4, results: 5, animate: 5 };
+export const tabStep = (): number | null => TAB_STEP[tab()] ?? null;
+/** The step the tree shows: the open tab's, else the last one opened (Home, View and Help keep it). */
+const [lastStep, setLastStep] = createSignal(0);
+createRoot(() => createEffect(() => { const k = tabStep(); if (k !== null) setLastStep(k); }));
+export const treeStep = () => tabStep() ?? lastStep();
+/** Results are there to look at (the rail's Results step is dimmed until they are). */
+const hasResults = () => !!results();
+/** Go to a step: its ribbon tab, its part of the tree, the view of the model (0.9.1; 0.11.15 linked). */
 export const goStep = (i: number) => {
-  setTab(STEP_TABS[i]); setView("model");
-  if (i === 5 && results()) setTreeTab("results"); else if (i < 5) setTreeTab("model");
-  requestAnimationFrame(() => document.querySelectorAll(".tree .step")[i]?.scrollIntoView({ block: "start", behavior: "smooth" }));
+  if (i === 5 && !hasResults()) { toast("Nothing solved yet: Solve (F5), and the results open here."); return; }
+  setTab(STEP_TABS[i]); setLastStep(i); setView("model");
+  requestAnimationFrame(() => document.querySelectorAll(".tree .step")[i]?.scrollIntoView({ block: "start" }));
 };
-/** The workflow bar at the far left (0.9.1, the user): the steps in order, each done, to do, or not needed. */
-/** The workflow bar (0.9.1; 0.10.3, the user): the six steps, a step done shown by a light green
- *  ground (no tick marks), the one open marked by the accent; then the tools any step may need: the
- *  standard parts, the materials library, Python (0.11.12), and Options. */
+/** The steps rail at the far left (0.9.1; 0.11.15, the user: only the six steps, numbered, linked to
+ *  the ribbon's tabs and the tree; Results dimmed until there are results). A step done has a light
+ *  green ground, the one open the accent. */
 export const Flow = () => <nav class="flow" aria-label="Steps of the work">
-  <span class="fcap">Steps</span>
   <For each={flowSteps()}>{(f, i) =>
-  <button classList={{ on: tab() === STEP_TABS[i()], done: f.done && !f.skip, skip: !!f.skip }} onClick={() => goStep(i())} title={`${f.n}. ${f.t}${f.skip ? ": not needed" : f.done ? ": done" : f.why ? `: ${f.why}` : ""}`}>
+  <button data-step={i() + 1} classList={{ on: tabStep() === i(), done: f.done && !f.skip, skip: !!f.skip, dim: i() === 5 && !hasResults() }} aria-disabled={i() === 5 && !hasResults() ? "true" : undefined} onClick={() => goStep(i())} title={`${f.n}. ${f.t}${f.skip ? ": not needed" : f.done ? ": done" : f.why ? `: ${f.why}` : ""}`}>
     <i class="fn">{f.n}</i><Ic n={f.icon} /><span>{f.short}</span>
-  </button>}</For>
-  <span class="fgrow" />
-  <span class="fcap">Tools</span>
-  <button class="fextra" data-tool="parts" classList={{ on: partsOpen() }} title="Standard parts: bolts, nuts, washers and pins, ready to drop into a 3D model" onClick={() => setPartsOpen(!partsOpen())}><Ic n="bolt" /><span>Parts</span></button>
-  <button class="fextra" data-tool="library" title="The materials library: metals and plastics, each with its source" onClick={() => import("./dialogs").then(k => k.library())}><Ic n="material" /><span>Library</span></button>
-  <button class="fextra" data-tool="python" title="Python: drive Datum Mesh from your own scripts (the bottom panel)" onClick={() => import("./console").then(k => k.showTab("python"))}><Ic n="fx" /><span>Python</span></button>
-  <button class="fextra" title="Options" onClick={() => setBackstage("options")}><Ic n="opts" /><span>Options</span></button></nav>;
+  </button>}</For></nav>;
 /** The standard parts panel, open beside the tree (0.10.3, the user). */
 export const [partsOpen, setPartsOpen] = createSignal(false);
 /** Each step's icon in the tree (0.10.2, the mock-ups: the tree's branches have icons, not numbers). */
 const STEP_ICONS = ["model", "material", "fixed", "mesh", "solve", "contour"];
-/** A new result opens the tree's Results tab (0.10.2, the mock-ups); going back to set up the model returns to Model. */
+/** A new result opens the Results step (0.10.2, the mock-ups; 0.11.15: the step, so the ribbon and the tree follow). */
 let hadResults = false;
-createRoot(() => createEffect(() => { const r = !!results() && !stale(); if (r && !hadResults) setTreeTab("results"); hadResults = r; }));
+createRoot(() => createEffect(() => { const r = !!results() && !stale(); if (r && !hadResults && tabStep() !== 5) queueMicrotask(() => { setTab("results"); setLastStep(5); }); hadResults = r; }));
 const Step = (p: { n: number; t: string; done: boolean; why?: string; children?: JSX.Element }) => (
-  <section class="step" classList={{ here: tab() === STEP_TABS[p.n - 1], done: p.done }}>
-    <button class="sthead" onClick={() => setTab(STEP_TABS[p.n - 1])} title={p.done ? `Step ${p.n}: done` : p.why}>
+  <section class="step" classList={{ here: treeStep() === p.n - 1, done: p.done }}>
+    <button class="sthead" onClick={() => goStep(p.n - 1)} title={p.done ? `Step ${p.n}: done` : p.why}>
       <b class="stn">{p.done ? "✓" : p.n}</b><Ic n={STEP_ICONS[p.n - 1]} /><span>{p.t}</span><Show when={!p.done && p.why}><small>{p.why}</small></Show></button>
     <div class="stbody">{p.children}<PlannedRows step={p.n} /></div>
   </section>
@@ -235,6 +236,8 @@ const Step = (p: { n: number; t: string; done: boolean; why?: string; children?:
 /** The tree's filter (0.10.0, the user's mock-up): rows whose words do not match are hidden, and the
  *  branches holding a match open; cleared, every row shows again. */
 const [treeFilter, setTreeFilter] = createSignal("");
+/** Every step of the tree, or only the open one's (0.11.15). */
+const [treeAll, setTreeAll] = createSignal(true);
 const applyFilter = (body: HTMLElement, q: string) => {
   const t = q.trim().toLowerCase();
   body.querySelectorAll<HTMLElement>("details.tgrp").forEach(d => {
@@ -257,14 +260,17 @@ export const Tree = () => {
   const drawn = () => frame() ? (m()?.members.length ?? 0) > 0 : parts().some(s => !s.hole);
   const sups = () => (m()?.supports ?? []).filter(s => heat() ? /temp|volt/.test(s.kind.kind) : s.kind.kind !== "temperature");
   const fs = flowSteps;
+  /** The Results step shows the results (0.11.15: in place of the tree's Results tab). */
+  const resTree = () => treeStep() === 5 && !!results();
   const mesh = () => solidRes() && !solidRes()!.layers ? `${solidRes()!.elements.toLocaleString()} ${m()?.volume?.kind ?? "tetrahedra"}` : m()?.assembly ? `${m()!.assembly!.elements.toLocaleString()} tetrahedra in ${m()!.parts!.length} parts` : solidRes() ? `${solidRes()!.elements.toLocaleString()} wedges, ${solidRes()!.layers} ${solidRes()!.layers === 1 ? "layer" : "layers"}` : (meshed() ?? partRes()?.mesh) ? `${(meshed() ?? partRes()!.mesh).tris.length.toLocaleString()} ${isSolidA(m()!.analysis) ? "triangles in the section" : "elements"}` : "Not meshed yet: made when you solve";
   const noYield = () => plastic() ? (m()?.materials ?? []).filter(x => !(x.fy > 0) && (frame() ? m()!.members.some(b => b.material === x.id) : parts().some(s => s.material === x.id))) : [];
   return (
     <aside class="tree">
-      <div class="ttabs" role="tablist"><button role="tab" classList={{ on: treeTab() === "model" }} onClick={() => setTreeTab("model")}>Model</button><button role="tab" classList={{ on: treeTab() === "results" }} onClick={() => setTreeTab("results")}>Results</button><Help k="tree" /></div>
-      <Show when={treeTab() === "results"}><div class="tbody tres"><Show when={m() && results()} fallback={<p class="muted small tempty">Nothing solved yet. Solve (F5), and the results are here: each result's range (click one to show it), the balance check, the tables, graphs and report.</p>}><Suspense><ResultsInsp m={m()!} /></Suspense></Show></div></Show>
-      <Show when={treeTab() === "model"}><label class="tfilter"><svg class="ic"><use href="#i-search" /></svg><input type="search" placeholder="Filter the tree" value={treeFilter()} onInput={e => setTreeFilter(e.currentTarget.value)} /></label></Show>
-      <div class="tbody" ref={el => createEffect(() => { treeFilter(); model(); setTimeout(() => applyFilter(el, treeFilter()), 0); })} style={{ display: treeTab() === "results" ? "none" : undefined }}>
+      <header class="thead"><span data-tree-step={treeStep() + 1}>{treeStep() + 1} · {fs()[treeStep()]?.short ?? ""}</span><span class="grow" />
+        <Show when={!resTree()}><button class="tall" title={treeAll() ? "Show only this step's part of the tree" : "Show every step of the tree"} onClick={() => setTreeAll(!treeAll())}>{treeAll() ? "all sections" : "this step"} ▾</button></Show><Help k="tree" /></header>
+      <Show when={resTree()}><div class="tbody tres"><Show when={m() && results()} fallback={<p class="muted small tempty">Nothing solved yet. Solve (F5), and the results are here: each result's range (click one to show it), the balance check, the tables, graphs and report.</p>}><Suspense><ResultsInsp m={m()!} /></Suspense></Show></div></Show>
+      <Show when={!resTree()}><label class="tfilter"><svg class="ic"><use href="#i-search" /></svg><input type="search" placeholder="Filter the tree" value={treeFilter()} onInput={e => setTreeFilter(e.currentTarget.value)} /></label></Show>
+      <div class="tbody" ref={el => createEffect(() => { treeFilter(); model(); setTimeout(() => applyFilter(el, treeFilter()), 0); })} classList={{ only: !treeAll() }} data-here={treeStep() + 1} style={{ display: resTree() ? "none" : undefined }}>
         <Show when={m()}>{mm => <>
           <div class="troot" title="The model's name, analysis, units and notes" onClick={() => { setSel([]); setPopWhat("model"); setInspOpen(true); }}><img src="logo.svg" alt="" /><b>{mm().name}</b><small>{ANALYSES.find(a => a[0] === mm().analysis)?.[1]}</small></div>
           <Step n={1} t={fs()[0].t} done={fs()[0].done} why={fs()[0].why}>

@@ -6,7 +6,9 @@ import { For, Show, JSX, createSignal, createMemo, onMount, onCleanup, batch } f
 import { Pt, Geom, Model, Target, Support, Load, Shape, Member, isFrame } from "./api";
 import { model as model0, sel, setSel, edgeSel, setEdgeSel, tool, setTool, act as act0, opts, setCursor, openMenu, Item, toast, partRes, view, meshed, modeOn, modes, frameRes, stale } from "./store";
 import { C } from "./cmds";
-import { Hint } from "./hint";
+import { MarkCard, ModeIcon } from "./viewline";
+import { Icon } from "./ui";
+import { sketch } from "./store";
 import { lazy } from "solid-js";
 import { activeSketch } from "./cad";
 /** The sketcher's sheet (0.10.13), loaded when a sketch is opened over the 2D view. */
@@ -127,6 +129,8 @@ const [ptr, setPtr] = createSignal<Pt | null>(null);
 const [drag, setDrag] = createSignal<Pt | null>(null);
 const [marquee, setMarquee] = createSignal<[Pt, Pt] | null>(null);
 const [panning, setPanning] = createSignal(false);
+/** 0.11.15: the view toolbar's Pan: the left button drags the drawing, as the middle one always does. */
+export const [panMode, setPanMode] = createSignal(false);
 export const cancelDraft = () => batch(() => { setDraft([]); setMarquee(null); setDrag(null); });
 
 const selSet = createMemo(() => new Set(sel()));
@@ -350,7 +354,7 @@ export const Canvas = () => {
   const onDown = (e: MouseEvent) => {
     box!.focus();
     const w = toW(e.clientX, e.clientY);
-    if (e.button === 1 || (e.button === 0 && spaceDown)) { e.preventDefault(); setPanning(true); downAt = { c: [e.clientX, e.clientY], w, hit: null, moved: false, button: 1 }; return; }
+    if (e.button === 1 || (e.button === 0 && (spaceDown || (panMode() && tool() === "select")))) { e.preventDefault(); setPanning(true); downAt = { c: [e.clientX, e.clientY], w, hit: null, moved: false, button: 1 }; return; }
     if (e.button !== 0) return;
     const t = tool(), g = (e.target as Element).closest?.(".load[data-id], .sup[data-id]") as SVGElement | null;
     // Nodes win over the arrows and symbols drawn on them, which win over members and shapes.
@@ -525,7 +529,6 @@ export const Canvas = () => {
   const supAt = (s: Support): Pt | null => s.at.on === "node" ? (np().get(s.at.id) ?? null) : s.at.on === "point" ? [s.at.x, s.at.y] : null;
   const gravity = () => (m()?.loads ?? []).filter(l => l.kind.kind === "gravity" || l.kind.kind === "heat" || l.kind.kind === "warming");
   const labels = createMemo(() => (m() ? labelled(m()!) : new Set<number>()));
-  const empty = () => { const mm = m(); return !!mm && !mm.nodes.length && !mm.shapes.length && !ghosts().length; };
   /** Contours or the mesh are drawn under the outlines: shapes are not filled then. */
   const under = () => !frame() && (view() === "mesh" ? true : !!partRes() || (modeOn() && modes()?.kind === "plane"));
   const refines = () => (m()?.mesh.refine ?? []);
@@ -589,14 +592,18 @@ export const Canvas = () => {
         </Show>
       </svg>
       <Show when={gravity().length}><div class="gbadge"><For each={gravity()}>{l => <button classList={{ on: selSet().has(l.id) }} onClick={() => setSel([l.id])}>{l.kind.kind === "gravity" ? `g = ${fmt("accel", Math.hypot((l.kind as any).gx, (l.kind as any).gy), 3)}` : l.kind.kind === "warming" ? `ΔT = ${fmt("dtemp", (l.kind as any).dt, 3)}` : `q = ${fmt("heatgen", (l.kind as any).q, 3)}`}</button>}</For></div></Show>
-      <Show when={empty() && tool() === "select"}>
-        <Hint id={frame() ? "draw-frame" : "draw-part"} class="mid" title={frame() ? "Draw a frame or truss" : "Draw a part"}>
-          {onPlane() ? "Nothing on this plane yet. Pick Beam or Truss in Geometry and click two points for each member; change the depth above to draw elsewhere." : frame() ? "Sketch Members (Geometry) draws the frame with the sketcher, with dimensions and constraints; Beam and Truss draw members one by one. Supports and loads are on the Loads tab." : "Sketch the Outline (Geometry) draws the part with the sketcher: sizes typed as you draw, dimensions and constraints; circles and outlines inside become holes. Supports and loads go on its edges."}
-          <button class="btn pri" onClick={() => frame() ? import("./cad").then(k => k.newSketch("XY")) : import("./cad").then(k => k.openOutline())}>{frame() ? "Sketch Members" : "Sketch the Outline"}</button></Hint>
-      </Show>
       <ResultsProbe />
       <PartProbe />
-      <div class="zoomctl"><button title="Zoom out" onClick={() => zoomBy(1 / 1.25)}>−</button><button title="Fit (F)" onClick={fit}>Fit</button><button title="Zoom in" onClick={() => zoomBy(1.25)}>+</button></div>
+      <MarkCard />
+      {/* 0.11.15 (the user): the view's toolbar, square, at the bottom centre; nothing covers it. */}
+      <Show when={!sketch()}><div class="vbar" role="toolbar" aria-label="The view" onPointerDown={e => e.stopPropagation()} onPointerUp={e => e.stopPropagation()}>
+        <button classList={{ on: !panMode() }} title="Select: click to pick, drag a box round what to pick" onClick={() => setPanMode(false)}><Icon n="select" /><span>Select</span></button>
+        <button classList={{ on: panMode() }} title="Pan: drag to move the drawing (the middle button, or Space with the left, always pans)" onClick={() => setPanMode(!panMode())}><ModeIcon n="pan" /><span>Pan</span></button>
+        <i class="vsep" />
+        <button title="Fit the whole model in view (F)" onClick={fit}><Icon n="fit" /><span>Fit</span></button>
+        <button title="Zoom in" onClick={() => zoomBy(1.25)}><Icon n="zin" /><span>Zoom in</span></button>
+        <button title="Zoom out" onClick={() => zoomBy(1 / 1.25)}><Icon n="zout" /><span>Zoom out</span></button>
+      </div></Show>
     </div>
   );
 };

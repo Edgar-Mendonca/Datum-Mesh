@@ -39,18 +39,32 @@ const go = async (p, v) => {
 };
 // 0.9.1: the properties card pops up when something is picked; the model's own settings open from
 // the model's name at the top of the tree.
-const modelCard = async () => { const t = await __page.$('.tree .ttabs button:has-text("Model"):not(.on)'); if (t) await t.click(); await __page.click(".tree .troot"); await __page.waitForTimeout(100); };
+const modelCard = async () => { await toModelTree(".tree .troot"); await __page.click(".tree .troot"); await __page.waitForTimeout(100); };
+/** 0.11.15: the tree shows the model on steps 1–5 and the results on step 6: to reach a row of the
+ *  model while the results show, click its step on the rail (the first step for the model's name). */
+const toModelTree = async sel => {
+  if (!(await __page.$(".tree .rtree"))) return;
+  const n = await __page.$eval(sel, e => { const st = e.closest(".step"); return st ? [...st.parentElement.querySelectorAll(":scope > .step")].indexOf(st) + 1 : 1; }).catch(() => 1);
+  await __page.click(`.flow button[data-step="${Math.max(1, Math.min(5, n))}"]`); await __page.waitForTimeout(80);
+};
 let __page = null;
 // 0.10.2: a solve opens the tree's Results tab (the mock-ups); a step's row is on the Model tab.
-const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-text("Model"):not(.on)'); if (t) { await t.click(); await __page.waitForTimeout(60); } await __page.click(`.tree .step:nth-of-type(${n}) > .sthead`); };
+const stepHead = async n => { await toModelTree(`.tree .step:nth-of-type(${n}) > .sthead`); await __page.click(`.tree .step:nth-of-type(${n}) > .sthead`); };
 
 (async () => {
   await new Promise(ok => srv.listen(0, ok));
   const url = `http://localhost:${srv.address().port}/`;
   const b = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : {});
   const p = await b.newPage({ viewport: { width: 1440, height: 900 } }); __page = p;
-  // 0.10.2: a solve opens the tree's Results tab; a click on a row of the model goes to its Model tab first, as a person would.
-  { const click = p.click.bind(p); p.click = async (sel, o) => { if (typeof sel === "string" && /^\.tree /.test(sel) && !/ttabs|tres|tfilter|rinsp|rtree/.test(sel)) { const t = await p.$('.tree .ttabs button:has-text("Model"):not(.on)'); if (t) { await click('.tree .ttabs button:has-text("Model")'); await p.waitForTimeout(60); } } return click(sel, o); }; }
+  // 0.10.2: a solve opens the results; 0.11.15: the tree shows the results on the Results step, so a
+  // click on a row of the model goes first to that row's step on the rail, as a person would.
+  { const click = p.click.bind(p); p.click = async (sel, o) => { if (typeof sel === "string" && /^\.tree /.test(sel) && !/thead|tres|tfilter|rinsp|rtree/.test(sel)) await toModelTree(sel); return click(sel, o); }; }
+  // 0.11.15: the bottom panel folds into the status bar: a tab of the closed panel is opened from its button there.
+  { const click = p.click.bind(p); p.click = async (sel, o) => {
+    const m = typeof sel === "string" && sel.match(/^\.console header button:(?:has-text|text-is)\((["'])(.+)\1\)$/);
+    if (m && !(await p.$(".console.open"))) { const label = { "Solver monitor": "Solver", "Mesh statistics": "Mesh stats" }[m[2]] ?? m[2]; return click(`.status .pbtn:has-text("${label}")`, o); }
+    return click(sel, o);
+  }; }
   // 0.10.20: a ribbon button in a group folded to fit is reached as a person reaches it: the
   // group's named button first, then the tool in it.
   { const click = p.click.bind(p); p.click = async (sel, o) => {
@@ -664,8 +678,21 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click(".dlg .seg button:has-text('Banded')"); await p.$eval(".dlg .bandn input", el => { el.value = "12"; el.dispatchEvent(new Event("input", { bubbles: true })); });
   await p.click(".dlg footer .btn.pri"); await p.waitForTimeout(300);
   // 0.10.21: the results tree says where the shown result is largest and smallest; each result has a menu.
-  { const t = await p.$('.tree .ttabs button:has-text("Results"):not(.on)'); if (t) { await t.click(); await p.waitForTimeout(200); } }
+  if (!(await p.$(".tree .rtree"))) { await p.click('.flow button[data-step="6"]'); await p.waitForTimeout(200); }
   check("the results tree says where the result shown is largest and smallest", /max .+ at \(.+\)/.test(await p.textContent(".rwhere").catch(() => "")) && (await p.textContent(".rwhere")).includes("min "), await p.textContent(".rwhere").catch(() => "none"));
+  {
+    // 0.11.15: the 2D markers are square, carry the tree's values, and open their node and place.
+    const w2 = await p.textContent(".rwhere"), t2 = (w2.match(/max (.+?) at/) ?? [])[1];
+    check("a part's max marker is a square with the tree's value (0.11.15)", (await p.$$(".mm.max rect.mq")).length === 1 && (await p.textContent(".mm.max text")) === `Max ${t2}`, (await p.textContent(".mm.max text")) + " | " + w2);
+    await p.click(".mm.max rect"); await p.waitForTimeout(120);
+    check("…a click on it says its node and where it is", /node \d+/.test(await p.textContent(".canvas .markcard").catch(() => "")) && (await p.textContent(".canvas .markcard")).includes((w2.match(/max .+? at (\(.+?\))/) ?? [])[1] ?? "none"), await p.textContent(".canvas .markcard").catch(() => "none"));
+    await p.click(".canvas .markcard .x"); await p.waitForTimeout(80);
+    const b2 = await p.$eval(".canvas .vbar", el => { const r = el.getBoundingClientRect(), v = el.closest(".canvas").getBoundingClientRect(); return { mid: r.left + r.width / 2 - (v.left + v.width / 2), gap: v.bottom - r.bottom, labels: [...el.querySelectorAll("span")].map(x => x.textContent) }; }).catch(() => null);
+    check("the 2D view has the same square toolbar at the bottom centre: Select, Pan, Fit, Zoom in, Zoom out (0.11.15)", !!b2 && Math.abs(b2.mid) < 2 && b2.gap < 30 && b2.labels.join() === "Select,Pan,Fit,Zoom in,Zoom out", JSON.stringify(b2));
+    const cover = await p.evaluate(() => { const b = document.querySelector(".canvas .vbar").getBoundingClientRect(); return [".legend.rleg", ".ipop", ".player"].filter(q => { const e = document.querySelector(q); if (!e) return false; const r = e.getBoundingClientRect(); return r.left < b.right && r.right > b.left && r.top < b.bottom && r.bottom > b.top; }); });
+    check("…and nothing covers it", cover.length === 0, JSON.stringify(cover));
+    check("the part's legend starts with its result and unit (0.11.15)", (await p.textContent(".legend .lhead b")) === "Von Mises stress · MPa");
+  }
   await p.click('.tree .ti:has-text("Von Mises stress")', { button: "right" }); await p.waitForTimeout(150);
   const rMenu = await p.textContent(".menu").catch(() => "");
   check("a result's menu in the tree shows it, its colours, a graph, display groups and export", ["Colour Bands", "Graph Along a Path", "Display Groups", "Export"].every(x => rMenu.includes(x)), rMenu);
@@ -1008,6 +1035,31 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   const lg3 = await p.textContent(".legend");
   check("once solved, the solid is coloured by a result with its scale", lg3.includes("Von Mises stress") && lg3.includes("18-node wedges") && (await p.$$(".legend .cbar")).length === 1 && lg3.includes("Equilibrium"), lg3.slice(0, 200));
   check("the tree shows the solved solid's mesh, not 'not meshed' (0.3.0 real-app bug)", (await p.textContent(".tree")).includes("wedges"));
+  // 0.11.15 (the user): the legend's header, the square max and min markers, the checks in the line above the view.
+  {
+    await p.waitForTimeout(300);
+    const head = await p.$eval(".legend .lhead", el => [...el.children].map(c => c.textContent)).catch(() => []);
+    check("the legend starts with the result, its unit, the step and case (0.11.15, the user)", head[0] === "Von Mises stress · MPa" && head[1] === "Static, linear · all loads together", JSON.stringify(head));
+    check("…and the result picker and the other controls sit under the colour scale", await p.$eval(".legend.rleg", el => { const k = [...el.children]; const i = c => k.findIndex(x => x.matches(c) || x.querySelector(c)); return i(".lhead") < i(".cbar") && i(".cbar") < i(".fpick"); }));
+    if (!(await p.$(".tree .rtree"))) { await p.click('.flow button[data-step="6"]'); await p.waitForTimeout(200); }
+    const where = await p.textContent(".rwhere").catch(() => "");
+    const tmax = (where.match(/max (.+?) at/) ?? [])[1], tmin = (where.match(/min (.+?) at/) ?? [])[1];
+    const mk = await p.$$eval(".view3d .mmk", els => els.map(e => [e.dataset.mark, e.textContent]));
+    check("square max and min markers sit on the solid with the tree's values (0.11.15, the user)", mk.length === 2 && !!tmax && mk.some(([k, t]) => k === "max" && t === `Max ${tmax}`) && mk.some(([k, t]) => k === "min" && t === `Min ${tmin}`), JSON.stringify({ mk, where }));
+    check("…square, not round", await p.$eval(".view3d .mmk i", el => getComputedStyle(el).borderTopLeftRadius === "0px"));
+    await p.click('.view3d .mmk[data-mark="max"]'); await p.waitForTimeout(120);
+    const card = await p.textContent(".view3d .markcard").catch(() => "");
+    check("…a click on one says its node and where it is, as the tree does", /surface node \d+/.test(card) && card.includes((where.match(/max .+? at (\(.+?\))/) ?? [])[1] ?? "none"), card + " | " + where);
+    await p.click(".view3d .markcard .x"); await p.waitForTimeout(80);
+    await p.click(".legend .lmarks input"); await p.waitForTimeout(100);
+    check("…and the legend hides them", (await p.$$(".view3d .mmk")).length === 0);
+    await p.click(".legend .lmarks input"); await p.waitForTimeout(100);
+    await p.focus(".view3d"); await p.keyboard.press("Escape"); await p.waitForTimeout(80);
+    const vl = await p.textContent(".viewline .vlchecks").catch(() => "");
+    const sfRow = await p.textContent('.tree .rtree .ti:has-text("Safety factor against yield") small').catch(() => null);
+    check("after a solve the line above the view says the balance and the safety factor of the result, as the tree's checks do (0.11.15)", /^Balanced · 0\.0 %/.test(vl) && (sfRow ? vl.endsWith(`safety factor ${sfRow}`) : !vl.includes("safety")), JSON.stringify({ vl, sfRow, line: await p.textContent(".viewline").catch(() => "") }));
+    check("…and names the result shown after the model's name", (await p.textContent(".viewline .vlwhere")).includes("Von Mises stress"));
+  }
   await stepHead(6);
   check("the Results tab offers the solid's results", !(await p.$eval('.ribbon button:has-text("Von Mises")', el => el.disabled)));
   await go(p, "Results"); await p.waitForTimeout(200);
@@ -1031,19 +1083,19 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     if (beye) { await beye.click(); await p.waitForTimeout(80); }
     check("…a hidden body says so in the tree; what is hidden is forgotten when another model opens", beye ? await p.$eval('.tree .ti:has-text("faces") .teye', el => el.classList.contains("off")) : false);
     // 0.10.3 (the user): the workflow bar without ticks; its tools; the standard parts; the cube's zones.
-    check("the workflow bar marks a done step by its ground, not a tick, and has its tools", (await p.$$eval(".flow button .fn", els => els.every(e => /^\d$/.test(e.textContent)))) && (await p.$$('.flow button[data-tool="parts"]')).length === 1);
-    await p.click('.flow button[data-tool="parts"]'); await p.waitForTimeout(400);
+    check("the steps rail marks a done step by its ground, not a tick, and has only the six steps (0.11.15)", (await p.$$eval(".flow button .fn", els => els.length === 6 && els.every(e => /^\d$/.test(e.textContent)))) && (await p.$$('.flow button[data-tool], .flow .fcap')).length === 0);
+    await p.keyboard.press("Control+k"); await p.keyboard.type("Standard parts"); await p.waitForTimeout(100); await p.keyboard.press("Enter"); await p.waitForTimeout(400);
     check("Parts opens the standard parts: bolts, nuts, washers and pins in metric sizes", (await p.$$(".stdparts .spcat:not(.planned)")).length === 4 && (await p.$$(".stdparts .sprow")).length === 7);
     const before = await p.evaluate(() => window.__calls.length);
     await p.click('.stdparts .sprow:has(.spname:text-is("M10")) .btn'); await p.waitForTimeout(400);
     const made = await p.evaluate(n => window.__calls.slice(n).filter(c => c[0] === "cad_run").map(c => [c[1].id, c[1].params]), before);
     // (The checks' engine answers with the same scene each time, so the join, which needs the new solids' names, is the engine's to test.)
     check("Insert makes an M10 bolt from the engine's solids: a shank of 10 mm × 40, a head of 16 mm × 6.4 on top", made.length >= 2 && made[0][0] === "solid.cylinder" && made[0][1].radius === 5 && made[0][1].height === 40 && made[1][1].radius === 8 && made[1][1].base[2] === 40 && made[1][1].height === 6.4, JSON.stringify(made));
-    await p.click('.flow button[data-tool="parts"]'); await p.waitForTimeout(100);
+    await p.click('.stdparts header .x'); await p.waitForTimeout(100);
     check("the view cube draws its middle thirds: edges and corners pick the views between faces", (await p.$$(".view3d .cube polygon.inner")).length === 6);
     await open("blank-solid");
   }
-  check("a blank 3D solid opens in 3D and says to click a plane to sketch on (0.7.2)", (await p.textContent(".view3d")).includes("Build a part") && (await p.textContent(".view3d .empty")).includes("three planes"));
+  check("a blank 3D solid opens in 3D and the line above the view says to click a plane to sketch on (0.7.2; 0.11.15 in the line, not a card)", /click a plane at the origin/.test(await p.textContent(".viewline")) && (await p.$$(".viewline .vlbtn:text-is('New Sketch')")).length === 1 && (await p.$$(".view3d .hint, .view3d .empty")).length === 0);
   // 0.3.5: DXF import and export.
   await open("lug"); await p.waitForTimeout(200);
   await stepHead(1); await p.waitForTimeout(100);
@@ -1092,7 +1144,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   check("…and the steps on Analysis", (await p.$$('.ctxbar [data-ctx="steps"]')).length === 1 && (await p.$$('.ctxbar [data-ctx="materials"]')).length === 0);
   await p.click('.tabs > button:text-is("Animate")'); await p.waitForTimeout(100);
   check("Animate: Play is there, off until there is a result (0.10.1)", await p.$eval('.ribbon button:has-text("Play")', el => el.disabled));
-  check("a part's panel under the view has Mesh statistics (0.10.3; planned in 0.10.2)", (await p.$$eval(".console header button", els => els.map(e => e.textContent))).some(t => t.startsWith("Mesh statistics")));
+  check("a part's panel under the view has Mesh statistics (0.10.3; planned in 0.10.2)", (await p.$$eval(".status .pbtn", els => els.map(e => e.textContent))).some(t => t.startsWith("Mesh stats")));
   await p.evaluate(() => document.querySelector(".tabs .file").click()); await p.waitForTimeout(150);
   await p.click('.bs aside button:has-text("Roadmap")'); await p.waitForTimeout(200);
   const rmv = await p.$$eval(".rmfeats h3", els => els.map(e => e.textContent));
@@ -1714,7 +1766,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click(".view3d .vcube .vhome"); await p.waitForTimeout(200);
   const kHome = await p.$$eval(".view3d .axkey3 line", ls => ls.map(l => [+l.getAttribute("x2"), +l.getAttribute("y2")]));
   check("Home goes back to the corner view, Z up the screen", kHome[2][1] < 12 && Math.abs(kHome[2][0] - 26) < 2, JSON.stringify(kHome));
-  check("an empty 3D frame offers New Sketch, which draws the frame with the sketch tools (0.7.5)", (await p.$$('.view3d .empty button:has-text("New Sketch")')).length === 1);
+  check("an empty 3D frame offers New Sketch in the line above the view, which draws the frame with the sketch tools (0.7.5; 0.11.15)", (await p.$$('.viewline .vlbtn:text-is("New Sketch")')).length === 1 && /sketch the frame/.test(await p.textContent(".viewline")));
   await stepHead(1); await p.click('.ribbon button[title^="Draw beams"]'); await p.waitForTimeout(200);
   check("drawing in 3D first asks for a plane (0.6.2: the pick bar)", (await p.$$(".view3d .pickbar")).length === 1 && (await p.textContent(".view3d .pickbar")).includes("Pick a plane"));
   let q3 = await at3d([1.6, 0, -1.8]); await p.mouse.click(q3[0], q3[1]); await p.waitForTimeout(400);
@@ -1794,9 +1846,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await p.click('.dlg button:has-text("Cancel")'); await p.waitForTimeout(150);
   check("Cancel keeps the model", (await p.evaluate(() => window.__calls.filter(c => c[0] === "new_model").length)) === before);
   await open("blank-frame");
-  // (13) The empty canvas card is styled and centred.
-  const emp = await p.$eval(".canvas .empty", el => { const r = el.getBoundingClientRect(), c = el.parentElement.getBoundingClientRect(); return { cx: r.left + r.width / 2 - (c.left + c.width / 2), w: r.width, bg: getComputedStyle(el).position }; });
-  check("the empty canvas shows its card in the middle (0.1.1 bug)", emp.bg === "absolute" && Math.abs(emp.cx) < 5 && emp.w > 200, JSON.stringify(emp));
+  // (13) 0.11.15: no card over an empty canvas; the line above the view says what to do, with its button.
+  check("an empty frame says what to do in the line above the view, nothing over the drawing (0.11.15)", (await p.$$(".canvas .empty, .canvas .hint")).length === 0 && /Next: sketch the members/.test(await p.textContent(".viewline")) && (await p.$$('.viewline .vlbtn:text-is("Sketch Members")')).length === 1);
   // (12) Switching to US units makes the grid a round number of feet.
   await p.click('.tabs > button:text-is("Home")'); await p.click('.ribbon button[title^="US: "]'); await p.waitForTimeout(150);
   const us = (await ops()).reverse().find(o => o.SetSettings);
@@ -1804,6 +1855,10 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   // (6) A model with no loads: no garbage deflected shape, the legend says so.
   await p.evaluate(f => { window.__next = f.noload; window.__solveKey = "noload_results"; }, fix);
   await open("blank-frame");
+  { const nl = await p.textContent(".viewline").catch(() => "");
+    check("the line above the view gives the next step with one button: a model with no loads says to add one (0.11.15)", /Next: add a load/.test(nl) && (await p.$$('.viewline .vlbtn:text-is("Loads →")')).length === 1, nl);
+    await p.click('.viewline .vlbtn:text-is("Loads →")'); await p.waitForTimeout(100);
+    check("…and its button opens that step: the rail, the ribbon and the tree (0.11.15)", await p.$eval('.flow button[data-step="3"]', el => el.classList.contains("on")) && /^3 · /.test((await p.textContent(".tree .thead [data-tree-step]")).trim())); }
   await p.keyboard.press("F5"); await p.waitForTimeout(300);
   check("a model with no loads draws no deflected shape and says why (0.1.1 bug)", (await p.$$(".defl")).length === 0 && (await p.textContent(".legend")).includes("nothing moves") && (await p.textContent("#toast")).includes("no loads"), await p.textContent(".legend"));
   await p.evaluate(() => { window.__solveKey = null; });
@@ -1981,7 +2036,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   await open("blank-solid");
   // 0.10.11 (the user): the hint card closes, and a click on a plane asks what to do there.
   await p.waitForTimeout(500);
-  check("the Build a part hint has a close button and Don't show again (0.10.11, the user)", (await p.$$('.view3d .hint[data-hint="build-part"] .x')).length === 1 && (await p.$$('.view3d .hint[data-hint="build-part"] .hoff')).length === 1);
+  check("no hint card pops up over a blank solid: the line above the view says it (0.10.11; 0.11.15, the user)", (await p.$$('.view3d .hint, .view3d .empty')).length === 0 && /New Sketch/.test(await p.textContent(".viewline")));
   {
     const vb = await p.$eval(".view3d", el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; });
     let items = [];
@@ -1993,8 +2048,9 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("a click on a plane at the origin asks: New Sketch, Look At, Plane at an Offset (0.10.11, the user)", items.length === 3 && items[0].startsWith("New Sketch on") && items[1] === "Look At" && items[2].startsWith("Plane at an Offset"), JSON.stringify(items));
     check("and starts no sketch by itself", (await creates()) === c0);
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
-    await p.click('.view3d .hint[data-hint="build-part"] .x'); await p.waitForTimeout(150);
-    check("the close button closes the hint", (await p.$$('.view3d .hint[data-hint="build-part"]')).length === 0);
+    await p.click('.viewline .vlbtn:text-is("New Sketch")'); await p.waitForTimeout(150);
+    check("the line's New Sketch asks for a plane, as the ribbon's does (0.11.15)", (await p.$$(".view3d .pickplane")).length === 1);
+    await p.click('.view3d .pickplane button:has-text("Cancel")'); await p.waitForTimeout(100);
   }
   // The start card's New Sketch shows the drawing tools, whatever tab was on (0.7.1 bug: Home stayed, and a click meant for Rectangle changed the analysis).
   await stepHead(1);
@@ -2034,6 +2090,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("each dimension is drawn with its lines, arrows and value: 100, 80, Ø40 (0.10.11, the user)", (await p.$$(".cadsheet .dim")).length === dsk.marks.filter(m => m.frame && m.value !== null).length && ["100", "80", "Ø40"].every(v => vals.includes(v)) && (await p.$$(".cadsheet .dim .arw")).length >= 5, JSON.stringify(vals));
     check("each constraint has its icon beside what it ties", (await p.$$(".cadsheet .glyph")).length === dsk.marks.filter(m => m.value === null && m.name !== "Coincident").length);
     check("the sketch panel says how defined the sketch is: Fully defined", (await p.textContent(".skpanel .dof")).includes("Fully defined") && await p.$eval(".skpanel .dof", el => el.classList.contains("ok")));
+    const dimN = dsk.marks.filter(m => m.value !== null).length, skl = await p.textContent(".viewline").catch(() => "");
+    check("while sketching, the line above the view says the dimensions and the freedom left, with Finish Sketch (0.11.15, the user)", skl.includes(`${dimN} dimension`) && skl.includes(dsk.dof ? `${dsk.dof} degree` : "fully defined") && (await p.$$('.viewline .vlbtn:text-is("Finish Sketch")')).length === 1 && skl.includes(dsk.name), skl);
     await p.hover(".cadsheet .glyph"); await p.waitForTimeout(100);
     check("pointing at a constraint lights up the curve it ties", (await p.$$(".cadsheet .cv.lit")).length >= 1);
     await p.click(".cadsheet .glyph"); await p.waitForTimeout(100);
@@ -2210,34 +2268,34 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
       await p.setViewportSize(vp); await p.waitForTimeout(400);
     }
   }
-  // 0.10.18 (the user): the quick view bar over the 3D view.
+  // 0.10.18 (the user): the quick view bar over the 3D view; 0.11.15: square, at the bottom centre,
+  // with the left button's modes, and nothing covers it.
   {
-    const labels = await p.$$eval(".view3d .qbar > button span", els => els.map(e => e.textContent));
-    check("the 3D view has a quick view bar: Fit, Iso, Front, Top, Right, Section and the drawing style, each with its name (0.10.18, the user)", JSON.stringify(labels) === JSON.stringify(["Fit", "Iso", "Front", "Top", "Right", "Section", "Edges"]), JSON.stringify(labels));
-    await p.click('.view3d .qbar > button:has(span:text-is("Edges"))'); await p.waitForTimeout(100);
-    check("the style button steps to the next way of drawing: Shaded", (await p.textContent('.view3d .qbar > button:nth-last-child(1) span')) === "Shaded");
-    for (let k = 0; k < 3; k++) { await p.click(".view3d .qbar > button:nth-last-child(1)"); await p.waitForTimeout(60); }
-    check("and round again to Edges", (await p.textContent('.view3d .qbar > button:nth-last-child(1) span')) === "Edges");
-    await p.click('.view3d .qbar > button:has(span:text-is("Section"))'); await p.waitForTimeout(100);
-    check("Section cuts the model through its middle, square to X first", (await p.$$('.view3d .qbar > button.on:has(span:text-is("Cut X"))')).length === 1);
-    for (let k = 0; k < 3; k++) { await p.click(".view3d .qbar > button:nth-last-child(2)"); await p.waitForTimeout(60); }
-    check("then Y, Z and off", (await p.$$(".view3d .qbar > button.on")).length === 0 && (await p.textContent(".view3d .qbar > button:nth-last-child(2) span")) === "Section");
-    // 0.10.20 (the user: the card on the right did not open properly): a card opened keeps its full
-    // height, and the docked bar steps to its left.
+    const labels = await p.$$eval(".view3d .vbar > button span", els => els.map(e => e.textContent));
+    check("the 3D view has one view toolbar: Select, Rotate, Pan, Zoom, Fit, Iso, Front, Top, Right, Section and the drawing style, each with its name (0.10.18; 0.11.15, the user)", JSON.stringify(labels) === JSON.stringify(["Select", "Rotate", "Pan", "Zoom", "Fit", "Iso", "Front", "Top", "Right", "Section", "Edges"]), JSON.stringify(labels));
+    const vb = await p.$eval(".view3d .vbar", el => { const r = el.getBoundingClientRect(), v = el.closest(".view3d").getBoundingClientRect(), cs = getComputedStyle(el); return { mid: r.left + r.width / 2 - (v.left + v.width / 2), gap: v.bottom - r.bottom, radius: cs.borderTopLeftRadius }; });
+    check("…at the bottom centre of the view, square (0.11.15)", Math.abs(vb.mid) < 2 && vb.gap >= 4 && vb.gap < 30 && vb.radius === "0px", JSON.stringify(vb));
+    check("…Rotate on at first: the left button turns the view", (await p.textContent(".view3d .vbar > button.on span")) === "Rotate");
+    await p.click('.view3d .vbar > button:has(span:text-is("Pan"))'); await p.waitForTimeout(60);
+    check("…Pan takes the left button's drag (one mode at a time)", (await p.$$eval(".view3d .vbar > button.on span", els => els.map(e => e.textContent))).join() === "Pan");
+    await p.click('.view3d .vbar > button:has(span:text-is("Rotate"))'); await p.waitForTimeout(60);
+    await p.click('.view3d .vbar > button:has(span:text-is("Edges"))'); await p.waitForTimeout(100);
+    check("the style button steps to the next way of drawing: Shaded", (await p.textContent('.view3d .vbar > button:nth-last-child(1) span')) === "Shaded");
+    for (let k = 0; k < 3; k++) { await p.click(".view3d .vbar > button:nth-last-child(1)"); await p.waitForTimeout(60); }
+    check("and round again to Edges", (await p.textContent('.view3d .vbar > button:nth-last-child(1) span')) === "Edges");
+    await p.click('.view3d .vbar > button:has(span:text-is("Section"))'); await p.waitForTimeout(100);
+    check("Section cuts the model through its middle, square to X first", (await p.$$('.view3d .vbar > button.on:has(span:text-is("Cut X"))')).length === 1);
+    for (let k = 0; k < 3; k++) { await p.click(".view3d .vbar > button:nth-last-child(2)"); await p.waitForTimeout(60); }
+    check("then Y, Z and off", (await p.$$eval(".view3d .vbar > button.on span", els => els.map(e => e.textContent))).join() === "Rotate" && (await p.textContent(".view3d .vbar > button:nth-last-child(2) span")) === "Section");
+    // 0.10.20 (the user): a card opened keeps its height; 0.11.15: and it stops above the toolbar.
     await p.click('.tree .ti:has-text("Body1"), .tree .ti:has-text("Extrude1")').catch(() => {}); await p.waitForTimeout(250);
     {
       const card = await p.$eval(".ipop", el => { const r = el.getBoundingClientRect(); return { l: r.left, h: r.height, b: r.bottom }; }).catch(() => null);
-      const bar = await p.$eval(".view3d .qbar", el => el.getBoundingClientRect().right);
-      check("a properties card opens at its own height, and the view bar sits to its left, not over it (0.10.20, the user)", !!card && card.h > 120 && bar <= card.l + 1, JSON.stringify({ card, bar }));
+      const bar = await p.$eval(".view3d .vbar", el => { const r = el.getBoundingClientRect(); return { t: r.top, r: r.right }; });
+      check("a properties card opens at its own height and does not cover the view toolbar (0.10.20; 0.11.15)", !!card && card.h > 120 && (card.b <= bar.t + 1 || bar.r <= card.l + 1), JSON.stringify({ card, bar }));
       await p.keyboard.press("Escape"); await p.waitForTimeout(150);
     }
-    const g = await p.$eval(".view3d .qgrip", el => { const r = el.getBoundingClientRect(); return [r.left + 8, r.top + 6]; });
-    await p.mouse.move(g[0], g[1]); await p.mouse.down(); await p.mouse.move(g[0] - 650, g[1] + 80, { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
-    check("the bar is moved by its grip, anywhere over the view", await p.$eval(".view3d .qbar", el => el.style.left !== "" && el.style.right === "auto"));
-    await p.click(".view3d .qgrip button"); await p.waitForTimeout(100);
-    check("× hides the bar, leaving a small View tab", (await p.$$(".view3d .qbar")).length === 0 && (await p.$$(".view3d .qtab")).length === 1);
-    await p.click(".view3d .qtab"); await p.waitForTimeout(100);
-    check("and the tab brings it back", (await p.$$(".view3d .qbar")).length === 1);
+    check("the toolbar has no grip and cannot be hidden: always in the same place (0.11.15)", (await p.$$(".view3d .qgrip, .view3d .qtab, .view3d .qbar")).length === 0);
   }
   // 0.10.19: the geometry tools on the Assembly tab of a modelled solid, and in the sketcher.
   {
@@ -2501,7 +2559,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("a planned feature opens its dialog, every field there and disabled, with its release (0.10.0, the user)", /Available in 0\.11/.test(dlg) && (await p.$$eval(".dlg fieldset.pform", f => f.length === 1 && f[0].disabled)) && (await p.$$(".dlg .pform select, .dlg .pform input")).length >= 3);
     check("a planned dialog has no OK: nothing in it can run", (await p.$$(".dlg footer .btn.pri")).length === 0);
     await p.keyboard.press("Escape"); await p.waitForTimeout(100);
-    check("the bottom panel's Jobs and Python are working tabs, no longer planned (0.11.12)", (await p.$$(".console header .cplanned")).length === 0 && (await p.$$('.console header button:text-is("Jobs")')).length === 1 && (await p.$$('.console header button:text-is("Python")')).length === 1);
+    check("the bottom panel's Jobs and Python are working tabs, no longer planned, opened from the status bar (0.11.12; 0.11.15)", (await p.$$(".console header .cplanned, .status .pbtn.planned")).length === 0 && (await p.$$('.status .pbtn:text-is("Jobs")')).length === 1 && (await p.$$('.status .pbtn:text-is("Python")')).length === 1);
     const shownRows = () => p.$$eval(".tree .tbody .tlist > .ti", els => els.filter(e => e.offsetParent !== null).map(e => e.textContent));
     const allRows = (await shownRows()).length;
     await p.fill(".tree .tfilter input", "Node 3"); await p.waitForTimeout(120);
@@ -2513,7 +2571,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.click('.tabs > button:text-is("View")'); await p.waitForTimeout(100);
     await p.click('.ribbon label.chk:has-text("Show planned features") input'); await p.waitForTimeout(150);
     check("View › Show planned features off hides every planned item (0.10.0, the user)", (await p.$$(".grp.planned, .tplan, .ti.planned, .cplanned")).length === 0);
-    check("…and the workflow bar's Python stays: it works (0.11.12; it said \"planned for 0.15\")", (await p.$$('.flow button[data-tool="python"]:not(.planned)')).length === 1);
+    check("…and the status bar's Python stays: it works (0.11.12; 0.11.15 in the status bar)", (await p.$$('.status .pbtn[data-panel="python"]:not(.planned)')).length === 1);
     await p.click('.ribbon label.chk:has-text("Show planned features") input'); await p.waitForTimeout(150);
     check("…and on brings them back", (await p.$$(".tplan")).length >= 2);
     await go(p, "Model");
@@ -2521,22 +2579,31 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
   {
     // 0.9.1 (the user): no side bar; the bottom panel (Messages, Solver monitor, Log) with Stop;
     // the results in the right panel; the side panels widen; a 3D mesh's Mesh view stays in 3D.
-    check("there is no side bar, and no view icons in the status bar (0.9.1, the user)", (await p.$$("nav.side, .status .vsc")).length === 0 && (await p.$$(".console header button")).length >= 3);
+    if (await p.$(".console.open")) { await p.click(".console header .cchev"); await p.waitForTimeout(100); }
+    check("there is no side bar, no view icons in the status bar, and the bottom panel's tabs are buttons in the status bar, taking no line of their own (0.9.1; 0.11.15, the user)", (await p.$$("nav.side, .status .vsc, .console")).length === 0 && (await p.$$(".status .pbtn")).length >= 5, String((await p.$$(".status .pbtn")).length));
+    check("the rail has no tools, the tree no Model / Results tabs, and no column of icons beside the view (0.11.15, the user)", (await p.$$(".flow .fextra, .flow .fcap, .tree .ttabs, .toolstrip")).length === 0 && (await p.$$(".flow button")).length === 6);
     // The workflow bar at the far left (0.9.1, the user): the six steps, each done, to do or not needed.
-    const fl = await p.$$eval(".flow button:not(.fextra)", bs => bs.map(b => ({ t: b.textContent, done: b.classList.contains("done"), skip: b.classList.contains("skip") })));
+    const fl = await p.$$eval(".flow button", bs => bs.map(b => ({ t: b.textContent, done: b.classList.contains("done"), skip: b.classList.contains("skip") })));
     check("the workflow bar lists the six steps in order, a frame's Mesh not needed (0.9.1, the user)", fl.length === 6 && /Geometry/.test(fl[0].t) && /Materials/.test(fl[1].t) && /Loads/.test(fl[2].t) && /Mesh/.test(fl[3].t) && fl[3].skip && /Solve/.test(fl[4].t) && /Results/.test(fl[5].t) && fl[0].done, JSON.stringify(fl));
     await p.click('.flow button:has-text("Loads")'); await p.waitForTimeout(150);
-    check("a step on the workflow bar opens its tools and its place in the tree (0.9.1)", (await p.$$('.ribbon button[title="Fixed"], .ribbon button:has-text("Fixed")')).length >= 1 && await p.$$eval(".flow button:not(.fextra)", els => els[2].classList.contains("on")) && await p.$eval(".tree .step:nth-of-type(3)", el => el.classList.contains("here")));
+    check("a step on the rail opens its tools and its place in the tree, and the tree's header names it (0.9.1; 0.11.15)", (await p.$$('.ribbon button[title="Fixed"], .ribbon button:has-text("Fixed")')).length >= 1 && await p.$$eval(".flow button", els => els[2].classList.contains("on")) && await p.$eval(".tree .step:nth-of-type(3)", el => el.classList.contains("here")) && /^3 · Loads$/i.test((await p.textContent(".tree .thead [data-tree-step]")).trim()));
+    await p.click('.tabs > button:text-is("Mesh"), .tabs > button:has-text("Mesh")').catch(() => {}); await p.waitForTimeout(100);
+    check("…and a ribbon tab lights its step on the rail (0.11.15)", await p.$$eval(".flow button", els => els[3].classList.contains("on") && !els[2].classList.contains("on")) || (await p.$$('.tabs > button:has-text("Mesh")')).length === 0);
+    await p.click('.tree .thead .tall'); await p.waitForTimeout(80);
+    check("the tree's header shows only the open step's part when asked, then every step again", await p.$$eval(".tree .tbody > .step", els => els.filter(e => e.offsetParent !== null).length === 1) && (await p.click('.tree .thead .tall'), await p.waitForTimeout(80), await p.$$eval(".tree .tbody > .step", els => els.filter(e => e.offsetParent !== null).length === 6)));
+    check("before a solve the rail's Results is dimmed and opens nothing (0.11.15)", await p.$eval('.flow button[data-step="6"]', el => el.classList.contains("dim")) || !!(await p.$(".tree .rtree")));
+    await p.click('.flow button:has-text("Loads")'); await p.waitForTimeout(100);
     // Every edit is kept in Messages (0.9.1, the user: each step seen).
     // (the edits made by the checks above, and the models opened)
     await p.click('.console header button:has-text("Messages")'); await p.waitForTimeout(100);
     const msgs = await p.textContent(".console .cmsgs");
     check("edits and the models opened are written in Messages as done (0.9.1, the user)", /Done\s*(Added|Changed|Deleted)/.test(msgs) && /Done\s*Started/.test(msgs), msgs.slice(0, 300));
     await p.click('.console header .cchev'); await p.waitForTimeout(100);
+    check("× folds the panel away, back into its status bar buttons (0.11.15)", (await p.$$(".console")).length === 0);
     await p.keyboard.press("F5"); await p.waitForTimeout(300);
     check("after a solve the card stays closed: the whole workspace is the model (0.9.1, the user)", (await p.$$(".ipop")).length === 0);
     await p.click('.flow button:has-text("Results")'); await p.waitForTimeout(150);
-    check("step 6 on the workflow bar shows the results in the tree's Results tab (0.10.0)", (await p.textContent(".tree .ttabs button.on")) === "Results" && (await p.$$(".tree .tres .rinsp")).length === 1);
+    check("step 6 on the rail shows the results in the tree, and lights (0.10.0; 0.11.15)", /^6 · Results$/i.test((await p.textContent(".tree .thead [data-tree-step]")).trim()) && (await p.$$(".tree .tres .rinsp")).length === 1 && await p.$eval('.flow button[data-step="6"]', el => el.classList.contains("on") && !el.classList.contains("dim")));
     await p.click('.console header button:has-text("Messages")'); await p.waitForTimeout(150);
     check("Messages keeps what the window said, with its time (0.9.1)", (await p.$$(".console .cmsg")).length >= 1 && (await p.textContent(".console .cmsgs")).includes("Solved"), await p.textContent(".console").catch(() => ""));
     await p.click('.console header button:has-text("Log")'); await p.waitForTimeout(100);
@@ -2549,19 +2616,29 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     await p.waitForTimeout(1200);
     const mon = await p.textContent(".console .conbody").catch(() => "");
     check("a solve that takes a while opens the Solver monitor by itself (0.9.1)", (await p.$eval(".console header button.on", el => el.textContent).catch(() => "")) === "Solver monitor", mon.slice(0, 200));
+    check("…and its status bar button is lit while it runs (0.11.15)", (await p.$$('.status .pbtn.on[data-panel="solver"] .cdot.live')).length === 1);
     check("the monitor shows the increment, the load reached, the out-of-balance force and the cut-backs (0.9.1)", mon.includes("Solving") && mon.includes("Load reached") && mon.includes("25 %") && mon.includes("2.00e-2") && mon.includes("1 time") && (await p.$$(".console .cres polyline")).length === 1, mon.slice(0, 400));
     check("the status bar says how far the solve is (0.9.1)", (await p.textContent(".status")).includes("increment 2"), await p.textContent(".status"));
     await p.click('.console header button:has-text("Stop")'); await p.waitForTimeout(100);
     check("Stop asks the solve to stop (0.9.1)", await p.evaluate(() => window.__calls.some(c => c[0] === "stop_solve")));
     await p.evaluate(() => { window.__release(); window.__hold = null; }); await p.waitForTimeout(300);
-    check("a stopped solve says so in the monitor (0.9.1)", (await p.textContent(".console .conbody")).includes("Stopped"));
+    check("a stopped solve says so in the monitor (0.9.1)", (await p.textContent(".console .conbody").catch(() => "")).includes("Stopped") || (await p.textContent('.status .pbtn[data-panel="messages"]').catch(() => "")) !== null && (await p.evaluate(() => document.body.textContent.includes("stopped at your request"))));
+    // 0.11.15: a panel the solve opened folds away when it ends; one you opened yourself stays.
+    await p.waitForTimeout(900);
+    check("the panel a solve opened folds away once the solve ends (0.11.15, the user)", (await p.$$(".console")).length === 0);
+    await p.click('.status .pbtn[data-panel="log"]'); await p.waitForTimeout(100);
+    await p.evaluate(() => { window.__hold = new Promise(ok => { window.__release = ok; }); });
+    await p.keyboard.press("F5"); await p.waitForTimeout(1300);
+    await p.evaluate(() => { window.__release(); window.__hold = null; }); await p.waitForTimeout(1200);
+    check("…but a panel you opened yourself stays open after the solve", (await p.$$(".console.open")).length === 1);
+    await p.click('.console header .cchev'); await p.waitForTimeout(100);
     // The panels widen by dragging their edge, and the right one folds away.
     const tw0 = await p.$eval(".tree", el => el.getBoundingClientRect().width);
     const g = await p.$eval(".modelview > .vgrip", el => { const r = el.getBoundingClientRect(); return [r.left + 2, r.top + 200]; });
     await p.mouse.move(g[0], g[1]); await p.mouse.down(); await p.mouse.move(g[0] + 60, g[1], { steps: 4 }); await p.mouse.up(); await p.waitForTimeout(100);
     const tw1 = await p.$eval(".tree", el => el.getBoundingClientRect().width);
     check("the steps panel widens by dragging its edge (0.9.1)", Math.abs(tw1 - tw0 - 60) < 4, `${tw0} → ${tw1}`);
-    await p.click(".tree .ttabs button:has-text('Model')"); await p.waitForTimeout(80); await p.click(".tree .troot"); await p.waitForTimeout(100);
+    await modelCard();
     await p.click(".insp header .ifold"); await p.waitForTimeout(100);
     check("the card closes with × (0.9.1, the user)", (await p.$$(".ipop")).length === 0);
     await p.click('.flow button:has-text("Results")'); await p.waitForTimeout(150);
@@ -2587,7 +2664,7 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("the tree's steps are rows with icons, no numbered circles (0.10.2)", await p.$eval(".tree .sthead .stn", el => getComputedStyle(el).display === "none") && (await p.$$(".tree .sthead svg.tic")).length === 6);
     check("the tree's counts are plain grey numbers on the right, the ? and + only under the pointer", await p.$eval(".tree .tgrp summary .pill", el => getComputedStyle(el).borderTopStyle === "none") && await p.$eval(".tree .tgrp summary .help", el => getComputedStyle(el).display === "none"));
     await p.keyboard.press("F5"); await p.waitForTimeout(400);
-    check("a finished solve opens the tree's Results tab (0.10.2, the mock-ups)", (await p.textContent(".tree .ttabs button.on")) === "Results");
+    check("a finished solve opens the Results step: the rail, the ribbon and the tree follow (0.10.2; 0.11.15)", (await p.$$(".tree .rtree")).length === 1 && await p.$eval('.flow button[data-step="6"]', el => el.classList.contains("on")));
     const rrows = await p.$$eval(".tree .rtree .ti", els => els.map(e => e.textContent));
     check("the Results tab is a tree: each result with its largest value, the checks, the tables (0.10.2, the mock-ups)", ["Bending moment", "Shear force", "Deflection", "Equilibrium · balanced", "Tables and equilibrium"].every(x => rrows.some(t => t.startsWith(x))) && rrows.some(t => /^Equilibrium · balanced0\.0 %$/.test(t)), JSON.stringify(rrows));
     await p.click('.tree .rtree .ti:has-text("Shear force")'); await p.waitForTimeout(100);
@@ -2867,8 +2944,8 @@ const stepHead = async n => { const t = await __page.$('.tree .ttabs button:has-
     check("…a job's results under a combination pick that combination in the Case picker (0.11.12, found in the real app)", picked === "Combination 2", picked);
     check("…and its result says it is the largest movement of a node (0.11.12, found in the real app: it read as the largest deflection)", (await p.textContent(".jtbl")).includes("largest node movement"));
     // Python
-    await p.click('.flow button[data-tool="python"]'); await p.waitForTimeout(400);
-    check("the workflow bar's Python opens the Python tab, saying which Python it found (0.11.12)", (await p.textContent(".console header button.on").catch(() => "")) === "Python" && (await p.textContent(".py .pyinfo")).includes("Python 3.12"), await p.textContent(".py").catch(() => "none"));
+    await p.click('.status .pbtn[data-panel="python"]'); await p.waitForTimeout(400);
+    check("the status bar's Python opens the Python tab, saying which Python it found (0.11.12)", (await p.textContent(".console header button.on").catch(() => "")) === "Python" && (await p.textContent(".py .pyinfo")).includes("Python 3.12"), await p.textContent(".py").catch(() => "none"));
     await p.selectOption(".py .jbar select", "cantilever.py"); await p.waitForTimeout(100);
     check("…Examples loads a shipped script into the editor (0.11.12)", (await p.inputValue(".py textarea")).includes("cantilever"));
     await p.click(".py textarea"); await p.keyboard.press("Control+Enter"); await p.waitForTimeout(300);

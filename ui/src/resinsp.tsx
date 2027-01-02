@@ -7,8 +7,7 @@
 import { For, Show, JSX } from "solid-js";
 import { Model, num, isFrame, isBuckle, Results } from "./api";
 import { results, stale, show, setShow, setView, solidRes, partRes, solvedFor, frameRes, spaceRes, rawResults, modes, modeSel, setModeSel, modeOn, setModeOn, setPlayerShown, openMenu, active, setActive, Item } from "./store";
-import { toD } from "./axes";
-import { fieldsFor, curField, allShown, shownSet, flowWord } from "./parts";
+import { fieldsFor, curField, allShown, shownSet, flowWord, extremes } from "./parts";
 import { fmt, Q } from "./units";
 import { dur } from "./console";
 import { Q3S, q3, setQ3, vals, Q3 } from "./space3";
@@ -30,17 +29,6 @@ const momentsOf = (r: Results | null): { k: number; n: number; at: number; what:
 };
 /** Go to a moment: the animation panel opens there, paused. */
 const goTo = (k: number, n: number) => { setModeOn(false); setPlayerShown(true); import("./player").then(p => { p.setPlaying(false); p.setPos(k / (n - 1)); }); };
-/** Where a result is largest and smallest: the node and its place, as drawn. */
-const extremes = (key: string) => {
-  const pr = partRes(), sr = solidRes();
-  const f = ((sr ?? pr)?.fields as { key: string; v: number[] }[] | undefined)?.find(x => x.key === key);
-  const nodes: number[][] | undefined = sr ? (sr.surface?.nodes as number[][]) : (pr?.mesh.nodes as number[][] | undefined);
-  if (!f || !nodes || f.v.length !== nodes.length) return null;
-  let a = 0, b = 0; f.v.forEach((v, i) => { if (v > f.v[a]) a = i; if (v < f.v[b]) b = i; });
-  const at = (i: number) => { const p = nodes[i], q = p.length === 3 ? toD(p as [number, number, number]) : p; return `(${q.map(c => fmt("coord", c).split(" ")[0]).join(", ")})`; };
-  return { max: f.v[a], maxAt: at(a), min: f.v[b], minAt: at(b) };
-};
-
 const big = (v: number[]) => v.reduce((a, x) => (Math.abs(x) > Math.abs(a) ? x : a), 0);
 
 /** A result's menu in the tree. */
