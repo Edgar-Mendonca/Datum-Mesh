@@ -412,7 +412,7 @@ dependencies = [
 
 [[package]]
 name = "datum-core"
-version = "0.11.14"
+version = "0.11.15"
 dependencies = [
  "datum-geo",
  "faer",
@@ -425,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "datum-geo"
-version = "0.11.14"
+version = "0.11.15"
 dependencies = [
  "serde",
  "serde_json",

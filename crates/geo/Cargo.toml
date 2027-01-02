@@ -1,6 +1,6 @@
 [package]
 name = "datum-geo"
-version = "0.11.14"
+version = "0.11.15"
 license = "MIT"
 edition = "2021"
 description = "Datum Mesh's own geometry engine: points, frames and transforms, curves and surfaces (analytic and NURBS), one tolerance policy, closed-form intersections, and the sketcher (constraints, edit tools, regions). Written from the published methods."
